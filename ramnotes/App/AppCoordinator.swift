@@ -643,6 +643,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 }
 
 extension AppCoordinator: SettingsHost {
+    func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion? {
+        guard !lifecycle.busy, let store, let folder else { throw NoteOperationError.unavailable }
+        return try await store.prepareFormatConversion(to: format, collectionToken: folder.collectionToken)
+    }
+    func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
+        guard let store else { throw NoteOperationError.staleCollection }
+        return try await store.convertFormat(prepared)
+    }
     var defaultFolderBusy: Bool { lifecycle.busy }
     var defaultFolderMissing: Bool { list.defaultFolderMissing }
     func settingsDidChange(_ settings: AppSettings) {

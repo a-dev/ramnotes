@@ -14,6 +14,77 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(AppSettings.self, from: JSONEncoder().encode(settings)).defaultNewFileFormat, .text)
     }
 
+    func testFileFormatPickerFollowsDefaultFolderAndDoesNotEmitOnOpening() {
+        let controller = SettingsController(settings: AppSettings())
+        defer { controller.close() }
+        var selections: [NoteFileExtension] = []
+        controller.fileFormatChanged = { selections.append($0) }
+        let popup = controller.fileFormatPopUp
+        XCTAssertEqual(popup.itemArray.map(\.title), ["Markdown (.md)", "Text (.txt)"])
+        XCTAssertEqual(popup.selectedRawValue, NoteFileExtension.markdown.rawValue)
+        XCTAssertTrue(selections.isEmpty)
+        popup.selectRawValue(NoteFileExtension.text.rawValue)
+        _ = popup.target?.perform(popup.action, with: popup)
+        XCTAssertEqual(selections, [.text])
+        XCTAssertEqual(controller.fileFormatPopUp.selectedRawValue, NoteFileExtension.text.rawValue)
+    }
+
+    func testFormatConversionPromptsUseExactCopyAndOfferDecline() {
+        let markdown = SettingsCoordinator.conversionAlert(for: .markdown)
+        let text = SettingsCoordinator.conversionAlert(for: .text)
+        XCTAssertEqual(markdown.messageText, "Convert all current files in the default folder to Markdown (.md)?")
+        XCTAssertEqual(text.messageText, "Convert all current files in the default folder to Text (.txt)?")
+        for alert in [markdown, text] {
+            XCTAssertEqual(alert.buttons.map(\.title), ["Convert", "Keep Current Files"])
+        }
+    }
+
+    func testEmptyCandidatesDoNotPromptAndDeclineKeepsPreference() async throws {
+        let host = FormatSettingsHost()
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        defer { coordinator.fileFormatPopUp?.window?.close() }
+        var prompts = 0
+        coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
+        host.candidateNames = []
+        try selectFormat(.text, in: coordinator)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(prompts, 0)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
+        host.candidateNames = ["a.txt"]
+        try selectFormat(.markdown, in: coordinator)
+        try await waitUntil { prompts == 1 }
+        XCTAssertEqual(host.convertCount, 0)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
+    }
+
+    func testSupersededDiscoveryDoesNotPrompt() async throws {
+        let host = FormatSettingsHost()
+        host.candidateNames = ["a.txt"]
+        host.suspendFirstDiscovery = true
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        defer { coordinator.fileFormatPopUp?.window?.close() }
+        var prompts = 0
+        coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { host.firstDiscoveryWaiting }
+        try selectFormat(.markdown, in: coordinator)
+        try await waitUntil { prompts == 1 }
+        host.finishFirstDiscovery()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(host.convertCount, 0)
+    }
+
+    private func selectFormat(_ format: NoteFileExtension, in coordinator: SettingsCoordinator) throws {
+        let popup = try XCTUnwrap(coordinator.fileFormatPopUp)
+        popup.selectRawValue(format.rawValue)
+        _ = popup.target?.perform(popup.action, with: popup)
+    }
+
     func testDisplayedPathsPreferCloudThenHomeAndRespectDirectoryBoundaries() {
         let home = URL(fileURLWithPath: "/Users/example")
         let cases = [
@@ -703,5 +774,38 @@ private extension String {
     func replacingDigits(locale: Locale, for count: Int) -> String {
         let number = count.formatted(.number.locale(locale))
         return replacingOccurrences(of: String(count), with: number)
+    }
+}
+
+@MainActor
+private final class FormatSettingsHost: SettingsHost {
+    var candidateNames: [String] = []
+    var suspendFirstDiscovery = false
+    var firstDiscoveryWaiting = false
+    private var firstDiscovery: CheckedContinuation<Void, Never>?
+    var convertCount = 0
+    var defaultFolderBusy: Bool { false }
+    var folderStatus: String { "Folder" }
+    var defaultFolderMissing: Bool { false }
+    func settingsDidChange(_ settings: AppSettings) {}
+    func shortcutMessageChanged(_ message: String) {}
+    func chooseFolder() {}
+    func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion? {
+        if suspendFirstDiscovery {
+            suspendFirstDiscovery = false
+            firstDiscoveryWaiting = true
+            await withCheckedContinuation { firstDiscovery = $0 }
+        }
+        return PreparedFormatConversion(format: format, folder: URL(fileURLWithPath: "/tmp"),
+            folderResource: "folder", defaultDecision: UUID(), collectionToken: CollectionToken(),
+            candidates: candidateNames.map { name in
+                .init(id: NoteID(), name: name, locationRevision: LocationRevision(),
+                    fileRevision: FileRevision(fingerprint: "file", modifiedAt: .now), resource: "file")
+            })
+    }
+    func finishFirstDiscovery() { firstDiscovery?.resume(); firstDiscovery = nil }
+    func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
+        convertCount += 1
+        return FormatConversionResult(entries: [])
     }
 }

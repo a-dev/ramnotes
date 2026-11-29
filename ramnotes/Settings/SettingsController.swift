@@ -1,3 +1,4 @@
+import ramnotesDomain
 import AppKit
 
 /// Pop-up items keep the stored value in `representedObject`, so titles can be localized
@@ -37,6 +38,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
     private var categories: [(String, String)] { Self.categories }
     /// The settings this window last showed or edited. `SettingsCoordinator` owns the accepted value.
     private var settings: AppSettings
+    var fileFormatPopUp: NSPopUpButton { general.fileFormat }
+    var fileFormatChanged: ((NoteFileExtension) -> Void)?
     var folderStatus: NSTextField { general.folderStatus }
     var missingFolderStatus: NSTextField { general.missingFolderStatus }
     var loginStatus: NSTextField { general.loginStatus }
@@ -100,6 +103,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
         focusObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
             MainActor.assumeIsolated { self?.revealFocusedControl(in: window) }
         }
+        general.showFileFormat(settings.defaultNewFileFormat)
+        general.fileFormatChanged = { [weak self] in self?.changeFileFormat($0) }
         general.chooseFolder = { [weak self] in self?.chooseFolder?() }
         general.loginChanged = { [weak self] in self?.loginChanged?($0) }
         general.openLoginSettings = { [weak self] in self?.openLoginSettings?() }
@@ -198,6 +203,12 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
             change(&settings, value)
             changed?(settings)
         }
+    }
+    private func changeFileFormat(_ format: NoteFileExtension) {
+        guard settings.defaultNewFileFormat != format else { return }
+        settings.defaultNewFileFormat = format
+        changed?(settings)
+        fileFormatChanged?(format)
     }
     private func changeAppShortcut(_ chord: ShortcutChord, for shortcut: AppShortcut) {
         guard !settings.isTaken(chord, except: shortcut), chord != recorder.chord, chord != listGlobalRecorder.chord else {
@@ -320,6 +331,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
     func reload(_ value: AppSettings) {
         settings = EditorTypography.normalized(value)
         applyInterfaceScale()
+        general.showFileFormat(settings.defaultNewFileFormat)
         editor.show(settings)
         windows.show(settings)
         shortcuts.show(settings)
