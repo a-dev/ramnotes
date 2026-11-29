@@ -35,13 +35,13 @@ Ein Beispiel:
 4. Das KI-Tool erledigt die Aufgaben und bearbeitet die Datei.
 5. Öffnen Sie die Notiz in RAMnotes. Dort sehen Sie die Änderungen.
 
-RAMnotes hat selbst keine KI-Funktionen. Die App liest und schreibt die .txt-Datei. Alles andere erledigen Ihre KI-Tools.
+RAMnotes hat selbst keine KI-Funktionen. Die App liest und schreibt .txt- oder .md-Dateien. Alles andere erledigen Ihre KI-Tools.
 
 NOTIZEN IN JEDEM ORDNER
 Notizen können in jedem Ordner auf Ihrem Mac liegen, auch jede in einem anderen.
 • Legen Sie einen Standardordner für neue Notizen fest.
 • Mit „Bewegen nach“ legen Sie eine Notiz in einen anderen Ordner.
-• Fügen Sie eine .txt-Datei aus dem Finder hinzu und bearbeiten Sie sie an ihrem Ort.
+• Fügen Sie eine .txt- oder .md-Datei aus dem Finder hinzu und bearbeiten Sie sie an ihrem Ort.
 
 Andere Apps können dieselben Dateien lesen und ändern. Zum Synchronisieren wählen Sie als Standardordner einen Ordner in iCloud Drive, Google Drive, Dropbox oder einem ähnlichen Dienst.
 
@@ -70,7 +70,7 @@ RAMnotes stellt keine Verbindung zum Internet her. Sie brauchen kein Konto, und 
 
 GRENZEN
 • Nur reiner Text. Kein formatierter Text, keine Markdown-Vorschau, keine Tags.
-• Notizen müssen .txt-Dateien in UTF-8 sein.
+• Notizen müssen UTF-8-kodierte .txt- oder .md-Dateien sein. Markdown-Zeichen bleiben Klartext; eine Vorschau gibt es nicht.
 • Die Notizliste berücksichtigt keine Unterordner des Standardordners.
 • RAMnotes hat keinen eigenen Sync-Dienst.
 

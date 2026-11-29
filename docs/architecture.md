@@ -34,7 +34,7 @@ Presentation consumes application capabilities. Views hold no store, catalog, jo
 
 `AppCoordinator` adopts each collection snapshot on the main actor. Presentation formats errors and isolates paths in translated sentences.
 `LocationWorkflow` includes live editor text in location actions. `DeletionWorkflow` locks and flushes editors before sequential Trash operations.
-`LifecycleController` coordinates startup, folder changes, and Quit.
+`LifecycleController` coordinates startup, folder changes, and Quit. `SettingsCoordinator` owns settings presentation and persistence; `AppCoordinator` implements its `SettingsHost` capability for default-folder format discovery and confirmed conversion. Candidate discovery and conversion delegate to serialized `NoteStore` location workflows, while location infrastructure performs the coordinated no-overwrite renames and durable checkpoints.
 
 ## Stored files
 

@@ -35,13 +35,13 @@ Example:
 4. The AI tool does the tasks and edits the file.
 5. Open the note in RAMnotes to see the changes.
 
-RAMnotes has no AI functions. It reads and writes the .txt file. Your AI tools do the other steps.
+RAMnotes has no AI functions. It reads and writes .txt or .md files. Markdown punctuation stays literal; RAMnotes does not render a Markdown preview. Your AI tools do the other steps.
 
 NOTES IN ANY FOLDER
 A note can be in any folder on your Mac. Each note can be in a different folder.
 • Set a default folder for new notes.
 • Use "Move To" to put a note in another folder.
-• Add a .txt file from Finder to edit it in place.
+• Add a .txt or .md file from Finder to edit it in place.
 
 Other apps can read and change the same files. To sync your notes, set the default folder to a folder in iCloud Drive, Google Drive, Dropbox, or a similar service.
 
@@ -70,7 +70,7 @@ RAMnotes does not connect to the internet. It needs no account and it collects n
 
 LIMITS
 • Plain text only. No rich text, no Markdown preview, no tags.
-• Notes must be UTF-8 .txt files.
+• Notes must be UTF-8 .txt or .md files.
 • The note list does not scan subfolders of the default folder.
 • RAMnotes has no sync service of its own.
 

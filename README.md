@@ -1,6 +1,6 @@
 # RAMnotes
 
-RAMnotes is sticky notes for your Mac. One shortcut shows your notes, and the same shortcut hides them. Each note is a text file, so your AI tools can read and edit it.
+RAMnotes is sticky notes for your Mac. One shortcut shows your notes, and the same shortcut hides them. Each note is a plain-text `.md` or `.txt` file, so your AI tools can read and edit it.
 
 **[Visit ramnotes.com](https://ramnotes.com/)**
 
@@ -25,7 +25,7 @@ Example:
 4. The AI tool does the tasks and edits the file.
 5. Open the note in RAMnotes to see the changes.
 
-RAMnotes has no AI functions. It reads and writes the `.txt` file. Your AI tools do the other steps.
+RAMnotes has no AI functions. It reads and writes the `.md` or `.txt` file. Markdown punctuation stays literal; RAMnotes does not render a Markdown preview. Your AI tools do the other steps.
 
 ![Control shortcut shows and hides notes from any app](./docs/store/screenshots/control.jpg)
 
@@ -35,9 +35,9 @@ A note can be in any folder on your Mac. Each note can be in a different folder.
 
 - Set a default folder for new notes.
 - Use **Move To** to put a note in another folder.
-- Add a `.txt` file from Finder to edit it in place.
+- Add a `.md` or `.txt` file from Finder to edit it in place.
 
-Your notes are ordinary `.txt` files. Other apps can read and change the same files. To sync your notes, set the default folder to a folder in iCloud Drive, Google Drive, Dropbox, or a similar service.
+Your notes are ordinary `.md` or `.txt` files. Other apps can read and change the same files. To sync your notes, set the default folder to a folder in iCloud Drive, Google Drive, Dropbox, or a similar service.
 
 Editing an added note, or moving it to the Trash, affects the original file.
 
@@ -59,6 +59,7 @@ Editing an added note, or moving it to the Trash, affects the original file.
 ## Settings
 
 - Default notes folder
+- Default new file format (Markdown by default, or Text)
 - Font, default text size, and line spacing
 - Light or dark appearance
 - Shortcuts
@@ -70,8 +71,7 @@ RAMnotes does not connect to the internet. It needs no account and it collects n
 
 ## Limits
 
-- Plain text only. No rich text, no Markdown preview, no tags, no notebooks.
-- Notes must be UTF-8 `.txt` files.
+- Notes are UTF-8 plain-text `.md` or `.txt` files. Markdown punctuation stays literal; there is no Markdown preview. No rich text, tags, or notebooks.
 - The note list shows files directly in the default folder and files that you add. It does not scan subfolders.
 - RAMnotes has no sync service of its own.
 - RAMnotes can miss a change from another app if that app keeps the file's modification timestamp.
@@ -98,7 +98,7 @@ The note list appears when you first open RAMnotes.
 
 - Choose **New Note** to create a note.
 - Choose **Add Existing Files** to add your text files.
-- Click the gear button to open Settings. Choose your default notes folder there.
+- Click the gear button to open Settings. Choose your default notes folder and new-file format there. Changing the format applies to future notes and offers to convert eligible files directly in the default folder.
 
 ## Recover unsaved text
 

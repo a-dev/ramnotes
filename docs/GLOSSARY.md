@@ -4,11 +4,11 @@ Use these terms consistently in code, UI, and documentation.
 
 | Term | Meaning |
 | --- | --- |
-| Note | One plain-text `.txt` file. |
+| Note | One UTF-8 plain-text `.md` or `.txt` file. Markdown punctuation is literal in the editor. |
 | Note window | The window that displays one note. |
 | Note list | The window for finding and opening notes. |
 | Collection | All tracked notes, including default-folder and custom-path notes. |
-| Default notes folder | The folder for new notes. The app lists its direct `.txt` children. |
+| Default notes folder | The folder for new notes. The app lists eligible direct `.md` and `.txt` children. |
 | Custom-path note | One registered file outside the default folder. The app does not list its siblings. |
 | Open note | A note included in group reveal. Hiding preserves this state. Closing clears it. |
 | Recovery note | A separate note containing retained text after the original changes or disappears. |

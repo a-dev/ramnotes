@@ -35,13 +35,13 @@ Exemplo:
 4. A ferramenta de IA faz as tarefas e edita o arquivo.
 5. Abra a nota no RAMnotes para ver as mudanças.
 
-O RAMnotes não tem funções de IA. Ele lê e grava o arquivo .txt. O resto fica com as suas ferramentas de IA.
+O RAMnotes não tem funções de IA. Ele lê e grava arquivos .txt ou .md. A pontuação Markdown permanece como texto puro; o RAMnotes não exibe uma pré-visualização Markdown. O resto fica com as suas ferramentas de IA.
 
 NOTAS EM QUALQUER PASTA
 Uma nota pode ficar em qualquer pasta do Mac. Cada nota pode ficar em uma pasta diferente.
 • Escolha uma pasta padrão para as notas novas.
 • Use "Mover Para" para levar uma nota para outra pasta.
-• Adicione um arquivo .txt pelo Finder para editá-lo sem movê-lo.
+• Adicione um arquivo .txt ou .md pelo Finder para editá-lo sem movê-lo.
 
 Outros apps podem ler e alterar os mesmos arquivos. Para sincronizar as notas, escolha como pasta padrão uma pasta no iCloud Drive, Google Drive, Dropbox ou serviço parecido.
 
@@ -70,7 +70,7 @@ O RAMnotes não se conecta à internet. Não pede conta e não coleta dados. Ele
 
 LIMITAÇÕES
 • Só texto puro. Sem texto formatado, sem pré-visualização de Markdown, sem etiquetas.
-• As notas precisam ser arquivos .txt em UTF-8.
+• As notas precisam ser arquivos .txt ou .md em UTF-8.
 • A lista de notas não verifica as subpastas da pasta padrão.
 • O RAMnotes não tem serviço de sincronização próprio.
 
