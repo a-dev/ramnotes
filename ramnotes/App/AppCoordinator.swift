@@ -207,6 +207,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             #endif
             let store = try await NoteStore.make(support: support, fault: storageFault)
+            await store.setDefaultNewFileFormat(settings.defaultNewFileFormat)
             #if DEBUG
             if support.lastPathComponent.hasPrefix("ramnotes-ui-"),
                ProcessInfo.processInfo.arguments.contains("--test-folder-access-fixture") {
@@ -598,7 +599,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         guard !terminating, !lifecycle.busy else { return }
         guard let store, let folder else { diagnostic.stringValue = String(localized: "Notes folder is not available yet.", comment: "Shown when the user acts before the notes folder has loaded"); return }
         Task {
-            do { let note = try await store.create(in: folder.url, collectionToken: folder.collectionToken)
+            do { let note = try await store.create(in: folder.url, collectionToken: folder.collectionToken, fileExtension: settings.defaultNewFileFormat)
                 guard note.collectionToken == self.folder?.collectionToken else { return }
                 folderState.apply(.changed(note)); windows?.open(note, new: true); refreshList() }
             catch {
@@ -645,6 +646,7 @@ extension AppCoordinator: SettingsHost {
     var defaultFolderBusy: Bool { lifecycle.busy }
     var defaultFolderMissing: Bool { list.defaultFolderMissing }
     func settingsDidChange(_ settings: AppSettings) {
+        if let store { Task { await store.setDefaultNewFileFormat(settings.defaultNewFileFormat) } }
         windows?.settings = settings
         list.apply(settings)
         recovery.apply(settings)

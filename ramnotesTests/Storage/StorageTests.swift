@@ -272,6 +272,22 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(records.count, 2)
     }
 
+    func testCreateUsesSelectedFormatAndRetriesMarkdownCollision() async throws {
+        let fixture = try TestFixture()
+        let entropy = FilenameEntropySequence()
+        let generator = NoteFilenameGenerator(randomIndex: { _ in entropy.next() })
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, filenameGenerator: generator)
+        let folder = await store.defaultFolder()
+        let occupied = folder.appendingPathComponent("rn-acid-acid-acid.md")
+        try Data("keep".utf8).write(to: occupied)
+        let token = CollectionToken()
+        let markdown = try await store.create(in: folder, collectionToken: token, fileExtension: .markdown)
+        XCTAssertEqual(markdown.fileURL.lastPathComponent, "rn-acorn-acorn-acorn.md")
+        XCTAssertEqual(try Data(contentsOf: occupied), Data("keep".utf8))
+        let text = try await store.create(in: folder, collectionToken: token, fileExtension: .text)
+        XCTAssertEqual(text.fileURL.pathExtension, "txt")
+    }
+
     func testDiscoverEmptyFolderReturnsNoNotes() async throws {
         let fixture = try TestFixture()
         let store = try NoteStore(support: fixture.root, clock: fixture.clock)

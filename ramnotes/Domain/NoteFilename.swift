@@ -1,7 +1,7 @@
 import Foundation
 
 /// A supported plain-text note extension, without the leading period.
-public enum NoteFileExtension: String, CaseIterable, Sendable {
+public enum NoteFileExtension: String, CaseIterable, Codable, Sendable {
     case markdown = "md"
     case text = "txt"
 
@@ -25,6 +25,10 @@ public struct NoteFilenameGenerator: Sendable {
     }
 
     public func next() -> String {
+        next(fileExtension: fileExtension)
+    }
+
+    public func next(fileExtension: NoteFileExtension) -> String {
         let words = (0..<3).map { _ in Self.words[randomIndex(Self.words.indices)] }
         return "rn-" + words.joined(separator: "-") + fileExtension.suffix
     }

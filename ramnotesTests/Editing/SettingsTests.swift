@@ -6,6 +6,14 @@ import XCTest
 
 @MainActor
 final class SettingsTests: XCTestCase {
+    func testNewFileFormatDefaultsToMarkdownAndPersistsTextSelection() throws {
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: Data("{}".utf8)).defaultNewFileFormat, .markdown)
+        var settings = AppSettings()
+        settings.defaultNewFileFormat = .text
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: JSONEncoder().encode(settings)).defaultNewFileFormat, .text)
+    }
+
     func testDisplayedPathsPreferCloudThenHomeAndRespectDirectoryBoundaries() {
         let home = URL(fileURLWithPath: "/Users/example")
         let cases = [
@@ -579,6 +587,8 @@ final class NoteLocationControllerTests: XCTestCase {
         XCTAssertTrue(controller.message.stringValue.contains("without separators"))
         XCTAssertEqual(NoteLocationController.filename(draft: "pasted.txt", original: URL(fileURLWithPath: "/tmp/a.txt")), "pasted.txt")
         XCTAssertEqual(NoteLocationController.filename(draft: "a.txt", original: URL(fileURLWithPath: "/tmp/a.txt.txt")), "a.txt.txt")
+        XCTAssertEqual(NoteLocationController.filename(draft: "renamed", original: URL(fileURLWithPath: "/tmp/a.MD")), "renamed.MD")
+        XCTAssertEqual(NoteLocationController.filename(draft: "pasted.MD", original: URL(fileURLWithPath: "/tmp/a.MD")), "pasted.MD")
         XCTAssertEqual(NoteLocationPresentation.label(URL(fileURLWithPath: "/tmp/child/../a.txt"), defaultFolder: URL(fileURLWithPath: "/tmp/")), "default")
         XCTAssertEqual(NoteLocationPresentation.label(URL(fileURLWithPath: "/tmp/custom/a.txt"), defaultFolder: URL(fileURLWithPath: "/tmp")), "/tmp/custom/a.txt")
     }

@@ -36,12 +36,12 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         basename.stringValue = file.deletingPathExtension().lastPathComponent
-        basename.setAccessibilityLabel(String(localized: "Filename without .txt extension", comment: "Accessibility label of the filename field. Keep .txt unchanged"))
+        basename.setAccessibilityLabel(String(localized: "Filename without extension", comment: "Accessibility label of the filename field"))
         folderLabel.lineBreakMode = .byTruncatingMiddle
         folderLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         folderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         updateFolder()
-        let name = NSStackView(views: [basename, NSTextField(labelWithString: ".txt")])
+        let name = NSStackView(views: [basename, NSTextField(labelWithString: "." + file.pathExtension)])
         let folder = NSStackView(views: [folderLabel])
         folder.distribution = .fill
         let cancel = ActionButton(String(localized: "Cancel", comment: "Button that dismisses a dialog without acting")) { [weak self] in self?.close() }
@@ -169,7 +169,8 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
     static func filename(draft: String, original: URL) -> String {
         if draft == original.deletingPathExtension().lastPathComponent { return original.lastPathComponent }
         // Accept a pasted full filename without duplicating the fixed extension.
-        return draft.lowercased().hasSuffix(".txt") ? draft : draft + ".txt"
+        let suffix = "." + original.pathExtension
+        return draft.lowercased().hasSuffix(suffix.lowercased()) ? draft : draft + suffix
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
     func windowWillClose(_ notification: Notification) {

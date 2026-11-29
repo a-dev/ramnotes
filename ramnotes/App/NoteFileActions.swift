@@ -281,7 +281,7 @@ final class NoteFileActions {
             picker.accessoryView = accessory
             picker.nameFieldStringValue = destination.lastPathComponent
             picker.directoryURL = destination.deletingLastPathComponent()
-            picker.allowedContentTypes = [.plainText]
+            picker.allowedContentTypes = [UTType(filenameExtension: note.fileURL.pathExtension) ?? .plainText]
             picker.canCreateDirectories = true
             let complete: (NSApplication.ModalResponse) -> Void = { [weak self] response in
                 guard let self else { return }
@@ -327,8 +327,8 @@ final class NoteFileActions {
         let picker = NSSavePanel()
         picker.title = String(localized: "Save a Copy", comment: "Title of the save panel for saving a copy of a note")
         let base = note.fileURL.deletingPathExtension().lastPathComponent
-        picker.nameFieldStringValue = String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension") + ".txt"
-        picker.allowedContentTypes = [.plainText]
+        picker.nameFieldStringValue = String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension") + "." + note.fileURL.pathExtension
+        picker.allowedContentTypes = [UTType(filenameExtension: note.fileURL.pathExtension) ?? .plainText]
         let finish = { [weak self, weak origin] (refocus: Bool) in
             self?.unavailableActions.remove(note.id)
             guard refocus else { return }
