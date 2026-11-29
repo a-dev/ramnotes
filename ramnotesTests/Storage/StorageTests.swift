@@ -35,6 +35,7 @@ final class StorageTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testOpenPanelAcceptsExplicitMarkdownAndTextContentTypes() {
         let panel = NSOpenPanel()
         NoteFilePanelTypes.configure(panel)

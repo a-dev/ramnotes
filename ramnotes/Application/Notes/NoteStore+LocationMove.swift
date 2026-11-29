@@ -28,6 +28,85 @@ private extension LocationOperation {
 }
 
 extension NoteStore {
+    /// Captures direct children of the active default folder for one confirmation.
+    /// Discovery also registers files added outside the app before Settings opened.
+    func prepareFormatConversion(to format: NoteFileExtension, collectionToken token: CollectionToken) async throws -> PreparedFormatConversion {
+        try validate(token)
+        guard let folder, let activeFolderIdentity,
+              try StorageFiles.resourceID(folder) == activeFolderIdentity else { throw NoteOperationError.staleCollection }
+        // Reconciliation uses the same default-folder discovery and retains custom
+        // registrations. A direct scan here would drop those identities.
+        try await reconcile(collectionToken: token)
+        try validate(token)
+        guard self.folder == folder, self.activeFolderIdentity == activeFolderIdentity else { throw NoteOperationError.staleCollection }
+        if let defaultAccessFailure { throw defaultAccessFailure }
+        _ = try FolderScanner.candidates(in: folder) { try Task.checkCancellation() }
+        let notes = Array(records.values)
+        var candidates: [PreparedFormatConversion.Candidate] = []
+        for note in notes where note.availability == .available {
+            let url = note.fileURL
+            guard Self.sameDirectory(url.deletingLastPathComponent(), folder),
+                  let sourceFormat = NoteFileExtension(urlPathExtension: url.pathExtension), sourceFormat != format,
+                  let revision = note.fileRevision,
+                  let location = identities.identity(note.id), let resource = location.resource,
+                  location.parentResource == activeFolderIdentity else { continue }
+            candidates.append(.init(id: note.id, name: url.lastPathComponent,
+                locationRevision: location.revision, fileRevision: revision, resource: resource))
+        }
+        return PreparedFormatConversion(format: format, folder: folder, folderResource: activeFolderIdentity,
+            defaultDecision: identities.catalog.defaultDecision,
+            collectionToken: token, candidates: candidates.sorted { $0.name < $1.name })
+    }
+
+    /// Each move retains its own durable checkpoint. A failed entry never stops its neighbors.
+    func convertFormat(_ prepared: PreparedFormatConversion) throws -> FormatConversionResult {
+        try validate(prepared.collectionToken)
+        guard let folder, Self.sameDirectory(folder, prepared.folder),
+              activeFolderIdentity == prepared.folderResource,
+              identities.catalog.defaultDecision == prepared.defaultDecision,
+              try StorageFiles.resourceID(folder) == prepared.folderResource else { throw NoteOperationError.staleCollection }
+        var entries: [FormatConversionResult.Entry] = []
+        for candidate in prepared.candidates {
+            do {
+                try Task.checkCancellation()
+                guard let location = identities.identity(candidate.id),
+                      location.path == folder.appendingPathComponent(candidate.name).path,
+                      location.revision == candidate.locationRevision,
+                      location.resource == candidate.resource,
+                      location.parentResource == prepared.folderResource,
+                      let note = records[candidate.id], note.availability == .available,
+                      note.fileRevision == candidate.fileRevision,
+                      pending[candidate.id] == nil, !session.writing.contains(candidate.id),
+                      !unfinishedLocationOperations().contains(where: { $0.noteID == candidate.id }),
+                      let sourceFormat = NoteFileExtension(urlPathExtension: URL(fileURLWithPath: candidate.name).pathExtension),
+                      sourceFormat != prepared.format else { throw NoteOperationError.conflict }
+                try verifyLocationSource(location, revision: candidate.fileRevision)
+                let source = URL(fileURLWithPath: location.path)
+                // Read with the same codec as ordinary note opening; a changed or
+                // invalid UTF-8 file must not be renamed based on an old snapshot.
+                guard try StorageFiles.read(source).revision == candidate.fileRevision else { throw NoteOperationError.conflict }
+                let stem = String(candidate.name.dropLast(sourceFormat.suffix.count))
+                let destination = folder.appendingPathComponent(stem + prepared.format.suffix)
+                guard !StorageFiles.exists(destination) else { throw NoteOperationError.destinationOccupied }
+                let moved = moveNote(candidate.id, to: destination, collectionToken: prepared.collectionToken,
+                    locationRevision: candidate.locationRevision,
+                    editRevision: note.editRevision)
+                switch moved.outcome {
+                case .moved: entries.append(.init(name: candidate.name, outcome: .converted))
+                case .unchanged: entries.append(.init(name: candidate.name, outcome: .failed(.conflict)))
+                case .failed(.destinationOccupied): entries.append(.init(name: candidate.name, outcome: .conflict))
+                case let .failed(error): entries.append(.init(name: candidate.name, outcome: .failed(error)))
+                case .interrupted: entries.append(.init(name: candidate.name, outcome: .failed(moved.error ?? .locationOperationPending)))
+                }
+            } catch {
+                let failure = NoteFailureMapping.operationError(error)
+                entries.append(.init(name: candidate.name,
+                    outcome: failure == .destinationOccupied ? .conflict : .failed(failure)))
+            }
+        }
+        return FormatConversionResult(entries: entries)
+    }
+
     /// Runs as one storage transaction. First the caller ends composition, flushes the
     /// editor under its own lock, and then passes the edit revision.
     func moveNote(_ id: NoteID, to destination: URL, collectionToken token: CollectionToken,
@@ -254,3 +333,5 @@ extension NoteStore {
         }
     }
 }
+
+extension NoteStore: NoteFormatConverting {}

@@ -10,6 +10,146 @@ private func replaceFolderTestFile(at url: URL, with text: String) throws {
 }
 
 final class FolderTests: XCTestCase {
+    func testFormatConversionDiscoversFinderFilesAndKeepsBytesIdentityAndConflicts() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let selection = try await store.openSelectedFolder()
+        let folder = selection.url
+        let source = folder.appendingPathComponent("draft.v2.TXT")
+        let bytes = Data("first\r\nsecond\r\n".utf8)
+        try bytes.write(to: source)
+        let blocked = folder.appendingPathComponent("blocked.txt")
+        try Data("source".utf8).write(to: blocked)
+        let occupant = folder.appendingPathComponent("blocked.md")
+        try Data("occupant".utf8).write(to: occupant)
+        let nested = folder.appendingPathComponent("Nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("nested".utf8).write(to: nested.appendingPathComponent("nested.txt"))
+        try Data([0xff]).write(to: folder.appendingPathComponent("invalid.txt"))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("alias.txt"), withDestinationURL: source)
+
+        let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        XCTAssertEqual(Set(prepared.candidates.map(\.name)), ["draft.v2.TXT", "blocked.txt"])
+        let originalID = try XCTUnwrap(prepared.candidates.first { $0.name == "draft.v2.TXT" }?.id)
+        let result = try await store.convertFormat(prepared)
+        XCTAssertEqual(result.entries.count, 2)
+        XCTAssertTrue(result.entries.contains { entry in
+            guard entry.name == "draft.v2.TXT" else { return false }
+            if case .converted = entry.outcome { return true }
+            return false
+        })
+        XCTAssertTrue(result.entries.contains { entry in
+            guard entry.name == "blocked.txt" else { return false }
+            if case .conflict = entry.outcome { return true }
+            return false
+        })
+        let destination = folder.appendingPathComponent("draft.v2.md")
+        XCTAssertEqual(try Data(contentsOf: destination), bytes)
+        XCTAssertEqual(try Data(contentsOf: occupant), Data("occupant".utf8))
+        let known = await store.knownNote(originalID)
+        XCTAssertEqual(known?.fileURL, destination)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        let retry = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        XCTAssertFalse(retry.candidates.contains { $0.id == originalID })
+    }
+
+    func testFormatConversionRejectsStaleFolderAndLateDestination() async throws {
+        let fixture = try TestFixture()
+        let hooks = FolderHookRecorder()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: hooks.hooks)
+        let selection = try await store.openSelectedFolder()
+        let source = selection.url.appendingPathComponent("late.md")
+        try Data("source".utf8).write(to: source)
+        let prepared = try await store.prepareFormatConversion(to: .text, collectionToken: selection.collectionToken)
+        let destination = selection.url.appendingPathComponent("late.txt")
+        try Data("new occupant".utf8).write(to: destination)
+        let result = try await store.convertFormat(prepared)
+        XCTAssertEqual(result.entries.count, 1)
+        if case .conflict = result.entries[0].outcome {} else { XCTFail("Late destination must conflict") }
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new occupant".utf8))
+
+        let another = try makeFolder(named: "Other", in: fixture.root, text: "other")
+        _ = try await store.switchFolder(to: another, from: selection.collectionToken)
+        do {
+            _ = try await store.convertFormat(prepared)
+            XCTFail("Old confirmation must be stale")
+        } catch NoteOperationError.staleCollection {}
+    }
+
+    func testFormatConversionUsesSelectedCustomDefaultFolder() async throws {
+        let fixture = try TestFixture()
+        let hooks = FolderHookRecorder()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: hooks.hooks)
+        let selection = try await store.openSelectedFolder()
+        let custom = try makeFolder(named: "Selected", in: fixture.root, text: "selected")
+        let token = try await store.switchFolder(to: custom, from: selection.collectionToken)
+        let notes = try await store.discover(in: custom, collectionToken: token)
+        let external = try makeFolder(named: "External", in: fixture.root, text: "external")
+        let access = await store.folderAccess
+        let externalNote = try await store.registerCustomFile(external.appendingPathComponent("Same.txt"), parent: access.acquire(external))
+        let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: token)
+        XCTAssertEqual(prepared.candidates.map(\.id), notes.map(\.id))
+        XCTAssertFalse(prepared.candidates.contains { $0.id == externalNote.id })
+        let result = try await store.convertFormat(prepared)
+        XCTAssertEqual(result.entries.count, 1)
+        XCTAssertEqual(try Data(contentsOf: custom.appendingPathComponent("Same.md")), Data("selected".utf8))
+        let reverse = try await store.prepareFormatConversion(to: .text, collectionToken: token)
+        let reversed = try await store.convertFormat(reverse)
+        XCTAssertEqual(reversed.entries.count, 1)
+        if case .converted = reversed.entries[0].outcome {} else { XCTFail("Reverse conversion failed") }
+        XCTAssertEqual(try Data(contentsOf: custom.appendingPathComponent("Same.txt")), Data("selected".utf8))
+        XCTAssertEqual(try Data(contentsOf: externalNote.fileURL), Data("external".utf8))
+    }
+
+    func testFormatConversionReportsPendingEditWithoutRewritingSource() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let selection = try await store.openSelectedFolder()
+        let source = selection.url.appendingPathComponent("pending.txt")
+        let bytes = Data("disk\r\n".utf8)
+        try bytes.write(to: source)
+        let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        let id = try XCTUnwrap(prepared.candidates.first?.id)
+        let known = await store.knownNote(id)
+        let note = try XCTUnwrap(known)
+        try await store.setWriting(true, for: note.id)
+        let edit = EditSnapshot(id: note.id, collectionToken: selection.collectionToken,
+            revision: EditRevision(rawValue: 1), baseRevision: note.fileRevision,
+            text: "unsaved", locationRevision: note.locationRevision)
+        _ = await store.submit(edit)
+        let result = try await store.convertFormat(prepared)
+        XCTAssertEqual(result.entries.count, 1)
+        if case .failed = result.entries[0].outcome {} else { XCTFail("Pending edit must be reported") }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: selection.url.appendingPathComponent("pending.md").path))
+        let hasPending = await store.hasPendingEdits()
+        XCTAssertTrue(hasPending)
+    }
+
+    func testFormatConversionInterruptedRenameResumesOnRestart() async throws {
+        let fixture = try TestFixture()
+        let interrupted = try NoteStore(support: fixture.root, clock: fixture.clock, fault: {
+            if $0 == .moveAfterFilesystem { throw NoteOperationError.inputOutput("interrupted") }
+        })
+        let selection = try await interrupted.openSelectedFolder()
+        let source = selection.url.appendingPathComponent("resume.txt")
+        let bytes = Data("before\r\nafter".utf8)
+        try bytes.write(to: source)
+        let prepared = try await interrupted.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        let id = try XCTUnwrap(prepared.candidates.first?.id)
+        let result = try await interrupted.convertFormat(prepared)
+        XCTAssertEqual(result.entries.count, 1)
+        if case .failed = result.entries[0].outcome {} else { XCTFail("Interruption must be reported") }
+
+        let restarted = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let reopened = try await restarted.openSelectedFolder()
+        let destination = selection.url.appendingPathComponent("resume.md")
+        XCTAssertEqual(reopened.notes.first { $0.id == id }?.fileURL, destination)
+        XCTAssertEqual(try Data(contentsOf: destination), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+    }
+
     func testScanRemovesOnlyStaleTemporaryFiles() throws {
         let fixture = try TestFixture()
         let folder = fixture.root.appendingPathComponent("Notes", isDirectory: true)
