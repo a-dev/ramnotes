@@ -93,7 +93,7 @@ enum StorageFiles {
     }
 
     static func supported(_ url: URL) throws -> Bool {
-        guard NoteFileExtension(urlPathExtension: url.pathExtension) == .text else { return false }
+        guard NoteFileExtension(urlPathExtension: url.pathExtension) != nil else { return false }
         let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey])
         return values.isRegularFile == true && values.isSymbolicLink != true && values.isPackage != true
     }

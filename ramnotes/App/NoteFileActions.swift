@@ -1,5 +1,16 @@
 import ramnotesDomain
 import AppKit
+import UniformTypeIdentifiers
+
+enum NoteFilePanelTypes {
+    static let supported: [UTType] = NoteFileExtension.allCases.compactMap {
+        UTType(filenameExtension: $0.rawValue)
+    }
+
+    static func configure(_ panel: NSOpenPanel) {
+        panel.allowedContentTypes = supported
+    }
+}
 
 /// What file actions need from the app. Read at each step, so actions see a folder switch
 /// or reload that happens mid-action.
@@ -127,12 +138,13 @@ final class NoteFileActions {
         defer { if !locateStarted { unavailableActions.remove(note.id); returnFocus() } }
         let picker = NSOpenPanel()
         picker.title = String(localized: "Locate file", comment: "Title of the file panel for choosing the file of an unavailable note")
-        picker.message = String(localized: "Select the note’s .txt file. Selecting a different file links this note to that file. Retained edits remain available in recovery.", comment: "Message in the Locate file panel. Keep .txt unchanged")
+        picker.message = String(localized: "Select the note’s .txt or .md file. Selecting a different file links this note to that file. Retained edits remain available in recovery.", comment: "Message in the Locate file panel")
         picker.prompt = String(localized: "Locate", comment: "Button of the Locate file panel that links the note to the selected file (verb)")
         picker.directoryURL = note.fileURL.deletingLastPathComponent()
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
+        NoteFilePanelTypes.configure(picker)
         guard picker.runModal() == .OK, let url = picker.url else { return }
         locateStarted = true
         Task {
@@ -198,11 +210,11 @@ final class NoteFileActions {
         guard discovery.actionsAllowed() else { return }
         let picker = NSOpenPanel()
         picker.title = String(localized: "Add Existing Files", comment: "Title of the file panel for adding text files")
-        picker.message = String(localized: "Add .txt files in place.", comment: "Message in the Add Existing Files panel: files stay where they are. Keep .txt unchanged")
+        picker.message = String(localized: "Add .txt and .md files in place.", comment: "Message in the Add Existing Files panel: files stay where they are")
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = true
-        picker.allowedContentTypes = [.plainText]
+        NoteFilePanelTypes.configure(picker)
         guard picker.runModal() == .OK else { return }
         registerExistingFiles(picker.urls)
     }

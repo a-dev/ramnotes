@@ -132,7 +132,7 @@ final class FolderAccess: Sendable {
     func acquireDestinationFile(_ url: URL) throws -> FolderLease {
         let canonical = url.standardizedFileURL
         let recovery = support.appendingPathComponent("Recovery").resolvingSymlinksInPath().path
-        guard canonical.isFileURL, NoteFileExtension(urlPathExtension: canonical.pathExtension) == .text,
+        guard canonical.isFileURL, NoteFileExtension(urlPathExtension: canonical.pathExtension) != nil,
               !canonical.resolvingSymlinksInPath().path.hasPrefix(recovery + "/") else {
             throw NoteOperationError.invalidFilename
         }

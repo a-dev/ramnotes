@@ -2060,52 +2060,8 @@
         }
       }
     },
-    "Add .txt files in place." : {
-      "comment" : "Message in the Add Existing Files panel: files stay where they are. Keep .txt unchanged",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أضف ملفات .txt دون نقلها."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".txt-Dateien hinzufügen, ohne sie zu bewegen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Añade archivos .txt sin moverlos."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajoutez des fichiers .txt sans les déplacer."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".txtファイルを移動せずに追加します。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Adicione arquivos .txt sem movê-los."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加 .txt 文件，文件保留在原位置。"
-          }
-        }
-      }
+    "Add .txt and .md files in place." : {
+      "comment" : "Message in the Add Existing Files panel: files stay where they are. Translations deferred to phase 6."
     },
     "Add a key" : {
       "comment" : "Prompt in the shortcut recording popover after modifier keys were pressed",
@@ -5897,52 +5853,8 @@
         }
       }
     },
-    "Drop .txt files here, or add existing files." : {
-      "comment" : "Empty note list message. Keep .txt unchanged",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أفلت ملفات .txt هنا، أو أضف ملفات موجودة."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legen Sie .txt-Dateien hier ab oder fügen Sie vorhandene Dateien hinzu."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Suelta aquí archivos .txt o añade archivos existentes."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Déposez des fichiers .txt ici ou ajoutez des fichiers existants."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".txtファイルをここにドロップするか、既存のファイルを追加してください。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Solte arquivos .txt aqui ou adicione arquivos existentes."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将 .txt 文件拖放到此处，或添加现有文件。"
-          }
-        }
-      }
+    "Drop .txt or .md files here, or add existing files." : {
+      "comment" : "Empty note list message. Translations deferred to phase 6."
     },
     "Each original file will be moved to Trash. You can restore it in Finder." : {
       "comment" : "Confirmation text before moving several notes to the Trash. Use the system terms for Trash and Finder",
@@ -6132,52 +6044,8 @@
         }
       }
     },
-    "Enter a nonempty filename without separators and with a .txt extension." : {
-      "comment" : "Error for an invalid note filename. Keep .txt unchanged",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أدخل اسم ملف بامتداد .txt لا يحتوي على / أو :."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Geben Sie einen Dateinamen mit der Endung .txt ein. Er darf nicht leer sein und keine Trennzeichen enthalten."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Escribe un nombre de archivo que termine en .txt y no contenga «/» ni «:»."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saisissez un nom de fichier se terminant par .txt, sans barre oblique ni deux-points."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイル名を入力してください。区切り文字は使えません。拡張子は.txtにしてください。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Digite um nome de arquivo terminado em .txt, sem barras (/) nem dois-pontos (:)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请输入以 .txt 结尾的文件名。文件名不能为空，也不能包含路径分隔符。"
-          }
-        }
-      }
+    "Enter a nonempty filename without separators and with a .txt or .md extension." : {
+      "comment" : "Error for an invalid note filename. Translations deferred to phase 6."
     },
     "Error" : {
       "comment" : "Accessibility description of the warning icon next to a save error",
@@ -17100,52 +16968,8 @@
         }
       }
     },
-    "Select the note’s .txt file. Selecting a different file links this note to that file. Retained edits remain available in recovery." : {
-      "comment" : "Message in the Locate file panel. Keep .txt unchanged",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "حدد ملف .txt الخاص بهذه الملاحظة. إذا حددت ملفًا آخر، فستُربط الملاحظة به. تبقى التعديلات المحفوظة متاحة في الاسترداد."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wählen Sie die .txt-Datei der Notiz aus. Wählen Sie eine andere Datei, wird die Notiz mit dieser Datei verknüpft. Aufbewahrte Änderungen bleiben in der Wiederherstellung verfügbar."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selecciona el archivo .txt de la nota. Si eliges otro archivo, la nota quedará vinculada a él. Los cambios conservados siguen disponibles en la recuperación."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sélectionnez le fichier .txt de la note. Si vous choisissez un autre fichier, la note sera liée à ce fichier. Les modifications conservées restent dans la récupération."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "メモの.txtファイルを選択してください。別のファイルを選択すると、このメモはそのファイルにリンクされます。保持された編集内容は、引き続き復旧から開けます。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selecione o arquivo .txt da nota. Se você escolher outro arquivo, a nota passa a usar esse arquivo. As alterações mantidas continuam disponíveis na recuperação."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请选择此笔记的 .txt 文件。如果选择其他文件，此笔记会改为链接到那个文件。已保留的编辑仍可在恢复笔记中找到。"
-          }
-        }
-      }
+    "Select the note’s .txt or .md file. Selecting a different file links this note to that file. Retained edits remain available in recovery." : {
+      "comment" : "Message in the Locate file panel. Translations deferred to phase 6."
     },
     "Semibold" : {
       "comment" : "Font weight name of the system font",

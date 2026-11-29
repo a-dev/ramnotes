@@ -1,9 +1,49 @@
 import ramnotesDomain
 import XCTest
+import AppKit
+import UniformTypeIdentifiers
 import Darwin
 @testable import ramnotes
 
 final class StorageTests: XCTestCase {
+    func testMarkdownAndTextFilesAreDiscoveredAndRegisteredAsLiteralUTF8() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        let markdown = folder.appendingPathComponent("draft.v2.MD")
+        let text = folder.appendingPathComponent("plain.TXT")
+        try Data("# Literal **Markdown**\r\n".utf8).write(to: markdown)
+        try Data("Plain text".utf8).write(to: text)
+
+        XCTAssertTrue(try StorageFiles.supported(markdown))
+        XCTAssertTrue(try StorageFiles.supported(text))
+        XCTAssertFalse(try StorageFiles.supported(folder.appendingPathComponent("unsupported.rtf")))
+        let candidates = try FolderScanner.candidates(in: folder) {}
+        XCTAssertEqual(Set(candidates.map(\.url.lastPathComponent)), ["draft.v2.MD", "plain.TXT"])
+
+        let token = CollectionToken()
+        let results = await store.registerFiles([markdown, text], collectionToken: token)
+        XCTAssertEqual(results.count, 2)
+        for result in results {
+            guard case let .success(note) = result.outcome else {
+                return XCTFail("Expected \(result.url.lastPathComponent) to register")
+            }
+            XCTAssertEqual(note.text, result.url == markdown ? "# Literal **Markdown**\r\n" : "Plain text")
+            XCTAssertEqual(try Data(contentsOf: note.fileURL), try Data(contentsOf: result.url))
+        }
+    }
+
+    func testOpenPanelAcceptsExplicitMarkdownAndTextContentTypes() {
+        let panel = NSOpenPanel()
+        NoteFilePanelTypes.configure(panel)
+
+        let extensions = Set(panel.allowedContentTypes.flatMap { $0.tags[.filenameExtension] ?? [] })
+        XCTAssertTrue(extensions.contains("md"))
+        XCTAssertTrue(extensions.contains("txt"))
+        XCTAssertEqual(panel.allowedContentTypes.count, 2,
+            "The picker should derive one allowed content type for each supported suffix.")
+    }
+
     func testCloudDownloadRequestFailureRemainsPlaceholderAndRetryReadsExactBytes() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         defer { try? FileManager.default.removeItem(at: url) }

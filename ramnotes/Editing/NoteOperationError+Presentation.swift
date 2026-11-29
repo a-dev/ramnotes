@@ -5,7 +5,7 @@ extension NoteOperationError: LocalizedError {
         switch self {
         case let .accessFailure(failure): String(localized: failure.message)
         case .destinationOccupied: String(localized: "A file already exists at the destination. Choose another name.", comment: "Error when renaming or moving onto an existing file")
-        case .invalidFilename: String(localized: "Enter a nonempty filename without separators and with a .txt extension.", comment: "Error for an invalid note filename. Keep .txt unchanged")
+        case .invalidFilename: String(localized: "Enter a nonempty filename without separators and with a .txt or .md extension.", comment: "Error for an invalid note filename")
         case .locationOperationPending: String(localized: "A location operation needs reconciliation. Retry it before changing this note.", comment: "Error when an unfinished move or rename blocks a new one")
         case .conflict: String(localized: "The note changed outside RAMnotes.", comment: "Error when the note file changed on disk. Keep the product name RAMnotes unchanged.")
         case .notOriginalFile: String(localized: "The selected file is not the original file of this note. Select the original file to restore access.", comment: "Error when Restore File Access receives a different file")
