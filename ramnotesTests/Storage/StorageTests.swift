@@ -10,10 +10,12 @@ final class StorageTests: XCTestCase {
         let fixture = try TestFixture()
         let store = try NoteStore(support: fixture.root, clock: fixture.clock)
         let folder = await store.defaultFolder()
-        let markdown = folder.appendingPathComponent("draft.v2.MD")
-        let text = folder.appendingPathComponent("plain.TXT")
+        let markdown = fixture.root.appendingPathComponent("draft.v2.MD")
+        let text = fixture.root.appendingPathComponent("plain.TXT")
         try Data("# Literal **Markdown**\r\n".utf8).write(to: markdown)
         try Data("Plain text".utf8).write(to: text)
+        try Data(contentsOf: markdown).write(to: folder.appendingPathComponent(markdown.lastPathComponent))
+        try Data(contentsOf: text).write(to: folder.appendingPathComponent(text.lastPathComponent))
 
         XCTAssertTrue(try StorageFiles.supported(markdown))
         XCTAssertTrue(try StorageFiles.supported(text))
@@ -21,8 +23,8 @@ final class StorageTests: XCTestCase {
         let candidates = try FolderScanner.candidates(in: folder) {}
         XCTAssertEqual(Set(candidates.map(\.url.lastPathComponent)), ["draft.v2.MD", "plain.TXT"])
 
-        let token = CollectionToken()
-        let results = await store.registerFiles([markdown, text], collectionToken: token)
+        let selection = try await store.openSelectedFolder()
+        let results = await store.registerFiles([markdown, text], collectionToken: selection.collectionToken)
         XCTAssertEqual(results.count, 2)
         for result in results {
             guard case let .success(note) = result.outcome else {

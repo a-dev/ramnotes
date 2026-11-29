@@ -2,6 +2,7 @@ import ramnotesDomain
 import AppKit
 import UniformTypeIdentifiers
 
+@MainActor
 enum NoteFilePanelTypes {
     static let supported: [UTType] = NoteFileExtension.allCases.compactMap {
         UTType(filenameExtension: $0.rawValue)

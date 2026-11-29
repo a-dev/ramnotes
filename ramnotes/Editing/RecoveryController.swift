@@ -208,7 +208,7 @@ final class RecoveryController {
             guard let controller, let window = controller.window else { return }
             let panel = NSSavePanel()
             let sourceExtension = NoteFileExtension(urlPathExtension: controller.editor.note.fileURL.pathExtension) == nil
-                ? settings.defaultNewFileFormat.rawValue : controller.editor.note.fileURL.pathExtension
+                ? self.settings.defaultNewFileFormat.rawValue : controller.editor.note.fileURL.pathExtension
             panel.nameFieldStringValue = String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension") + "." + sourceExtension
             panel.allowedContentTypes = [UTType(filenameExtension: sourceExtension) ?? .plainText]
             panel.beginSheetModal(for: window) { response in
