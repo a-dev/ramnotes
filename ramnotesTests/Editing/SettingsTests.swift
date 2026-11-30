@@ -60,6 +60,25 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
     }
 
+    func testSelectingTextShowsConversionSheetOnSettingsWindow() async throws {
+        let host = FormatSettingsHost()
+        host.candidateNames = ["a.md"]
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        let window = try XCTUnwrap(coordinator.fileFormatPopUp?.window)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { window.attachedSheet != nil }
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        try await waitUntil { host.convertCount == 1 }
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
+    }
+
     func testUnavailableFolderSkipsPromptWithoutError() async throws {
         let app = AppCoordinator()
         let prepared = try await app.prepareFormatConversion(to: .markdown)

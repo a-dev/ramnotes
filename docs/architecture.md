@@ -36,6 +36,8 @@ Presentation consumes application capabilities. Views hold no store, catalog, jo
 `LocationWorkflow` includes live editor text in location actions. `DeletionWorkflow` locks and flushes editors before sequential Trash operations.
 `LifecycleController` coordinates startup, folder changes, and Quit. Before format conversion, it locks the open editors, ends composition, and flushes their text; the lock holds until the renames finish. `SettingsCoordinator` owns settings presentation and persistence; `AppCoordinator` implements its `SettingsHost` capability for default-folder format discovery and confirmed conversion. Candidate discovery and conversion delegate to serialized `NoteStore` location workflows. Conversion saves each pending edit before the rename, while location infrastructure performs the coordinated no-overwrite renames and durable checkpoints.
 
+The format conversion confirmation runs on the main actor after candidate discovery finishes.
+
 ## Stored files
 
 These paths are inside the app container's Application Support directory.

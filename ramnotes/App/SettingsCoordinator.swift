@@ -36,8 +36,8 @@ final class SettingsCoordinator {
     private var controller: SettingsController?
     var fileFormatPopUp: NSPopUpButton? { controller?.fileFormatPopUp }
     private var formatRequest = UUID()
-    var presentFormatAlert: (NSAlert, NSWindow?) async -> NSApplication.ModalResponse = { alert, window in
-        if let window { return await withCheckedContinuation { continuation in alert.beginSheetModal(for: window) { continuation.resume(returning: $0) } } }
+    var presentFormatAlert: @MainActor (NSAlert, NSWindow?) async -> NSApplication.ModalResponse = { alert, window in
+        if let window { return await alert.beginSheetModal(for: window) }
         return alert.runModal()
     }
     weak var host: SettingsHost?
