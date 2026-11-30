@@ -284,7 +284,7 @@
       }
     },
     "%@: %@" : {
-      "comment" : "Line in the Add Existing Files results. First value is a file name, second is the system error\nLine in the Remove from List results. First value is a file name, second is the error\nOne Trash failure: file name, then the reason\nOne line in the move result: a file path, then the reason it was not moved. Both values are inserted as is",
+      "comment" : "Line in the Add Existing Files results. First value is a file name, second is the system error\nLine in the Remove from List results. First value is a file name, second is the error\nOne Trash failure: file name, then the reason\nOne line in the move result: a file path, then the reason it was not moved. Both values are inserted as is\nOne line in the format conversion result: a file name, then the reason it was not converted",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -13071,7 +13071,6 @@
     },
     "OK" : {
       "comment" : "Button that dismisses an informational dialog",
-      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -21189,7 +21188,7 @@
       }
     },
     "%@: destination already exists" : {
-      "comment" : "Conversion result for a filename collision",
+      "comment" : "Conversion result for a filename collision. The value is the file name.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

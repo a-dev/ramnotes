@@ -152,7 +152,7 @@ final class NoteFileActions {
         defer { if !locateStarted { unavailableActions.remove(note.id); returnFocus() } }
         let picker = NSOpenPanel()
         picker.title = String(localized: "Locate file", comment: "Title of the file panel for choosing the file of an unavailable note")
-        picker.message = String(localized: "Select the note’s .txt or .md file. Selecting a different file links this note to that file. Retained edits remain available in recovery.", comment: "Message in the Locate file panel")
+        picker.message = String(localized: "Select the note’s .txt or .md file. Selecting a different file links this note to that file. Retained edits remain available in recovery.", comment: "Message in the Locate file panel. Keep .txt and .md unchanged.")
         picker.prompt = String(localized: "Locate", comment: "Button of the Locate file panel that links the note to the selected file (verb)")
         picker.directoryURL = note.fileURL.deletingLastPathComponent()
         picker.canChooseFiles = true
@@ -224,7 +224,7 @@ final class NoteFileActions {
         guard discovery.actionsAllowed() else { return }
         let picker = NSOpenPanel()
         picker.title = String(localized: "Add Existing Files", comment: "Title of the file panel for adding text files")
-        picker.message = String(localized: "Add .txt and .md files in place.", comment: "Message in the Add Existing Files panel: files stay where they are")
+        picker.message = String(localized: "Add .txt and .md files in place.", comment: "Message in the Add Existing Files panel: files stay where they are. Keep .txt and .md unchanged.")
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = true

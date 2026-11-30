@@ -67,7 +67,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
     func needsAccessRepair(_ note: NoteSnapshot) -> Bool {
         availability(of: note) != .missingOriginal && note.accessFailure?.requiresFolderAccess == true
     }
-    let emptyMessage = NSTextField(wrappingLabelWithString: String(localized: "Drop .txt or .md files here, or add existing files.", comment: "Empty note list message"))
+    let emptyMessage = NSTextField(wrappingLabelWithString: String(localized: "Drop .txt or .md files here, or add existing files.", comment: "Empty note list message. Keep .txt and .md unchanged."))
     // Hide the whole row, not only its children: an empty arranged row still adds stack spacing.
     private let emptyActions = NSStackView()
     private var headerRowWidths: [NSLayoutConstraint] = []

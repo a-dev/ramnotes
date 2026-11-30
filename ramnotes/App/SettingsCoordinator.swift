@@ -184,15 +184,15 @@ final class SettingsCoordinator {
         let failures = result.entries.compactMap { entry -> String? in
             switch entry.outcome {
             case .converted: nil
-            case .conflict: String(localized: "\(PathIsolation.isolate(entry.name)): destination already exists", comment: "Conversion result for a filename collision")
-            case .failed(let error): String(localized: "\(PathIsolation.isolate(entry.name)): \(error.localizedDescription)", comment: "Conversion result for an access or file error")
+            case .conflict: String(localized: "\(PathIsolation.isolate(entry.name)): destination already exists", comment: "Conversion result for a filename collision. The value is the file name.")
+            case .failed(let error): String(localized: "\(PathIsolation.isolate(entry.name)): \(error.localizedDescription)", comment: "One line in the format conversion result: a file name, then the reason it was not converted")
             }
         }
         guard !failures.isEmpty else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "Some files could not be converted.", comment: "Settings conversion partial result title")
         alert.informativeText = failures.joined(separator: "\n")
-        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: String(localized: "OK", comment: "Button that dismisses an informational dialog"))
         if let window = controller?.window { alert.beginSheetModal(for: window) }
         else { alert.runModal() }
     }
@@ -201,7 +201,7 @@ final class SettingsCoordinator {
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: String(localized: "OK"))
+        alert.addButton(withTitle: String(localized: "OK", comment: "Button that dismisses an informational dialog"))
         if let window = controller?.window { alert.beginSheetModal(for: window) }
         else { alert.runModal() }
     }
