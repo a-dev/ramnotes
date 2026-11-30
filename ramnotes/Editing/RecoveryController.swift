@@ -1,5 +1,6 @@
 import ramnotesDomain
 import AppKit
+import UniformTypeIdentifiers
 
 /// What recovery needs from the app. Recovery reads it at each step, so it sees a folder
 /// switch or reload that happens mid-action.
@@ -206,7 +207,9 @@ final class RecoveryController {
         controller.exportRequested = { [weak controller] in
             guard let controller, let window = controller.window else { return }
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension") + ".txt"
+            NoteFilePanelTypes.configureSavePanel(panel, sourceURL: controller.editor.note.fileURL,
+                defaultFormat: self.settings.defaultNewFileFormat,
+                suggestedBaseName: String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension"))
             panel.beginSheetModal(for: window) { response in
                 Task { @MainActor in controller.restoreRecoveryActionFocus(to: "Export") }
                 guard response == .OK, let url = panel.url else { return }

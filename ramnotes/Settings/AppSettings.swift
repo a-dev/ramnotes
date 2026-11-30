@@ -40,6 +40,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var shortcut: String? = ShortcutChord.default.storedValue
     var listGlobalShortcut = ShortcutChord.toggleWithList.storedValue
     var bringNotesForwardWhenInactive = true
+    var defaultNewFileFormat: NoteFileExtension = .defaultForNewNotes
 
     init() {}
 
@@ -48,6 +49,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         case menuBarGestureEnabled, menuBarHorizontalGestureEnabled, nextNoteShortcut, previousNoteShortcut, shortcut
         case noteListShortcut, moveToTrashShortcut, listGlobalShortcut, bringNotesForwardWhenInactive
         case increaseFontShortcut, decreaseFontShortcut, resetFontShortcut
+        case defaultNewFileFormat
     }
 
     // Only a missing key means an older schema. An invalid value blocks overwriting
@@ -75,6 +77,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         resetFontShortcut = try fields.decodeIfPresent(String.self, forKey: .resetFontShortcut)
         if fields.contains(.shortcut) { shortcut = try fields.decodeIfPresent(String.self, forKey: .shortcut) }
         if fields.contains(.listGlobalShortcut) { listGlobalShortcut = try fields.decode(String.self, forKey: .listGlobalShortcut) }
+        if fields.contains(.defaultNewFileFormat) { defaultNewFileFormat = try fields.decode(NoteFileExtension.self, forKey: .defaultNewFileFormat) }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -100,5 +103,6 @@ struct AppSettings: Codable, Equatable, Sendable {
         try fields.encode(shortcut, forKey: .shortcut)
         try fields.encode(listGlobalShortcut, forKey: .listGlobalShortcut)
         try fields.encode(bringNotesForwardWhenInactive, forKey: .bringNotesForwardWhenInactive)
+        try fields.encode(defaultNewFileFormat, forKey: .defaultNewFileFormat)
     }
 }

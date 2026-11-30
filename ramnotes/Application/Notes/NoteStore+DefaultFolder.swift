@@ -29,8 +29,9 @@ private struct DefaultFolderFilenameCandidates {
 
     init(original: String) {
         self.original = original
-        self.stem = String(original.dropLast(4))
-        self.ext = String(original.suffix(4))
+        let suffixLength = (NoteFilename.fileExtension(of: original)?.suffix.count) ?? 0
+        self.stem = String(original.dropLast(suffixLength))
+        self.ext = String(original.suffix(suffixLength))
     }
 
     mutating func next() -> String {

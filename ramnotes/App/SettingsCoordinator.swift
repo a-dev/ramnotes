@@ -1,3 +1,4 @@
+import ramnotesDomain
 import AppKit
 
 /// What the settings layer needs from the app. Small, so tests can fake it.
@@ -10,6 +11,8 @@ protocol SettingsHost: AnyObject {
     var folderStatus: String { get }
     var defaultFolderMissing: Bool { get }
     func chooseFolder()
+    func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion?
+    func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult
 }
 
 extension SettingsHost {
@@ -31,10 +34,17 @@ final class SettingsCoordinator {
     private var listShortcutSettingsMessage = ""
     var makeUpdateControls: (() -> NSView)?
     private var controller: SettingsController?
+    var fileFormatPopUp: NSPopUpButton? { controller?.fileFormatPopUp }
+    private var formatRequest = UUID()
+    var presentFormatAlert: (NSAlert, NSWindow?) async -> NSApplication.ModalResponse = { alert, window in
+        if let window { return await withCheckedContinuation { continuation in alert.beginSheetModal(for: window) { continuation.resume(returning: $0) } } }
+        return alert.runModal()
+    }
     weak var host: SettingsHost?
 
     /// Installs settings read from disk. Does not save them again.
     func load(_ value: AppSettings) {
+        formatRequest = UUID()
         settings = EditorTypography.normalized(value)
         NSApp.appearance = settings.appearance.nativeAppearance
         controller?.reload(settings)
@@ -126,6 +136,83 @@ final class SettingsCoordinator {
         controller.showLoginRefresh(loginService.status == .requiresApproval)
     }
 
+    private func changeFileFormat(_ format: NoteFileExtension) {
+        let request = UUID()
+        formatRequest = request
+        Task { [weak self] in
+            guard let self else { return }
+            guard let host else {
+                showFormatError(Self.discoveryFailureMessage, NoteOperationError.unavailable)
+                return
+            }
+            do {
+                guard let prepared = try await host.prepareFormatConversion(to: format),
+                      request == formatRequest, settings.defaultNewFileFormat == format,
+                      !prepared.candidates.isEmpty else { return }
+                let alert = Self.conversionAlert(for: format)
+                let response = await presentFormatAlert(alert, controller?.window)
+                guard response == .alertFirstButtonReturn, request == formatRequest,
+                      settings.defaultNewFileFormat == format else { return }
+                let result: FormatConversionResult
+                do { result = try await host.convertFormat(prepared) }
+                catch {
+                    guard request == formatRequest else { return }
+                    showFormatError(String(localized: "Could not convert files in the default folder.", comment: "Settings error when confirmed conversion fails"), error)
+                    return
+                }
+                guard request == formatRequest else { return }
+                showConversionResult(result)
+            } catch {
+                guard request == formatRequest else { return }
+                showFormatError(Self.discoveryFailureMessage, error)
+            }
+        }
+    }
+
+    static func conversionAlert(for format: NoteFileExtension) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = switch format {
+                case .markdown: String(localized: "Convert all current files in the default folder to Markdown (.md)?", comment: "Confirmation after choosing Markdown as the new note format")
+                case .text: String(localized: "Convert all current files in the default folder to Text (.txt)?", comment: "Confirmation after choosing text as the new note format")
+                }
+        alert.addButton(withTitle: String(localized: "Convert", comment: "Confirm converting eligible notes in the default folder"))
+        alert.addButton(withTitle: String(localized: "Keep Current Files", comment: "Decline conversion while keeping the selected format for future notes"))
+        return alert
+    }
+
+    private func showConversionResult(_ result: FormatConversionResult) {
+        let failures = result.entries.compactMap { entry -> String? in
+            switch entry.outcome {
+            case .converted: nil
+            case .conflict: String(localized: "\(PathIsolation.isolate(entry.name)): destination already exists", comment: "Conversion result for a filename collision. The value is the file name.")
+            case .failed(let error): String(localized: "\(PathIsolation.isolate(entry.name)): \(error.localizedDescription)", comment: "One line in the format conversion result: a file name, then the reason it was not converted")
+            }
+        }
+        guard !failures.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Some files could not be converted.", comment: "Settings conversion partial result title")
+        alert.informativeText = failures.joined(separator: "\n")
+        alert.addButton(withTitle: String(localized: "OK", comment: "Button that dismisses an informational dialog"))
+        present(alert)
+    }
+
+    private static var discoveryFailureMessage: String {
+        String(localized: "Could not check the default folder for files to convert.", comment: "Settings error when conversion candidate discovery fails")
+    }
+
+    private func present(_ alert: NSAlert) {
+        if let window = controller?.window { alert.beginSheetModal(for: window) }
+        else { alert.runModal() }
+    }
+
+    private func showFormatError(_ message: String, _ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: String(localized: "OK", comment: "Button that dismisses an informational dialog"))
+        present(alert)
+    }
+
     private func makeController() -> SettingsController {
         let controller = SettingsController(settings: settings, updateControls: makeUpdateControls?())
         controller.changed = { [weak self] value in
@@ -157,6 +244,7 @@ final class SettingsCoordinator {
         }
         controller.recorder.recorded = { [weak self] in self?.registerShortcut($0, persist: true) }
         controller.listGlobalRecorder.recorded = { [weak self] in self?.registerListShortcut($0, persist: true) }
+        controller.fileFormatChanged = { [weak self] in self?.changeFileFormat($0) }
         controller.chooseFolder = { [weak self] in self?.host?.chooseFolder() }
         controller.loginChanged = { [weak self] enabled in
             guard let self else { return }

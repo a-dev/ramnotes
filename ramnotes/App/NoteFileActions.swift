@@ -1,11 +1,13 @@
 import ramnotesDomain
 import AppKit
+import UniformTypeIdentifiers
 
 /// What file actions need from the app. Read at each step, so actions see a folder switch
 /// or reload that happens mid-action.
 @MainActor
 protocol NoteFileActionsHost: AnyObject {
     var store: NoteStore? { get }
+    var defaultNewFileFormat: NoteFileExtension { get }
     var locationWorkflow: LocationWorkflow? { get }
     var folder: FolderSelection? { get }
     var windows: WindowCoordinator? { get }
@@ -127,12 +129,13 @@ final class NoteFileActions {
         defer { if !locateStarted { unavailableActions.remove(note.id); returnFocus() } }
         let picker = NSOpenPanel()
         picker.title = String(localized: "Locate file", comment: "Title of the file panel for choosing the file of an unavailable note")
-        picker.message = String(localized: "Select the note’s .txt file. Selecting a different file links this note to that file. Retained edits remain available in recovery.", comment: "Message in the Locate file panel. Keep .txt unchanged")
+        picker.message = String(localized: "Select the note’s .txt or .md file. Selecting a different file links this note to that file. Retained edits remain available in recovery.", comment: "Message in the Locate file panel. Keep .txt and .md unchanged.")
         picker.prompt = String(localized: "Locate", comment: "Button of the Locate file panel that links the note to the selected file (verb)")
         picker.directoryURL = note.fileURL.deletingLastPathComponent()
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
+        NoteFilePanelTypes.configure(picker)
         guard picker.runModal() == .OK, let url = picker.url else { return }
         locateStarted = true
         Task {
@@ -198,11 +201,11 @@ final class NoteFileActions {
         guard discovery.actionsAllowed() else { return }
         let picker = NSOpenPanel()
         picker.title = String(localized: "Add Existing Files", comment: "Title of the file panel for adding text files")
-        picker.message = String(localized: "Add .txt files in place.", comment: "Message in the Add Existing Files panel: files stay where they are. Keep .txt unchanged")
+        picker.message = String(localized: "Add .txt and .md files in place.", comment: "Message in the Add Existing Files panel: files stay where they are. Keep .txt and .md unchanged.")
         picker.canChooseFiles = true
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = true
-        picker.allowedContentTypes = [.plainText]
+        NoteFilePanelTypes.configure(picker)
         guard picker.runModal() == .OK else { return }
         registerExistingFiles(picker.urls)
     }
@@ -267,9 +270,10 @@ final class NoteFileActions {
                 explanation.bottomAnchor.constraint(equalTo: accessory.bottomAnchor, constant: -12)
             ])
             picker.accessoryView = accessory
-            picker.nameFieldStringValue = destination.lastPathComponent
+            NoteFilePanelTypes.configureSavePanel(picker, sourceURL: destination,
+                defaultFormat: host?.defaultNewFileFormat ?? .defaultForNewNotes,
+                suggestedBaseName: destination.deletingPathExtension().lastPathComponent)
             picker.directoryURL = destination.deletingLastPathComponent()
-            picker.allowedContentTypes = [.plainText]
             picker.canCreateDirectories = true
             let complete: (NSApplication.ModalResponse) -> Void = { [weak self] response in
                 guard let self else { return }
@@ -315,8 +319,9 @@ final class NoteFileActions {
         let picker = NSSavePanel()
         picker.title = String(localized: "Save a Copy", comment: "Title of the save panel for saving a copy of a note")
         let base = note.fileURL.deletingPathExtension().lastPathComponent
-        picker.nameFieldStringValue = String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension") + ".txt"
-        picker.allowedContentTypes = [.plainText]
+        NoteFilePanelTypes.configureSavePanel(picker, sourceURL: note.fileURL,
+            defaultFormat: host?.defaultNewFileFormat ?? .defaultForNewNotes,
+            suggestedBaseName: String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension"))
         let finish = { [weak self, weak origin] (refocus: Bool) in
             self?.unavailableActions.remove(note.id)
             guard refocus else { return }

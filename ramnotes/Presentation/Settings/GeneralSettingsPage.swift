@@ -1,3 +1,4 @@
+import ramnotesDomain
 import AppKit
 
 /// General settings: default folder, launch at login, and debug-only controls.
@@ -10,6 +11,8 @@ final class GeneralSettingsPage {
         label.isHidden = true
         return label
     }()
+    let fileFormat = NSPopUpButton(frame: .zero, pullsDown: false)
+    var fileFormatChanged: ((NoteFileExtension) -> Void)?
     let loginStatus = NSTextField(wrappingLabelWithString: String(localized: "Launch at login is not configured yet.", comment: "Settings status before the login item state is known"))
     let login = NSButton(checkboxWithTitle: String(localized: "Launch at login", comment: "Settings checkbox that starts the app when the user logs in"), target: nil, action: nil)
     let folderProgress = NSProgressIndicator()
@@ -25,6 +28,12 @@ final class GeneralSettingsPage {
     var refreshLogin: (() -> Void)?
 
     init(layout: SettingsPageLayout) {
+        fileFormat.addItem(withTitle: String(localized: "Markdown (.md)", comment: "New note format choice"))
+        fileFormat.lastItem?.representedObject = NoteFileExtension.markdown.rawValue
+        fileFormat.addItem(withTitle: String(localized: "Text (.txt)", comment: "New note format choice"))
+        fileFormat.lastItem?.representedObject = NoteFileExtension.text.rawValue
+        fileFormat.setAccessibilityIdentifier("Default new file format")
+        fileFormat.target = self; fileFormat.action = #selector(changeFileFormat)
         login.target = self; login.action = #selector(changeLogin)
         layout.wraps(login)
         let folderButtons = NSStackView(views: [ActionButton(String(localized: "Choose Default Folder…", comment: "Settings button that opens a folder chooser")) { [weak self] in self?.chooseFolder?() }])
@@ -43,6 +52,7 @@ final class GeneralSettingsPage {
         layout.adaptive(loginButtons)
         view = layout.page(String(localized: "General", comment: "Settings category and page title"), sections: [
             layout.section(String(localized: "Default notes folder", comment: "Settings section title"), [folderStatus, missingFolderStatus, folderProgress, folderActivityLabel, folderButtons]),
+            layout.section(String(localized: "Default new file format", comment: "Settings section title below default notes folder"), [fileFormat]),
             layout.section(String(localized: "Startup", comment: "Settings section title for launch at login"), [login, layout.caption(String(localized: "At login, RAMnotes runs in the background without opening windows. Use the global shortcut to reveal active notes.", comment: "Settings explanation under Launch at login. Keep the product name RAMnotes unchanged.")), loginStatus, loginButtons])
         ] + Self.debugSections(layout))
     }
@@ -64,6 +74,11 @@ final class GeneralSettingsPage {
         else { folderProgress.stopAnimation(nil) }
     }
 
+    func showFileFormat(_ format: NoteFileExtension) { fileFormat.selectRawValue(format.rawValue) }
+    @objc private func changeFileFormat() {
+        guard let raw = fileFormat.selectedRawValue, let format = NoteFileExtension(rawValue: raw) else { return }
+        fileFormatChanged?(format)
+    }
     @objc private func changeLogin() { loginChanged?(login.state == .on) }
 
     private static func debugSections(_ layout: SettingsPageLayout) -> [NSView] {

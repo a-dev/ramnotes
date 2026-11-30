@@ -2,10 +2,110 @@ import ramnotesDomain
 import AppKit
 import Carbon
 import XCTest
+import UniformTypeIdentifiers
 @testable import ramnotes
 
 @MainActor
 final class SettingsTests: XCTestCase {
+    func testNewFileFormatDefaultsToMarkdownAndPersistsTextSelection() throws {
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: Data("{}".utf8)).defaultNewFileFormat, .markdown)
+        var settings = AppSettings()
+        settings.defaultNewFileFormat = .text
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: JSONEncoder().encode(settings)).defaultNewFileFormat, .text)
+    }
+
+    func testFileFormatPickerFollowsDefaultFolderAndDoesNotEmitOnOpening() {
+        let controller = SettingsController(settings: AppSettings())
+        defer { controller.close() }
+        var selections: [NoteFileExtension] = []
+        controller.fileFormatChanged = { selections.append($0) }
+        let popup = controller.fileFormatPopUp
+        XCTAssertEqual(popup.itemArray.map(\.title), ["Markdown (.md)", "Text (.txt)"])
+        XCTAssertEqual(popup.selectedRawValue, NoteFileExtension.markdown.rawValue)
+        XCTAssertTrue(selections.isEmpty)
+        popup.selectRawValue(NoteFileExtension.text.rawValue)
+        _ = popup.target?.perform(popup.action, with: popup)
+        XCTAssertEqual(selections, [.text])
+        XCTAssertEqual(controller.fileFormatPopUp.selectedRawValue, NoteFileExtension.text.rawValue)
+    }
+
+    func testFormatConversionPromptsUseExactCopyAndOfferDecline() {
+        let markdown = SettingsCoordinator.conversionAlert(for: .markdown)
+        let text = SettingsCoordinator.conversionAlert(for: .text)
+        XCTAssertEqual(markdown.messageText, "Convert all current files in the default folder to Markdown (.md)?")
+        XCTAssertEqual(text.messageText, "Convert all current files in the default folder to Text (.txt)?")
+        for alert in [markdown, text] {
+            XCTAssertEqual(alert.buttons.map(\.title), ["Convert", "Keep Current Files"])
+        }
+    }
+
+    func testEmptyCandidatesDoNotPromptAndDeclineKeepsPreference() async throws {
+        let host = FormatSettingsHost()
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        defer { coordinator.fileFormatPopUp?.window?.close() }
+        var prompts = 0
+        coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
+        host.candidateNames = []
+        try selectFormat(.text, in: coordinator)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(prompts, 0)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
+        host.candidateNames = ["a.txt"]
+        try selectFormat(.markdown, in: coordinator)
+        try await waitUntil { prompts == 1 }
+        XCTAssertEqual(host.convertCount, 0)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
+    }
+
+    func testUnavailableFolderSkipsPromptWithoutError() async throws {
+        let app = AppCoordinator()
+        let prepared = try await app.prepareFormatConversion(to: .markdown)
+        XCTAssertNil(prepared)
+
+        let host = FormatSettingsHost()
+        host.skipDiscovery = true
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        defer { coordinator.fileFormatPopUp?.window?.close() }
+        var prompts = 0
+        coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
+        try selectFormat(.markdown, in: coordinator)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(prompts, 0)
+        XCTAssertNil(coordinator.fileFormatPopUp?.window?.attachedSheet)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
+    }
+
+    func testSupersededDiscoveryDoesNotPrompt() async throws {
+        let host = FormatSettingsHost()
+        host.candidateNames = ["a.txt"]
+        host.suspendFirstDiscovery = true
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        defer { coordinator.fileFormatPopUp?.window?.close() }
+        var prompts = 0
+        coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { host.firstDiscoveryWaiting }
+        try selectFormat(.markdown, in: coordinator)
+        try await waitUntil { prompts == 1 }
+        host.finishFirstDiscovery()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(host.convertCount, 0)
+    }
+
+    private func selectFormat(_ format: NoteFileExtension, in coordinator: SettingsCoordinator) throws {
+        let popup = try XCTUnwrap(coordinator.fileFormatPopUp)
+        popup.selectRawValue(format.rawValue)
+        _ = popup.target?.perform(popup.action, with: popup)
+    }
+
     func testDisplayedPathsPreferCloudThenHomeAndRespectDirectoryBoundaries() {
         let home = URL(fileURLWithPath: "/Users/example")
         let cases = [
@@ -440,6 +540,22 @@ final class SettingsTests: XCTestCase {
 
 @MainActor
 final class NoteLocationControllerTests: XCTestCase {
+    func testSavePanelsKeepSourceFormatWhenPreferenceOpposesIt() throws {
+        for (source, preference, expectedName, fileExtension) in [
+            ("/tmp/original.MD", NoteFileExtension.text, "Moved.MD", "md"),
+            ("/tmp/original.TXT", NoteFileExtension.markdown, "Copy.TXT", "txt"),
+            ("/tmp/unknown", NoteFileExtension.markdown, "Recovered.md", "md")
+        ] {
+            let panel = NSSavePanel()
+            NoteFilePanelTypes.configureSavePanel(panel, sourceURL: URL(fileURLWithPath: source),
+                defaultFormat: preference,
+                suggestedBaseName: URL(fileURLWithPath: expectedName).deletingPathExtension().lastPathComponent)
+            XCTAssertEqual(panel.nameFieldStringValue, expectedName)
+            let expectedType = try XCTUnwrap(UTType(filenameExtension: fileExtension)?.identifier)
+            XCTAssertEqual(panel.allowedContentTypes.map(\.identifier), [expectedType])
+        }
+    }
+
     func testUnavailableRecoveryActionsDismissBeforeCallingOwner() throws {
         for title in ["Locate File…", "Remove from List"] {
             var dismissed = false
@@ -579,6 +695,12 @@ final class NoteLocationControllerTests: XCTestCase {
         XCTAssertTrue(controller.message.stringValue.contains("without separators"))
         XCTAssertEqual(NoteLocationController.filename(draft: "pasted.txt", original: URL(fileURLWithPath: "/tmp/a.txt")), "pasted.txt")
         XCTAssertEqual(NoteLocationController.filename(draft: "a.txt", original: URL(fileURLWithPath: "/tmp/a.txt.txt")), "a.txt.txt")
+        XCTAssertEqual(NoteLocationController.filename(draft: "renamed", original: URL(fileURLWithPath: "/tmp/a.MD")), "renamed.MD")
+        XCTAssertEqual(NoteLocationController.filename(draft: "pasted.MD", original: URL(fileURLWithPath: "/tmp/a.MD")), "pasted.MD")
+        XCTAssertEqual(NoteLocationController.filename(draft: "foo.txt", original: URL(fileURLWithPath: "/tmp/a.md")), "foo.md")
+        XCTAssertEqual(NoteLocationController.filename(draft: "foo.TXT", original: URL(fileURLWithPath: "/tmp/a.MD")), "foo.MD")
+        XCTAssertEqual(NoteLocationController.filename(draft: "foo.md", original: URL(fileURLWithPath: "/tmp/a.txt")), "foo.txt")
+        XCTAssertEqual(NoteLocationController.filename(draft: "v1.2", original: URL(fileURLWithPath: "/tmp/a.md")), "v1.2.md")
         XCTAssertEqual(NoteLocationPresentation.label(URL(fileURLWithPath: "/tmp/child/../a.txt"), defaultFolder: URL(fileURLWithPath: "/tmp/")), "default")
         XCTAssertEqual(NoteLocationPresentation.label(URL(fileURLWithPath: "/tmp/custom/a.txt"), defaultFolder: URL(fileURLWithPath: "/tmp")), "/tmp/custom/a.txt")
     }
@@ -652,7 +774,8 @@ final class DisplayNameTests: XCTestCase {
         // An InfoPlist catalog entry without a value compiles to "key = key" and shows the key in the UI.
         let bundle = Bundle(for: NoteWindowController.self)
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String, "© 2026 a-dev")
-        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, "RAMnotes")
+        let expectedDisplayName = bundle.bundleIdentifier == "com.ramnotes.RAMnotes.dev" ? "RAMnotes Dev" : "RAMnotes"
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, expectedDisplayName)
     }
 
     func testPathIsolationWrapsTextInFirstStrongIsolates() {
@@ -693,5 +816,39 @@ private extension String {
     func replacingDigits(locale: Locale, for count: Int) -> String {
         let number = count.formatted(.number.locale(locale))
         return replacingOccurrences(of: String(count), with: number)
+    }
+}
+
+@MainActor
+private final class FormatSettingsHost: SettingsHost {
+    var candidateNames: [String] = []
+    var suspendFirstDiscovery = false
+    var firstDiscoveryWaiting = false
+    private var firstDiscovery: CheckedContinuation<Void, Never>?
+    var convertCount = 0
+    var skipDiscovery = false
+    var defaultFolderBusy: Bool { false }
+    var folderStatus: String { "Folder" }
+    var defaultFolderMissing: Bool { false }
+    func settingsDidChange(_ settings: AppSettings) {}
+    func shortcutMessageChanged(_ message: String) {}
+    func chooseFolder() {}
+    func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion? {
+        if suspendFirstDiscovery {
+            suspendFirstDiscovery = false
+            firstDiscoveryWaiting = true
+            await withCheckedContinuation { firstDiscovery = $0 }
+        }
+        if skipDiscovery { return nil }
+        return PreparedFormatConversion(format: format, folder: URL(fileURLWithPath: "/tmp"),
+            folderResource: "folder", defaultDecision: UUID(), collectionToken: CollectionToken(),
+            candidates: candidateNames.map { name in
+                .init(id: NoteID(), name: name, locationRevision: LocationRevision())
+            })
+    }
+    func finishFirstDiscovery() { firstDiscovery?.resume(); firstDiscovery = nil }
+    func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
+        convertCount += 1
+        return FormatConversionResult(entries: [])
     }
 }

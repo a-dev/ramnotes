@@ -17,7 +17,7 @@ Paths start in `ramnotes/`. AppKit controllers run on the main actor.
 | `Infrastructure/Access/` | Bookmarks, security scopes, and leases. |
 | `Infrastructure/Files/` | Coordinated file access, scanning, observation, export, and Trash. |
 | `Infrastructure/Persistence/` | Catalogs, identity maps, window metadata, and journals. |
-| `Presentation/` | Views and feature controllers for editing, the list, windows, recovery, and Settings. |
+| `Presentation/` | Views and feature controllers for editing, the list, windows, recovery, and Settings, plus `NoteFilePanelTypes`, the shared open and save panel configuration. |
 | `Editing/`, `Windows/`, `Settings/` | Recovery controllers, window coordination, location dialogs, and settings persistence. |
 | `App/` | Service composition, menus, file panels, and platform entry points. |
 | `Search/`, `Invocation/` | Background search and app invocation through shortcuts, gestures, or login. |
@@ -34,7 +34,7 @@ Presentation consumes application capabilities. Views hold no store, catalog, jo
 
 `AppCoordinator` adopts each collection snapshot on the main actor. Presentation formats errors and isolates paths in translated sentences.
 `LocationWorkflow` includes live editor text in location actions. `DeletionWorkflow` locks and flushes editors before sequential Trash operations.
-`LifecycleController` coordinates startup, folder changes, and Quit.
+`LifecycleController` coordinates startup, folder changes, and Quit. Before format conversion, it locks the open editors, ends composition, and flushes their text; the lock holds until the renames finish. `SettingsCoordinator` owns settings presentation and persistence; `AppCoordinator` implements its `SettingsHost` capability for default-folder format discovery and confirmed conversion. Candidate discovery and conversion delegate to serialized `NoteStore` location workflows. Conversion saves each pending edit before the rename, while location infrastructure performs the coordinated no-overwrite renames and durable checkpoints.
 
 ## Stored files
 
@@ -233,8 +233,10 @@ Accessibility actions check the current text before opening a link.
 
 `Infrastructure/Log.swift` defines categories for saves, reconciliation, moves, recovery, and access. Logs include note IDs and stages. Paths and system errors are private. Logs exclude note text.
 
+The subsystem is the bundle ID: `com.ramnotes.RAMnotes.dev` in Debug and `com.ramnotes.RAMnotes` in Release.
+
 ```sh
-log stream --predicate 'subsystem == "com.ramnotes.RAMnotes"'
+log stream --predicate 'subsystem == "com.ramnotes.RAMnotes.dev"'
 ```
 
 ## Platform and distribution

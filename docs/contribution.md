@@ -135,7 +135,7 @@ Verify production sandbox behavior with a signed app outside XCTest.
 | `--test-pause-export` | Pause the first Finder export before verification. Reconciliation continues until you click Continue. Requires a test session. |
 | `--test-pause-at STAGE` | Pause at the first matching `StorageStage` until force quit. The fixture writes `paused-at-STAGE` in the test session folder. |
 
-Release ignores test-session isolation. Use a disposable account and disposable notes for Release checks. To preview which app data the reset script removes, run `bash scripts/reset-test-state.sh`. Add `--yes` to remove it.
+Release ignores test-session isolation. Use a disposable account and disposable notes for Release checks. Run `bash scripts/reset-test-state.sh` to preview a reset of RAMnotes Dev (`com.ramnotes.RAMnotes.dev`), its login helper, and the UI test runner. Add `--yes` to remove the listed data. Use `--include-release` to also include installed RAMnotes data and app paths.
 
 ### Screenshots
 

@@ -10,11 +10,11 @@ Notas rápidas para ti y tu IA
 
 ## Promotional text (170 characters)
 
-Notas adhesivas que se abren con una función rápida o al desplazarte en la barra de menús. Cada nota es un .txt en cualquier carpeta, y tu IA puede leerla y editarla.
+Abre tus notas adhesivas con un atajo o al desplazarte en la barra de menús. Guárdalas como .md o .txt en cualquier carpeta. Tu IA puede leerlas y editarlas.
 
 ## Keywords (100 characters)
 
-texto,txt,agente,proyecto,flotante,borrador,apunte,memo,lista,tarea,atajo,carpeta,pósit,recordatorio
+texto,md,txt,agente,proyecto,flotante,borrador,apunte,lista,tarea,atajo,carpeta,pósit,recordatorio
 
 ## Description (4000 characters)
 
@@ -29,19 +29,19 @@ MOSTRAR Y OCULTAR
 
 NOTAS EN UN PROYECTO CON IA
 Un ejemplo:
-1. Guarda una nota llamada agent-inbox.txt en la carpeta de tu proyecto.
+1. Guarda una nota llamada agent-inbox.md en la carpeta de tu proyecto.
 2. Mientras trabajas, apunta en ella tareas, enlaces e ideas.
 3. Pide a tu herramienta de IA que lea el archivo. Por ejemplo, menciónalo en AGENTS.md o en una tarea programada.
 4. La herramienta de IA hace las tareas y edita el archivo.
 5. Abre la nota en RAMnotes para ver los cambios.
 
-RAMnotes no tiene funciones de IA. Lee y escribe el archivo .txt. El resto lo hacen tus herramientas de IA.
+RAMnotes no tiene funciones de IA. Lee y escribe archivos .md o .txt. La puntuación de Markdown se conserva como texto; RAMnotes no muestra una vista previa de Markdown. El resto lo hacen tus herramientas de IA.
 
 NOTAS EN CUALQUIER CARPETA
 Una nota puede estar en cualquier carpeta de tu Mac, y cada nota puede estar en una carpeta distinta.
 • Elige una carpeta predeterminada para las notas nuevas.
 • Usa «Trasladar a» para llevar una nota a otra carpeta.
-• Añade un archivo .txt desde Finder para editarlo donde está.
+• Añade un archivo .md o .txt desde Finder para editarlo donde está.
 
 Otras apps pueden leer y modificar los mismos archivos. Para sincronizar tus notas, elige como carpeta predeterminada una carpeta de iCloud Drive, Google Drive, Dropbox o un servicio parecido.
 
@@ -70,7 +70,8 @@ RAMnotes no se conecta a internet. No necesita cuenta y no recoge ningún dato. 
 
 LÍMITES
 • Solo texto sin formato. Sin texto enriquecido, sin vista previa de Markdown y sin etiquetas.
-• Las notas deben ser archivos .txt en UTF-8.
+• Las notas deben ser archivos .md o .txt en UTF-8.
+• Las notas nuevas se guardan en .md de forma predeterminada.
 • La lista de notas no revisa las subcarpetas de la carpeta predeterminada.
 • RAMnotes no tiene un servicio de sincronización propio.
 

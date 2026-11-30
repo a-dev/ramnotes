@@ -9,7 +9,7 @@ Read `docs/build.md`, `docs/todo/release.md`, and the distribution sections of `
 | Direct download | `ramnotes` / `Release` | `scripts/release.sh` candidate, then `scripts/publish-github.py` to GitHub Releases and the `gh-pages` feed (see `docs/build.md`) |
 | Mac App Store | `RAMnotesMAS` / `AppStore` | Store distribution through Xcode Organizer; updater-free bundle |
 
-Both use `com.ramnotes.RAMnotes` and share settings and note access. Install one channel at a time. The direct product embeds the login helper; inspect the selected product rather than assuming identical contents.
+Both distribution channels use `com.ramnotes.RAMnotes` and share settings and note access. Direct Debug builds use `com.ramnotes.RAMnotes.dev` with a separate sandbox and login item. Install one channel at a time. The direct product embeds the login helper; inspect the selected product rather than assuming identical contents.
 
 Before archiving, resolve the documented release blockers, including temporary measurement code and direct production feed/key configuration. Read the current versions and synchronize app/helper versions as required. Record the intended commit and identify unrelated work; do not commit it or clean it up implicitly.
 

@@ -284,7 +284,7 @@
       }
     },
     "%@: %@" : {
-      "comment" : "Line in the Add Existing Files results. First value is a file name, second is the system error\nLine in the Remove from List results. First value is a file name, second is the error\nOne Trash failure: file name, then the reason\nOne line in the move result: a file path, then the reason it was not moved. Both values are inserted as is",
+      "comment" : "Line in the Add Existing Files results. First value is a file name, second is the system error\nLine in the Remove from List results. First value is a file name, second is the error\nOne Trash failure: file name, then the reason\nOne line in the move result: a file path, then the reason it was not moved. Both values are inserted as is\nOne line in the format conversion result: a file name, then the reason it was not converted",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -2060,49 +2060,49 @@
         }
       }
     },
-    "Add .txt files in place." : {
-      "comment" : "Message in the Add Existing Files panel: files stay where they are. Keep .txt unchanged",
+    "Add .txt and .md files in place." : {
+      "comment" : "Message in the Add Existing Files panel: files stay where they are. Keep .txt and .md unchanged.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أضف ملفات .txt دون نقلها."
+            "value" : "أضف ملفات .txt و.md دون نقلها."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : ".txt-Dateien hinzufügen, ohne sie zu bewegen."
+            "value" : ".txt- und .md-Dateien hinzufügen, ohne sie zu verschieben."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Añade archivos .txt sin moverlos."
+            "value" : "Añade archivos .txt y .md sin moverlos."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajoutez des fichiers .txt sans les déplacer."
+            "value" : "Ajoutez des fichiers .txt et .md sans les déplacer."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : ".txtファイルを移動せずに追加します。"
+            "value" : ".txtファイルと.mdファイルを移動せずに追加します。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adicione arquivos .txt sem movê-los."
+            "value" : "Adicione arquivos .txt e .md sem movê-los."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加 .txt 文件，文件保留在原位置。"
+            "value" : "添加 .txt 和 .md 文件，文件保留在原位置。"
           }
         }
       }
@@ -5897,49 +5897,49 @@
         }
       }
     },
-    "Drop .txt files here, or add existing files." : {
-      "comment" : "Empty note list message. Keep .txt unchanged",
+    "Drop .txt or .md files here, or add existing files." : {
+      "comment" : "Empty note list message. Keep .txt and .md unchanged.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أفلت ملفات .txt هنا، أو أضف ملفات موجودة."
+            "value" : "أفلت ملفات .txt أو .md هنا، أو أضف ملفات موجودة."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Legen Sie .txt-Dateien hier ab oder fügen Sie vorhandene Dateien hinzu."
+            "value" : "Legen Sie .txt- oder .md-Dateien hier ab oder fügen Sie vorhandene Dateien hinzu."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suelta aquí archivos .txt o añade archivos existentes."
+            "value" : "Suelta aquí archivos .txt o .md, o añade archivos existentes."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Déposez des fichiers .txt ici ou ajoutez des fichiers existants."
+            "value" : "Déposez des fichiers .txt ou .md ici, ou ajoutez des fichiers existants."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : ".txtファイルをここにドロップするか、既存のファイルを追加してください。"
+            "value" : ".txtファイルまたは.mdファイルをここにドロップするか、既存のファイルを追加してください。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solte arquivos .txt aqui ou adicione arquivos existentes."
+            "value" : "Solte arquivos .txt ou .md aqui ou adicione arquivos existentes."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 .txt 文件拖放到此处，或添加现有文件。"
+            "value" : "将 .txt 或 .md 文件拖放到此处，或添加现有文件。"
           }
         }
       }
@@ -6132,49 +6132,49 @@
         }
       }
     },
-    "Enter a nonempty filename without separators and with a .txt extension." : {
-      "comment" : "Error for an invalid note filename. Keep .txt unchanged",
+    "Enter a nonempty filename without separators and with a .txt or .md extension." : {
+      "comment" : "Error for an invalid note filename. Keep .txt and .md unchanged.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أدخل اسم ملف بامتداد .txt لا يحتوي على / أو :."
+            "value" : "أدخل اسم ملف غير فارغ بامتداد .txt أو .md، ومن دون فواصل مسارات."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geben Sie einen Dateinamen mit der Endung .txt ein. Er darf nicht leer sein und keine Trennzeichen enthalten."
+            "value" : "Geben Sie einen nicht leeren Dateinamen mit der Endung .txt oder .md und ohne Trennzeichen ein."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escribe un nombre de archivo que termine en .txt y no contenga «/» ni «:»."
+            "value" : "Escribe un nombre de archivo que no esté vacío, termine en .txt o .md y no contenga separadores."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saisissez un nom de fichier se terminant par .txt, sans barre oblique ni deux-points."
+            "value" : "Saisissez un nom de fichier non vide, se terminant par .txt ou .md et sans séparateur."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ファイル名を入力してください。区切り文字は使えません。拡張子は.txtにしてください。"
+            "value" : "ファイル名を入力してください。.txtまたは.mdで終わり、区切り文字を含めることはできません。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Digite um nome de arquivo terminado em .txt, sem barras (/) nem dois-pontos (:)."
+            "value" : "Digite um nome de arquivo não vazio, terminado em .txt ou .md e sem separadores."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请输入以 .txt 结尾的文件名。文件名不能为空，也不能包含路径分隔符。"
+            "value" : "请输入非空文件名，以 .txt 或 .md 结尾，且不能包含路径分隔符。"
           }
         }
       }
@@ -7162,53 +7162,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "文件名"
-          }
-        }
-      }
-    },
-    "Filename without .txt extension" : {
-      "comment" : "Accessibility label of the filename field. Keep .txt unchanged",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اسم الملف بدون امتداد .txt"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dateiname ohne Endung .txt"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nombre de archivo sin la extensión .txt"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nom du fichier sans l’extension .txt"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".txt拡張子を除いたファイル名"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nome do arquivo sem a extensão .txt"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件名（不含 .txt 扩展名）"
           }
         }
       }
@@ -13118,7 +13071,6 @@
     },
     "OK" : {
       "comment" : "Button that dismisses an informational dialog",
-      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -17100,49 +17052,49 @@
         }
       }
     },
-    "Select the note’s .txt file. Selecting a different file links this note to that file. Retained edits remain available in recovery." : {
-      "comment" : "Message in the Locate file panel. Keep .txt unchanged",
+    "Select the note’s .txt or .md file. Selecting a different file links this note to that file. Retained edits remain available in recovery." : {
+      "comment" : "Message in the Locate file panel. Keep .txt and .md unchanged.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "حدد ملف .txt الخاص بهذه الملاحظة. إذا حددت ملفًا آخر، فستُربط الملاحظة به. تبقى التعديلات المحفوظة متاحة في الاسترداد."
+            "value" : "حدد ملف .txt أو .md الخاص بهذه الملاحظة. إذا حددت ملفًا آخر، فستُربط الملاحظة به. تبقى التعديلات المحفوظة متاحة في الاسترداد."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wählen Sie die .txt-Datei der Notiz aus. Wählen Sie eine andere Datei, wird die Notiz mit dieser Datei verknüpft. Aufbewahrte Änderungen bleiben in der Wiederherstellung verfügbar."
+            "value" : "Wählen Sie die .txt- oder .md-Datei der Notiz aus. Wählen Sie eine andere Datei, wird die Notiz mit dieser Datei verknüpft. Aufbewahrte Änderungen bleiben in der Wiederherstellung verfügbar."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selecciona el archivo .txt de la nota. Si eliges otro archivo, la nota quedará vinculada a él. Los cambios conservados siguen disponibles en la recuperación."
+            "value" : "Selecciona el archivo .txt o .md de la nota. Si eliges otro archivo, la nota quedará vinculada a él. Los cambios conservados siguen disponibles en la recuperación."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sélectionnez le fichier .txt de la note. Si vous choisissez un autre fichier, la note sera liée à ce fichier. Les modifications conservées restent dans la récupération."
+            "value" : "Sélectionnez le fichier .txt ou .md de la note. Si vous en choisissez un autre, la note sera liée à ce fichier. Les modifications conservées restent disponibles dans la récupération."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メモの.txtファイルを選択してください。別のファイルを選択すると、このメモはそのファイルにリンクされます。保持された編集内容は、引き続き復旧から開けます。"
+            "value" : "メモの.txtファイルまたは.mdファイルを選択してください。別のファイルを選択すると、このメモはそのファイルにリンクされます。保持された編集内容は、引き続き復旧から開けます。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selecione o arquivo .txt da nota. Se você escolher outro arquivo, a nota passa a usar esse arquivo. As alterações mantidas continuam disponíveis na recuperação."
+            "value" : "Selecione o arquivo .txt ou .md da nota. Se você escolher outro arquivo, a nota passa a usar esse arquivo. As alterações mantidas continuam disponíveis na recuperação."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请选择此笔记的 .txt 文件。如果选择其他文件，此笔记会改为链接到那个文件。已保留的编辑仍可在恢复笔记中找到。"
+            "value" : "请选择此笔记的 .txt 或 .md 文件。如果选择其他文件，此笔记会改为链接到那个文件。已保留的编辑仍可在恢复笔记中找到。"
           }
         }
       }
@@ -20761,6 +20713,570 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Z–A"
+          }
+        }
+      }
+    },
+    "Markdown (.md)" : {
+      "comment" : "New note format choice",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنسيق Markdown (.md)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown-Format (.md)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formato Markdown (.md)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Format Markdown (.md)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown形式 (.md)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formato Markdown (.md)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown 格式 (.md)"
+          }
+        }
+      }
+    },
+    "Text (.txt)" : {
+      "comment" : "New note format choice",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نص (.txt)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Textdatei (.txt)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texto (.txt)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texte (.txt)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "テキスト (.txt)"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texto (.txt)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文本 (.txt)"
+          }
+        }
+      }
+    },
+    "Default new file format" : {
+      "comment" : "Settings section title below default notes folder",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنسيق الملف الجديد الافتراضي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardformat für neue Dateien"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formato predeterminado de archivo nuevo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Format de fichier par défaut"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規ファイルのデフォルト形式"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formato padrão dos novos arquivos"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认新文件格式"
+          }
+        }
+      }
+    },
+    "Could not check the default folder for files to convert." : {
+      "comment" : "Settings error when conversion candidate discovery fails",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر التحقق من الملفات المراد تحويلها في المجلد الافتراضي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Dateien im Standardordner konnten nicht auf eine mögliche Konvertierung geprüft werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron comprobar los archivos que se pueden convertir en la carpeta predeterminada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier les fichiers à convertir dans le dossier par défaut."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトフォルダ内の変換対象ファイルを確認できませんでした。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível verificar os arquivos que podem ser convertidos na pasta padrão."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查默认文件夹中可转换的文件。"
+          }
+        }
+      }
+    },
+    "Could not convert files in the default folder." : {
+      "comment" : "Settings error when confirmed conversion fails",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر تحويل الملفات في المجلد الافتراضي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Dateien im Standardordner konnten nicht konvertiert werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron convertir los archivos de la carpeta predeterminada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de convertir les fichiers du dossier par défaut."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトフォルダ内のファイルを変換できませんでした。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível converter os arquivos na pasta padrão."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法转换默认文件夹中的文件。"
+          }
+        }
+      }
+    },
+    "Convert all current files in the default folder to Markdown (.md)?" : {
+      "comment" : "Confirmation after choosing Markdown as the new note format",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد تحويل كل الملفات الحالية في المجلد الافتراضي إلى Markdown (.md)؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle aktuellen Dateien im Standardordner in das Markdown-Format (.md) konvertieren?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Convertir todos los archivos actuales de la carpeta predeterminada al formato Markdown (.md)?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convertir tous les fichiers actuels du dossier par défaut au format Markdown (.md) ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトフォルダ内のすべてのファイルをMarkdown形式（.md）に変換しますか？"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Converter todos os arquivos atuais da pasta padrão para o formato Markdown (.md)?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将默认文件夹中的所有现有文件转换为 Markdown 格式 (.md) 吗？"
+          }
+        }
+      }
+    },
+    "Convert all current files in the default folder to Text (.txt)?" : {
+      "comment" : "Confirmation after choosing text as the new note format",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد تحويل كل الملفات الحالية في المجلد الافتراضي إلى نص (.txt)؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle aktuellen Dateien im Standardordner in Textdateien (.txt) konvertieren?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Convertir todos los archivos actuales de la carpeta predeterminada a texto (.txt)?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convertir tous les fichiers actuels du dossier par défaut au format texte (.txt) ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトフォルダ内のすべてのファイルをテキスト（.txt）に変換しますか？"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Converter todos os arquivos atuais da pasta padrão para texto (.txt)?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将默认文件夹中的所有现有文件转换为文本 (.txt) 吗？"
+          }
+        }
+      }
+    },
+    "Convert" : {
+      "comment" : "Confirm converting eligible notes in the default folder",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحويل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konvertieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convertir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convertir"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変換"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Converter"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转换"
+          }
+        }
+      }
+    },
+    "Keep Current Files" : {
+      "comment" : "Decline conversion while keeping the selected format for future notes",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإبقاء على الملفات الحالية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorhandene Dateien behalten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservar los archivos actuales"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garder les fichiers actuels"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のファイルを維持"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manter os arquivos atuais"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留现有文件"
+          }
+        }
+      }
+    },
+    "Some files could not be converted." : {
+      "comment" : "Settings conversion partial result title",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر تحويل بعض الملفات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einige Dateien konnten nicht konvertiert werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron convertir algunos archivos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certains fichiers n’ont pas pu être convertis."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のファイルを変換できませんでした。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível converter alguns arquivos."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分文件无法转换。"
+          }
+        }
+      }
+    },
+    "%@: destination already exists" : {
+      "comment" : "Conversion result for a filename collision. The value is the file name.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: يوجد ملف بهذا الاسم بالفعل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Am Zielort ist bereits eine Datei vorhanden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: ya existe un archivo en la ubicación de destino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: un fichier existe déjà à cet emplacement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 保存先に同名のファイルがすでにあります。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: já existe um arquivo no destino."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 目标位置已存在同名文件。"
+          }
+        }
+      }
+    },
+    "Filename without extension" : {
+      "comment" : "Save panel name field placeholder for a note filename without its extension",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسم الملف من دون امتداد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dateiname ohne Erweiterung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre de archivo sin extensión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nom du fichier sans extension"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拡張子を除くファイル名"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome do arquivo sem extensão"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不含扩展名的文件名"
           }
         }
       }

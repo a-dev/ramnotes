@@ -135,6 +135,17 @@ final class LifecycleController {
             if pendingReveal { pendingReveal = false; reveal() }
         }
     }
+
+    /// Format conversion renames notes that editors may show. As in Move To, editors end
+    /// composition and deliver their text first, and stay locked until the renames finish.
+    func withFlushedEditors<T>(_ editors: (any LifecycleEditors)?,
+                               perform: () async throws -> T) async throws -> T {
+        let lock = editors?.beginEditingLock()
+        defer { if let lock { editors?.endEditingLock(lock) } }
+        try await editors?.flushForDefaultFolderChange()
+        await awaitPublishedEvents()
+        return try await perform()
+    }
 }
 
 

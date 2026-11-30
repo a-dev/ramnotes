@@ -28,6 +28,101 @@ private extension LocationOperation {
 }
 
 extension NoteStore {
+    /// Captures direct children of the active default folder for one confirmation.
+    /// Discovery also registers files added outside the app before Settings opened.
+    func prepareFormatConversion(to format: NoteFileExtension, collectionToken token: CollectionToken) async throws -> PreparedFormatConversion? {
+        try validate(token)
+        guard let folder, let activeFolderIdentity else { return nil }
+        guard try StorageFiles.resourceID(folder) == activeFolderIdentity else { throw NoteOperationError.staleCollection }
+        // Reconciliation uses the same default-folder discovery and retains custom
+        // registrations. A direct scan here would drop those identities.
+        try await reconcile(collectionToken: token)
+        try validate(token)
+        guard self.folder == folder, self.activeFolderIdentity == activeFolderIdentity else { throw NoteOperationError.staleCollection }
+        if let defaultAccessFailure { throw defaultAccessFailure }
+        try verifyFolderReadable(folder)
+        let notes = Array(records.values)
+        var candidates: [PreparedFormatConversion.Candidate] = []
+        for note in notes where note.availability == .available {
+            let url = note.fileURL
+            guard Self.sameDirectory(url.deletingLastPathComponent(), folder),
+                  let sourceFormat = NoteFileExtension(urlPathExtension: url.pathExtension), sourceFormat != format,
+                  note.fileRevision != nil,
+                  let location = identities.identity(note.id), location.resource != nil,
+                  location.parentResource == activeFolderIdentity else { continue }
+            candidates.append(.init(id: note.id, name: url.lastPathComponent,
+                locationRevision: location.revision))
+        }
+        return PreparedFormatConversion(format: format, folder: folder, folderResource: activeFolderIdentity,
+            defaultDecision: identities.catalog.defaultDecision,
+            collectionToken: token, candidates: candidates.sorted { $0.name < $1.name })
+    }
+
+    /// Reconciliation records an unreadable folder on the notes instead of throwing, so this
+    /// scan is what makes preparation fail with the real error before anything is offered.
+    private func verifyFolderReadable(_ folder: URL) throws {
+        _ = try FolderScanner.candidates(in: folder) { try Task.checkCancellation() }
+    }
+
+    /// Each move retains its own durable checkpoint. A failed entry never stops its neighbors.
+    func convertFormat(_ prepared: PreparedFormatConversion) throws -> FormatConversionResult {
+        try validate(prepared.collectionToken)
+        guard let folder, Self.sameDirectory(folder, prepared.folder),
+              activeFolderIdentity == prepared.folderResource,
+              identities.catalog.defaultDecision == prepared.defaultDecision,
+              try StorageFiles.resourceID(folder) == prepared.folderResource else { throw NoteOperationError.staleCollection }
+        var entries: [FormatConversionResult.Entry] = []
+        for candidate in prepared.candidates {
+            do {
+                try Task.checkCancellation()
+                guard let location = identities.identity(candidate.id),
+                      location.path == folder.appendingPathComponent(candidate.name).path,
+                      location.revision == candidate.locationRevision,
+                      location.parentResource == prepared.folderResource,
+                      records[candidate.id]?.availability == .available,
+                      !unfinishedLocationOperations().contains(where: { $0.noteID == candidate.id }),
+                      let sourceFormat = NoteFileExtension(urlPathExtension: URL(fileURLWithPath: candidate.name).pathExtension),
+                      sourceFormat != prepared.format else { throw NoteOperationError.conflict }
+                // Pending edits move with the note, as in Move To. The save checks its
+                // base revision, so a file changed outside RAMnotes still fails here.
+                // An atomic save replaces the file and records its new resource, so a
+                // save after preparation changes it. Read the saved location again.
+                try flush(candidate.id)
+                guard let saved = identities.identity(candidate.id), saved.path == location.path,
+                      saved.parentResource == prepared.folderResource,
+                      let note = records[candidate.id], note.availability == .available,
+                      let revision = note.fileRevision else { throw NoteOperationError.conflict }
+                try verifyLocationSource(saved, revision: revision)
+                let source = URL(fileURLWithPath: saved.path)
+                // Read with the same codec as ordinary note opening; a changed or
+                // invalid UTF-8 file must not be renamed based on an old snapshot.
+                guard try StorageFiles.read(source).revision == revision else { throw NoteOperationError.conflict }
+                let stem = String(candidate.name.dropLast(sourceFormat.suffix.count))
+                let destination = folder.appendingPathComponent(stem + prepared.format.suffix)
+                guard !StorageFiles.exists(destination) else { throw NoteOperationError.destinationOccupied }
+                let moved = moveNote(candidate.id, to: destination, collectionToken: prepared.collectionToken,
+                    locationRevision: saved.revision,
+                    editRevision: session.completions[candidate.id]?.revision ?? EditRevision(rawValue: 0))
+                switch moved.outcome {
+                case .moved: entries.append(.init(name: candidate.name, outcome: .converted))
+                // The move found nothing to do: the file already has the target name, or
+                // the destination resolves to the same resource under another name.
+                case .unchanged:
+                    let alreadyNamed = destination.lastPathComponent == candidate.name
+                    entries.append(.init(name: candidate.name, outcome: alreadyNamed ? .converted : .conflict))
+                case .failed(.destinationOccupied): entries.append(.init(name: candidate.name, outcome: .conflict))
+                case let .failed(error): entries.append(.init(name: candidate.name, outcome: .failed(error)))
+                case .interrupted: entries.append(.init(name: candidate.name, outcome: .failed(moved.error ?? .locationOperationPending)))
+                }
+            } catch {
+                let failure = NoteFailureMapping.operationError(error)
+                entries.append(.init(name: candidate.name,
+                    outcome: failure == .destinationOccupied ? .conflict : .failed(failure)))
+            }
+        }
+        return FormatConversionResult(entries: entries)
+    }
+
     /// Runs as one storage transaction. First the caller ends composition, flushes the
     /// editor under its own lock, and then passes the edit revision.
     func moveNote(_ id: NoteID, to destination: URL, collectionToken token: CollectionToken,

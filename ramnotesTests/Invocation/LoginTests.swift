@@ -57,7 +57,8 @@ final class LoginTests: XCTestCase {
     }
 
     func testAppBundleContainsConfiguredLoginHelperAndURLScheme() throws {
-        XCTAssertEqual(Bundle.main.bundleIdentifier, "com.ramnotes.RAMnotes")
+        let appID = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        XCTAssertTrue(["com.ramnotes.RAMnotes.dev", "com.ramnotes.RAMnotes"].contains(appID))
         let appBundleURL = Bundle.main.bundleURL
         let helperURL = appBundleURL
             .appendingPathComponent("Contents", isDirectory: true)
@@ -66,7 +67,7 @@ final class LoginTests: XCTestCase {
             .appendingPathComponent("ramnotesLoginHelper.app", isDirectory: true)
         let helperBundle = try XCTUnwrap(Bundle(url: helperURL), "The embedded login helper bundle should be present")
 
-        XCTAssertEqual(helperBundle.bundleIdentifier, "com.ramnotes.RAMnotes.LoginHelper")
+        XCTAssertEqual(helperBundle.bundleIdentifier, appID + ".LoginHelper")
         let executableURL = try XCTUnwrap(helperBundle.executableURL, "The login helper should declare an executable")
         XCTAssertTrue(FileManager.default.fileExists(atPath: executableURL.path))
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executableURL.path))

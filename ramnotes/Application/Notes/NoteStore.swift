@@ -344,7 +344,7 @@ actor NoteStore {
         return current
     }
 
-    func create(in folder: URL, collectionToken: CollectionToken) throws -> NoteSnapshot {
+    func create(in folder: URL, collectionToken: CollectionToken, fileExtension: NoteFileExtension = .defaultForNewNotes) throws -> NoteSnapshot {
         if let active = self.folder {
             try validate(collectionToken)
             guard active.standardizedFileURL == folder.standardizedFileURL else { throw NoteOperationError.staleCollection }
@@ -352,7 +352,7 @@ actor NoteStore {
             _ = try discover(in: folder, collectionToken: collectionToken)
         }
         for _ in 1...10_000 {
-            let name = filenameGenerator.next()
+            let name = filenameGenerator.next(fileExtension: fileExtension)
             let url = folder.appendingPathComponent(name)
             do { try StorageFiles.create(Data(), at: url) }
             catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST) { continue }

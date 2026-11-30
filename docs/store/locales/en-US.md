@@ -14,7 +14,7 @@ Sticky notes that open with one shortcut or a scroll on the menu bar. Each note 
 
 ## Keywords (100 characters)
 
-plain,text,txt,agent,project,inbox,floating,scratchpad,quick,memo,checklist,todo,hotkey,folder,jot
+plain,text,md,txt,agent,project,inbox,floating,scratchpad,quick,memo,checklist,todo,hotkey,folder
 
 ## Description (4000 characters)
 
@@ -29,19 +29,19 @@ SHOW AND HIDE
 
 NOTES IN AN AI PROJECT
 Example:
-1. Save a note named agent-inbox.txt in your project folder.
+1. Save a note named agent-inbox.md in your project folder.
 2. Write tasks, links, and ideas in the note while you work.
 3. Tell your AI tool to read the file. For example, refer to it in AGENTS.md or in a scheduled task.
 4. The AI tool does the tasks and edits the file.
 5. Open the note in RAMnotes to see the changes.
 
-RAMnotes has no AI functions. It reads and writes the .txt file. Your AI tools do the other steps.
+RAMnotes has no AI functions. It reads and writes .md or .txt files. Markdown punctuation stays literal; RAMnotes does not render a Markdown preview. Your AI tools do the other steps.
 
 NOTES IN ANY FOLDER
 A note can be in any folder on your Mac. Each note can be in a different folder.
 • Set a default folder for new notes.
 • Use "Move To" to put a note in another folder.
-• Add a .txt file from Finder to edit it in place.
+• Add a .md or .txt file from Finder to edit it in place.
 
 Other apps can read and change the same files. To sync your notes, set the default folder to a folder in iCloud Drive, Google Drive, Dropbox, or a similar service.
 
@@ -70,7 +70,8 @@ RAMnotes does not connect to the internet. It needs no account and it collects n
 
 LIMITS
 • Plain text only. No rich text, no Markdown preview, no tags.
-• Notes must be UTF-8 .txt files.
+• Notes must be UTF-8 .md or .txt files.
+• New notes use .md by default.
 • The note list does not scan subfolders of the default folder.
 • RAMnotes has no sync service of its own.
 

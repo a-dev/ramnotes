@@ -42,7 +42,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let addExisting = list.buttons["Add Existing Files"]
         XCTAssertTrue(addExisting.waitForExistence(timeout: 5))
-        XCTAssertTrue(list.staticTexts["Drop .txt files here, or add existing files."].exists)
+        XCTAssertTrue(list.staticTexts["Drop .txt or .md files here, or add existing files."].exists)
         XCTAssertEqual(list.tables["Notes"].tableRows.count, 0)
 
         // Search receives initial focus. Tab through the list controls to the empty-state action.
@@ -116,7 +116,7 @@ final class WorkflowTests: XCTestCase {
         let name = picker.textFields["saveAsNameTextField"]
         name.click()
         name.typeKey("a", modifierFlags: .command)
-        name.typeText("Moved note.txt")
+        name.typeText("Moved note.md")
         app.typeKey("g", modifierFlags: [.command, .shift])
         let path = app.textFields["PathTextField"]
         XCTAssertTrue(path.waitForExistence(timeout: 5))
@@ -139,7 +139,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(path.waitForNonExistence(timeout: 5))
         picker.buttons["Move"].click()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
-        let target = directory.appendingPathComponent("Moved note.txt")
+        let target = directory.appendingPathComponent("Moved note.md")
         let written = NSPredicate { _, _ in
             (try? String(contentsOf: target, encoding: .utf8)) == "Move keeps this editor"
         }
@@ -359,7 +359,7 @@ final class WorkflowTests: XCTestCase {
         editor.click()
         editor.typeKey("w", modifierFlags: .command)
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .first { $0.pathExtension == "txt" })
+            .first { $0.pathExtension == "md" })
         list.staticTexts["https://example.org/"].doubleClick()
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         try "https://example.com/".write(to: file, atomically: true, encoding: .utf8)
@@ -413,9 +413,9 @@ final class WorkflowTests: XCTestCase {
         editor.click()
         editor.typeKey("w", modifierFlags: .command)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "txt" }
+            .filter { $0.pathExtension == "md" }
         let original = try XCTUnwrap(files.first)
-        let renamed = folder.appendingPathComponent("external-renamed.txt")
+        let renamed = folder.appendingPathComponent("external-renamed.md")
         try FileManager.default.moveItem(at: original, to: renamed)
         try "AR11 external reload https://example.org/new".write(to: renamed, atomically: true, encoding: .utf8)
         let row = list.staticTexts["AR11 external reload https://example.org/new"]
@@ -469,7 +469,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertFalse(list.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Undo Delete: ")).firstMatch.exists)
         XCTAssertFalse(list.staticTexts["AR11 list undo safety"].exists)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        XCTAssertFalse(files.contains { $0.pathExtension == "txt" })
+        XCTAssertFalse(files.contains { $0.pathExtension == "md" })
     }
 
     func testTextUndoRedoKeyboardShortcuts() {
@@ -511,7 +511,11 @@ final class WorkflowTests: XCTestCase {
         app.launch()
         let list = app.windows["Note list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.ramnotes.RAMnotes").count == 1 else {
+        let bundleIDs = ["com.ramnotes.RAMnotes.dev", "com.ramnotes.RAMnotes"]
+        let runningApps = bundleIDs.flatMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0)
+        }
+        guard runningApps.count == 1 else {
             XCTFail("Quit other RAMnotes builds normally before testing global shortcuts.")
             return
         }
@@ -750,7 +754,7 @@ final class WorkflowTests: XCTestCase {
         editor.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .first { $0.pathExtension == "txt" })
+            .first { $0.pathExtension == "md" })
         let replacement = "External position fixture\n" + (0..<200).map { "Line \($0) 😀" }.joined(separator: "\n")
         try replacement.write(to: file, atomically: true, encoding: .utf8)
         let row = list.tables["Notes"].tableRows.firstMatch

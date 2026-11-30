@@ -1,6 +1,6 @@
 # Product spec
 
-RAMnotes edits local UTF-8 `.txt` files on Apple Silicon Macs running macOS 27 or later. It has no Dock icon or status item. The direct and App Store builds have the same editing features. See [Build and release](build.md) for update channels.
+RAMnotes edits local UTF-8 `.md` and `.txt` files on Apple Silicon Macs running macOS 27 or later. Both are plain text; Markdown punctuation remains literal in the editor and in saved files. It has no Dock icon or status item. The direct and App Store builds have the same editing features. See [Build and release](build.md) for update channels.
 
 ## Languages
 
@@ -36,9 +36,9 @@ Close, Trash, and folder changes require preservation of pending text. Quit also
 
 ## Collection and locations
 
-The collection includes direct text files in the default notes folder and individually registered custom-path notes. The initial folder is `Notes/` in Application Support. Discovery accepts `.txt` in any letter case and skips packages, subfolders, symlinks, and invalid UTF-8. Custom-path notes do not bring sibling files into the collection.
+The collection includes direct `.md` and `.txt` files in the default notes folder and individually registered custom-path notes. The initial folder is `Notes/` in Application Support. Discovery accepts either extension in any letter case and skips packages, subfolders, symlinks, and invalid UTF-8. Custom-path notes are individually registered notes whose files are outside the default notes folder; they do not bring sibling files into the collection.
 
-New notes and recovery notes use `rn-word-word-word.txt`. Each word has at most five letters. Words can repeat. Titles use the first nonempty line or, for empty notes, the filename.
+New notes use `rn-word-word-word.md` by default, or `.txt` when Text is selected in Settings. Recovery notes use the source note’s extension when known and Markdown otherwise. Each generated word has at most five letters; words can repeat. Titles use the first nonempty line or, for empty notes, the filename. Renaming a note keeps its extension. If the typed name ends in a supported extension, RAMnotes drops it and keeps the note’s own, so `foo.txt` on a Markdown note becomes `foo.md`.
 
 Drop files from Finder or choose File > Add Existing Files to register originals in place. RAMnotes rejects folders, symlinks, unsupported encodings, and duplicate file identities. A batch keeps its successful additions.
 
@@ -53,6 +53,8 @@ Drop files from Finder or choose File > Add Existing Files to register originals
 Removal rechecks a missing original. If the file has returned, the note stays registered.
 
 Changing the default folder offers to move its notes. If you decline, the old notes become custom-path notes. Existing custom-path notes stay in place. When a name already exists, the move adds a numbered suffix starting at ` (2)` and preserves the extension case. Launch, activation, and volume mounts can resume interrupted moves.
+
+Settings starts new installations with Markdown (`.md`); older settings without a saved choice also default to Markdown. Changing **Default new file format** applies to future notes immediately. If the default folder contains eligible direct-child notes in the other format, RAMnotes asks whether to convert them. If the default folder is missing or busy (for example during a folder switch), RAMnotes skips the prompt without an error. A discovery failure is reported separately. Declining keeps the new preference. If the folder becomes busy or Quit starts before confirmation, the conversion fails safely. Accepting renames eligible files in place, preserving their stems and bytes. Open editors finish text composition first, and unsaved edits are saved before the rename, so a converted note keeps its latest text. Files already in the selected format stay as they are. Nested files, packages, symlinks, invalid UTF-8 files, and individually registered notes outside the default folder are not converted. A destination conflict leaves both files in place and is reported; other files continue to convert.
 
 ## Trash
 

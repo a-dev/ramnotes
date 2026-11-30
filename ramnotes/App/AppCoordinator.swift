@@ -598,7 +598,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         guard !terminating, !lifecycle.busy else { return }
         guard let store, let folder else { diagnostic.stringValue = String(localized: "Notes folder is not available yet.", comment: "Shown when the user acts before the notes folder has loaded"); return }
         Task {
-            do { let note = try await store.create(in: folder.url, collectionToken: folder.collectionToken)
+            do { let note = try await store.create(in: folder.url, collectionToken: folder.collectionToken, fileExtension: settings.defaultNewFileFormat)
                 guard note.collectionToken == self.folder?.collectionToken else { return }
                 folderState.apply(.changed(note)); windows?.open(note, new: true); refreshList() }
             catch {
@@ -642,6 +642,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 }
 
 extension AppCoordinator: SettingsHost {
+    func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion? {
+        guard !lifecycle.busy, let store, let folder else { return nil }
+        return try await store.prepareFormatConversion(to: format, collectionToken: folder.collectionToken)
+    }
+    func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
+        guard let store else { throw NoteOperationError.staleCollection }
+        guard !lifecycle.busy else { throw NoteOperationError.unavailable }
+        return try await lifecycle.withFlushedEditors(windows) { try await store.convertFormat(prepared) }
+    }
     var defaultFolderBusy: Bool { lifecycle.busy }
     var defaultFolderMissing: Bool { list.defaultFolderMissing }
     func settingsDidChange(_ settings: AppSettings) {
@@ -673,6 +682,7 @@ extension AppCoordinator: RecoveryHost {
 }
 
 extension AppCoordinator: NoteFileActionsHost {
+    var defaultNewFileFormat: NoteFileExtension { settings.defaultNewFileFormat }
     var locationWorkflow: LocationWorkflow? { locations }
     var fileActionsBlocked: Bool { terminating || lifecycle.busy }
     var noteListWindow: NSWindow? { list.window }

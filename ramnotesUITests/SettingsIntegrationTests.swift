@@ -153,13 +153,13 @@ final class SettingsIntegrationTests: XCTestCase {
         panelImage.lifetime = .keepAlways
         add(panelImage)
         let name = panel.textFields["saveAsNameTextField"]
-        name.click(); name.typeKey("a", modifierFlags: .command); name.typeText("Cancelled draft.txt")
+        name.click(); name.typeKey("a", modifierFlags: .command); name.typeText("Cancelled draft.md")
         panel.buttons["Cancel"].click()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
         location.click()
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
-        XCTAssertNotEqual(name.value as? String, "Cancelled draft.txt")
-        name.click(); name.typeKey("a", modifierFlags: .command); name.typeText("Renamed CP06.txt")
+        XCTAssertNotEqual(name.value as? String, "Cancelled draft.md")
+        name.click(); name.typeKey("a", modifierFlags: .command); name.typeText("Renamed CP06.md")
         // The panel may open in a different folder than the note's, so choose a fresh destination.
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent("ramnotes-cp06-move-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -167,7 +167,7 @@ final class SettingsIntegrationTests: XCTestCase {
         chooseSavePanelFolder(destination, app: app)
         panel.buttons["Move"].click()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
-        let renamed = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", "/Renamed CP06.txt")).firstMatch
+        let renamed = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", "/Renamed CP06.md")).firstMatch
         XCTAssertTrue(renamed.waitForExistence(timeout: 15))
         for theme in ["Light", "Dark"] {
             list.buttons["Settings"].click()

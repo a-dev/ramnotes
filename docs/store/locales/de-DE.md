@@ -14,7 +14,7 @@ Notizzettel, die ein Kurzbefehl oder Scrollen in der Menüleiste öffnet. Jede i
 
 ## Keywords (100 characters)
 
-Haftnotizen,txt,Textdatei,Agent,AI,Inbox,Notizblock,Checkliste,ToDo,Kurzbefehl,Ordner,Merkzettel
+Haftnotizen,md,txt,Textdatei,Agent,AI,Inbox,Notizblock,Checkliste,ToDo,Kurzbefehl,Ordner,Merkzettel
 
 ## Description (4000 characters)
 
@@ -29,19 +29,19 @@ EINBLENDEN UND AUSBLENDEN
 
 NOTIZEN IN EINEM KI-PROJEKT
 Ein Beispiel:
-1. Sichern Sie eine Notiz namens agent-inbox.txt in Ihrem Projektordner.
+1. Sichern Sie eine Notiz namens agent-inbox.md in Ihrem Projektordner.
 2. Schreiben Sie beim Arbeiten Aufgaben, Links und Ideen in die Notiz.
 3. Lassen Sie Ihr KI-Tool die Datei lesen. Verweisen Sie zum Beispiel in AGENTS.md oder in einer geplanten Aufgabe darauf.
 4. Das KI-Tool erledigt die Aufgaben und bearbeitet die Datei.
 5. Öffnen Sie die Notiz in RAMnotes. Dort sehen Sie die Änderungen.
 
-RAMnotes hat selbst keine KI-Funktionen. Die App liest und schreibt die .txt-Datei. Alles andere erledigen Ihre KI-Tools.
+RAMnotes hat selbst keine KI-Funktionen. Die App liest und schreibt .md- oder .txt-Dateien. Alles andere erledigen Ihre KI-Tools.
 
 NOTIZEN IN JEDEM ORDNER
 Notizen können in jedem Ordner auf Ihrem Mac liegen, auch jede in einem anderen.
 • Legen Sie einen Standardordner für neue Notizen fest.
 • Mit „Bewegen nach“ legen Sie eine Notiz in einen anderen Ordner.
-• Fügen Sie eine .txt-Datei aus dem Finder hinzu und bearbeiten Sie sie an ihrem Ort.
+• Fügen Sie eine .md- oder .txt-Datei aus dem Finder hinzu und bearbeiten Sie sie an ihrem Ort.
 
 Andere Apps können dieselben Dateien lesen und ändern. Zum Synchronisieren wählen Sie als Standardordner einen Ordner in iCloud Drive, Google Drive, Dropbox oder einem ähnlichen Dienst.
 
@@ -70,7 +70,8 @@ RAMnotes stellt keine Verbindung zum Internet her. Sie brauchen kein Konto, und 
 
 GRENZEN
 • Nur reiner Text. Kein formatierter Text, keine Markdown-Vorschau, keine Tags.
-• Notizen müssen .txt-Dateien in UTF-8 sein.
+• Notizen müssen UTF-8-kodierte .md- oder .txt-Dateien sein. Markdown-Zeichen bleiben Klartext; eine Vorschau gibt es nicht.
+• Neue Notizen werden standardmäßig als .md-Dateien gespeichert.
 • Die Notizliste berücksichtigt keine Unterordner des Standardordners.
 • RAMnotes hat keinen eigenen Sync-Dienst.
 

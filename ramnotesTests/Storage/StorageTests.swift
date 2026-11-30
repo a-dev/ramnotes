@@ -1,9 +1,52 @@
 import ramnotesDomain
 import XCTest
+import AppKit
+import UniformTypeIdentifiers
 import Darwin
 @testable import ramnotes
 
 final class StorageTests: XCTestCase {
+    func testMarkdownAndTextFilesAreDiscoveredAndRegisteredAsLiteralUTF8() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        let markdown = fixture.root.appendingPathComponent("draft.v2.MD")
+        let text = fixture.root.appendingPathComponent("plain.TXT")
+        try Data("# Literal **Markdown**\r\n".utf8).write(to: markdown)
+        try Data("Plain text".utf8).write(to: text)
+        try Data(contentsOf: markdown).write(to: folder.appendingPathComponent(markdown.lastPathComponent))
+        try Data(contentsOf: text).write(to: folder.appendingPathComponent(text.lastPathComponent))
+
+        XCTAssertTrue(try StorageFiles.supported(markdown))
+        XCTAssertTrue(try StorageFiles.supported(text))
+        XCTAssertFalse(try StorageFiles.supported(folder.appendingPathComponent("unsupported.rtf")))
+        let candidates = try FolderScanner.candidates(in: folder) {}
+        XCTAssertEqual(Set(candidates.map(\.url.lastPathComponent)), ["draft.v2.MD", "plain.TXT"])
+
+        let selection = try await store.openSelectedFolder()
+        let results = await store.registerFiles([markdown, text], collectionToken: selection.collectionToken)
+        XCTAssertEqual(results.count, 2)
+        for result in results {
+            guard case let .success(note) = result.outcome else {
+                return XCTFail("Expected \(result.url.lastPathComponent) to register")
+            }
+            XCTAssertEqual(note.text, result.url == markdown ? "# Literal **Markdown**\r\n" : "Plain text")
+            XCTAssertEqual(try Data(contentsOf: note.fileURL), try Data(contentsOf: result.url))
+        }
+    }
+
+    @MainActor
+    func testOpenPanelAcceptsExplicitMarkdownAndTextContentTypes() {
+        let panel = NSOpenPanel()
+        NoteFilePanelTypes.configure(panel)
+
+        let extensions = Set(panel.allowedContentTypes.flatMap { $0.tags[.filenameExtension] ?? [] })
+        XCTAssertTrue(extensions.contains("md"))
+        XCTAssertTrue(extensions.contains("txt"))
+        XCTAssertEqual(panel.allowedContentTypes.count, 2,
+            "The picker should derive one allowed content type for each supported suffix.")
+    }
+
     func testCloudDownloadRequestFailureRemainsPlaceholderAndRetryReadsExactBytes() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -232,6 +275,22 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(records.count, 2)
     }
 
+    func testCreateUsesSelectedFormatAndRetriesMarkdownCollision() async throws {
+        let fixture = try TestFixture()
+        let entropy = FilenameEntropySequence()
+        let generator = NoteFilenameGenerator(randomIndex: { _ in entropy.next() })
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, filenameGenerator: generator)
+        let folder = await store.defaultFolder()
+        let occupied = folder.appendingPathComponent("rn-acid-acid-acid.md")
+        try Data("keep".utf8).write(to: occupied)
+        let token = CollectionToken()
+        let markdown = try await store.create(in: folder, collectionToken: token, fileExtension: .markdown)
+        XCTAssertEqual(markdown.fileURL.lastPathComponent, "rn-acorn-acorn-acorn.md")
+        XCTAssertEqual(try Data(contentsOf: occupied), Data("keep".utf8))
+        let text = try await store.create(in: folder, collectionToken: token, fileExtension: .text)
+        XCTAssertEqual(text.fileURL.pathExtension, "txt")
+    }
+
     func testDiscoverEmptyFolderReturnsNoNotes() async throws {
         let fixture = try TestFixture()
         let store = try NoteStore(support: fixture.root, clock: fixture.clock)
@@ -282,7 +341,7 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), invalidBytes)
     }
 
-    func testDiscoverSkipsNestedMarkdownAndSymbolicLinks() async throws {
+    func testDiscoverIncludesMarkdownAndSkipsNestedFilesAndSymbolicLinks() async throws {
         let fixture = try TestFixture()
         let store = try NoteStore(support: fixture.root, clock: fixture.clock)
         let folder = await store.defaultFolder()
@@ -297,7 +356,7 @@ final class StorageTests: XCTestCase {
 
         let notes = try await store.discover(in: folder, collectionToken: CollectionToken())
 
-        XCTAssertEqual(notes.map { $0.fileURL.lastPathComponent }, ["Target.txt"])
+        XCTAssertEqual(Set(notes.map { $0.fileURL.lastPathComponent }), ["Readme.md", "Target.txt"])
     }
 
     func testCreateRetriesOccupiedShortNameWithoutOverwriting() async throws {
@@ -313,8 +372,8 @@ final class StorageTests: XCTestCase {
         try Data("collision".utf8).write(to: expectedFirst)
         let collectionToken = CollectionToken()
 
-        let first = try await store.create(in: folder, collectionToken: collectionToken)
-        let second = try await store.create(in: folder, collectionToken: collectionToken)
+        let first = try await store.create(in: folder, collectionToken: collectionToken, fileExtension: .text)
+        let second = try await store.create(in: folder, collectionToken: collectionToken, fileExtension: .text)
 
         XCTAssertEqual(first.fileURL.lastPathComponent, firstName)
         XCTAssertEqual(second.fileURL.lastPathComponent, secondName)

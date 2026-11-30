@@ -9,7 +9,7 @@ final class NoteDragPromise: NSObject, NSFilePromiseProviderDelegate {
     let name: String
     let write: (URL) async throws -> Void
     var provider: NSFilePromiseProvider {
-        let provider = NSFilePromiseProvider(fileType: UTType.plainText.identifier, delegate: self)
+        let provider = NSFilePromiseProvider(fileType: (UTType(filenameExtension: URL(fileURLWithPath: name).pathExtension) ?? .plainText).identifier, delegate: self)
         provider.userInfo = self
         return provider
     }

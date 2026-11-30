@@ -5,6 +5,43 @@ import XCTest
 
 @MainActor
 final class WindowTests: XCTestCase {
+    func testExternalMarkdownEditCloseAndReopenPreservesVerifiedBytes() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let selection = try await store.openSelectedFolder()
+        let externalFolder = fixture.root.appendingPathComponent("Finder Import", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalFolder, withIntermediateDirectories: true)
+        let source = externalFolder.appendingPathComponent("literal.MD")
+        let initialText = "# Literal **Markdown**\n"
+        try Data(initialText.utf8).write(to: source)
+        let results = await store.registerFiles([source], collectionToken: selection.collectionToken)
+        guard case let .success(note) = try XCTUnwrap(results.first).outcome else {
+            return XCTFail("The external Markdown file should register")
+        }
+
+        let coordinator = WindowCoordinator(store: store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(note, focus: false)
+        let editor = try XCTUnwrap(coordinator.windows[note.id]?.editor)
+        XCTAssertEqual(editor.textView.string, initialText)
+        XCTAssertTrue(editor.textView.string.contains("**Markdown**"), "Markdown syntax stays literal in the editor")
+
+        editor.textView.string = "# Literal **Markdown**\nUpdated paragraph"
+        editor.capture()
+        try await editor.flush()
+        let writtenBytes = try Data(contentsOf: source)
+        XCTAssertEqual(writtenBytes, Data(editor.textView.string.utf8))
+        coordinator.closeNote(note.id)
+        try await waitUntil { coordinator.windows[note.id] == nil }
+
+        let persisted = try await store.read(note.id, collectionToken: selection.collectionToken)
+        XCTAssertEqual(persisted.text, String(decoding: writtenBytes, as: UTF8.self))
+        coordinator.open(persisted, focus: false)
+        let reopened = try XCTUnwrap(coordinator.windows[note.id]?.editor)
+        XCTAssertEqual(reopened.textView.string, persisted.text)
+        XCTAssertEqual(try Data(contentsOf: source), writtenBytes)
+    }
+
     func testLockedNoteShowsOnlyApplicableRecoveryButtonsAndNoMenu() async throws {
         let prepared = try await makeRecoveryNote(failDestination: true)
         let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))

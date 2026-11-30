@@ -149,6 +149,33 @@ struct NoteMoveResult: Sendable {
     var error: NoteOperationError? = nil
 }
 
+struct PreparedFormatConversion: Sendable {
+    struct Candidate: Sendable {
+        let id: NoteID
+        let name: String
+        let locationRevision: LocationRevision
+    }
+    let format: NoteFileExtension
+    let folder: URL
+    let folderResource: String
+    let defaultDecision: UUID
+    let collectionToken: CollectionToken
+    let candidates: [Candidate]
+}
+
+struct FormatConversionResult: Sendable {
+    struct Entry: Sendable {
+        let name: String
+        let outcome: Outcome
+    }
+    enum Outcome: Sendable {
+        case converted
+        case conflict
+        case failed(NoteOperationError)
+    }
+    let entries: [Entry]
+}
+
 struct DefaultFolderChangeResult: Sendable {
     let batch: DefaultFolderResultBatch?
     let folder: URL

@@ -16,9 +16,10 @@ if "TestConfigurations" in data:
     targets = [target for config in data["TestConfigurations"] for target in config["TestTargets"]]
 else:
     targets = [value for value in data.values() if isinstance(value, dict)]
+host_ids = {"com.ramnotes.RAMnotes", "com.ramnotes.RAMnotes.dev"}
 hosted = [target for target in targets
           if target.get("IsAppHostedTestBundle")
-          and target.get("TestHostBundleIdentifier") == "com.ramnotes.RAMnotes"]
+          and target.get("TestHostBundleIdentifier") in host_ids]
 if not hosted:
     parser.error("The xctestrun has no RAMnotes unit-test host.")
 session = str(uuid.uuid4())

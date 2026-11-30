@@ -42,19 +42,19 @@ The footer shows counts, shortcut status, and results that concern the collectio
 
 Choose File > Add Existing Files or drop files onto the list. Both actions register the originals. A result sheet lists failures and duplicates. Visible additions become selected. The search query stays in place.
 
-Move To opens a Save panel with the current filename and folder. Choose an unused `.txt` path. Save a Copy opens the new note after verification. Drag a row to Finder to export its current text. See [Collection and locations](SPEC.md#collection-and-locations) for the effect on the original.
+Move To opens a Save panel with the current filename and folder. Keep the note’s `.md` or `.txt` extension. Save a Copy opens the new note after verification. Drag a row to Finder to export its current text. See [Collection and locations](SPEC.md#collection-and-locations) for the effect on the original.
 
 ## Settings
 
 | Page | Controls |
 | --- | --- |
-| General | Default notes folder, launch at login, and the Debug language selector. |
+| General | Default notes folder, default new file format (Markdown or Text), launch at login, and the Debug language selector. |
 | Windows | Keep windows on top, hide notes after inactivity, reveal from another active app, global shortcuts, and menu-bar scroll gestures. |
 | Appearance | Note typography. The defaults are 18 pt type and 27 pt line height. |
 | Shortcuts | In-app command shortcuts. A conflict with another command or global shortcut prevents registration. |
 | About | Version and copyright. The direct build also has update controls. |
 
-Quit sits below the sidebar. Tab moves from the selected category to its controls. Changing pages or closing Settings cancels shortcut recording. The horizontal gesture requires the main gesture. Disabling the main gesture preserves the horizontal choice.
+Quit sits below the sidebar. Tab moves from the selected category to its controls. Changing the default new file format affects future notes immediately. Settings can offer to convert eligible files directly inside the default folder. Changing pages or closing Settings cancels shortcut recording. The horizontal gesture requires the main gesture. Disabling the main gesture preserves the horizontal choice.
 
 ## Right-to-left and writing direction
 

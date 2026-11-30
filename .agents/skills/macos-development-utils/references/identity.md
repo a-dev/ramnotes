@@ -10,7 +10,7 @@ Distinguish a display-name or artwork change from a persistent identity migratio
 - `ramnotes/App/InfoPlist.xcstrings` and `Localizable.xcstrings`: localized display text. Preserve the project's terminology and localization rules.
 - `ramnotes/App/AppIcon.icon`, asset catalog, and About icon images: inspect the project's actual icon pipeline before editing. Do not replace the Icon Composer source with a template PNG icon set.
 
-Read `docs/build.md` for channel identities. The direct and Store products intentionally have different product names but the same display name and bundle ID. Do not normalize this difference away.
+Read `docs/build.md` for channel identities. The direct and Store products intentionally have different product names but the same display name and bundle ID. Do not normalize this difference away. Direct Debug builds use the display name RAMnotes Dev, bundle ID `com.ramnotes.RAMnotes.dev`, and helper ID `com.ramnotes.RAMnotes.dev.LoginHelper`.
 
 Before changing a bundle ID, team, or helper ID, trace preferences, app-container paths, bookmarks, login registration, and update trust. State the migration impact and resolve missing product decisions before applying an identity migration. A visible rename alone does not authorize a new persistent identity.
 

@@ -17,29 +17,33 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .unavailable(reason: "A location operation needs retry or review."), confirmedMissing: false))
     }
 
-    func testGeneratedFilenamesUseThreeShortWords() {
+    func testGeneratedFilenamesUseThreeShortWordsInBothFormats() {
         var vocabulary = Set<String>()
-        for index in 0..<1_295 {
-            let generator = NoteFilenameGenerator(randomIndex: { range in
-                XCTAssertEqual(range, 0..<1_295)
-                return index
-            })
-            let name = generator.next()
-            let words = name.dropFirst(3).dropLast(4).split(separator: "-")
-            XCTAssertTrue(name.hasPrefix("rn-"))
-            XCTAssertTrue(name.hasSuffix(".txt"))
-            XCTAssertEqual(words.count, 3)
-            XCTAssertEqual(Set(words).count, 1)
-            for word in words {
-                XCTAssertTrue((1...5).contains(word.count))
-                XCTAssertTrue(word.utf8.allSatisfy { (97...122).contains($0) })
+        for fileExtension in NoteFileExtension.allCases {
+            for index in 0..<1_295 {
+                let generator = NoteFilenameGenerator(randomIndex: { range in
+                    XCTAssertEqual(range, 0..<1_295)
+                    return index
+                })
+                let name = generator.next(fileExtension: fileExtension)
+                let words = name.dropFirst(3).dropLast(fileExtension.rawValue.count + 1).split(separator: "-")
+                XCTAssertTrue(name.hasPrefix("rn-"))
+                XCTAssertTrue(name.hasSuffix(fileExtension.suffix))
+                XCTAssertEqual(words.count, 3)
+                XCTAssertEqual(Set(words).count, 1)
+                for word in words {
+                    XCTAssertTrue((1...5).contains(word.count))
+                    XCTAssertTrue(word.utf8.allSatisfy { (97...122).contains($0) })
+                }
+                vocabulary.insert(String(words[0]))
+                XCTAssertNotNil(NoteFilename(name))
             }
-            vocabulary.insert(String(words[0]))
-            XCTAssertNotNil(NoteFilename(name))
         }
         XCTAssertEqual(vocabulary.count, 1_295)
-        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.lowerBound }).next(), "rn-acid-acid-acid.txt")
-        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.upperBound - 1 }).next(), "rn-zoom-zoom-zoom.txt")
+        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.lowerBound }).next(fileExtension: .defaultForNewNotes), "rn-acid-acid-acid.md")
+        XCTAssertEqual(NoteFileExtension.defaultForNewNotes, .markdown)
+        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.upperBound - 1 }).next(fileExtension: .markdown), "rn-zoom-zoom-zoom.md")
+        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.lowerBound }).next(fileExtension: .text), "rn-acid-acid-acid.txt")
     }
 
     func testOlderSaveDoesNotClearNewerEdit() {
@@ -52,12 +56,14 @@ final class NoteRulesTests: XCTestCase {
     }
 
     func testValidatedNoteFilenamePreservesAcceptedNames() {
-        for name in ["note.txt", "A.TXT", " .txt.txt", "日本語.txt", "a\\b.txt"] {
+        for name in ["note.txt", "A.TXT", "readme.md", "README.MD", "draft.v2.TXT", " .txt.txt", "日本語.md", "a\\b.txt"] {
             XCTAssertEqual(NoteFilename(name)?.rawValue, name)
         }
-        for name in ["", ".txt", ".TXT", "  .txt", "note.md", "a/b.txt", "a:b.txt", "a\0.txt"] {
+        for name in ["", ".txt", ".TXT", ".md", "  .md", "note.markdown", "note.mdx", "note", "a/b.txt", "a:b.txt", "a\0.txt"] {
             XCTAssertNil(NoteFilename(name), name)
         }
+        XCTAssertEqual(NoteFilename("draft.v2.TXT")?.fileExtension, .text)
+        XCTAssertEqual(NoteFilename("README.MD")?.fileExtension, .markdown)
     }
 
     func testLocationAdvancementRejectsStaleRequest() {

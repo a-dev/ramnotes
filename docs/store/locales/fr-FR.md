@@ -14,7 +14,7 @@ Des pense-bêtes qui s’ouvrent d’un raccourci ou d’un défilement sur la b
 
 ## Keywords (100 characters)
 
-adhésives,texte,txt,agent,projet,mémo,todo,tâches,liste,raccourci,dossier,brouillon,flottant,rapide
+adhésives,texte,md,txt,agent,projet,mémo,todo,tâches,liste,raccourci,dossier,brouillon,flottant
 
 ## Description (4000 characters)
 
@@ -29,19 +29,19 @@ AFFICHER ET MASQUER
 
 DES NOTES DANS UN PROJET D’IA
 Exemple :
-1. Enregistrez une note nommée agent-inbox.txt dans le dossier de votre projet.
+1. Enregistrez une note nommée agent-inbox.md dans le dossier de votre projet.
 2. Pendant que vous travaillez, notez-y des tâches, des liens et des idées.
 3. Demandez à votre outil d’IA de lire le fichier. Vous pouvez par exemple le mentionner dans AGENTS.md ou dans une tâche planifiée.
 4. L’outil d’IA fait les tâches et modifie le fichier.
 5. Ouvrez la note dans RAMnotes pour voir les changements.
 
-RAMnotes n’a aucune fonction d’IA. Il lit et écrit le fichier .txt, c’est tout. Vos outils d’IA font le reste.
+RAMnotes n’a aucune fonction d’IA. Il lit et écrit les fichiers .md ou .txt. La ponctuation Markdown reste du texte brut, sans aperçu Markdown. Vos outils d’IA font le reste.
 
 DES NOTES DANS N’IMPORTE QUEL DOSSIER
 Une note peut se trouver dans n’importe quel dossier de votre Mac. Chaque note peut être dans un dossier différent.
 • Choisissez un dossier par défaut pour les nouvelles notes.
 • « Déplacer vers » range une note dans un autre dossier.
-• Ajoutez un fichier .txt depuis le Finder pour le modifier sans le déplacer.
+• Ajoutez un fichier .md ou .txt depuis le Finder pour le modifier sans le déplacer.
 
 D’autres apps peuvent lire et modifier les mêmes fichiers. Pour synchroniser vos notes, prenez comme dossier par défaut un dossier situé dans iCloud Drive, Google Drive, Dropbox ou un service du même genre.
 
@@ -70,7 +70,8 @@ RAMnotes ne se connecte pas à Internet. Pas de compte à créer, aucune donnée
 
 LIMITES
 • Texte brut uniquement. Pas de texte enrichi, pas d’aperçu Markdown, pas d’étiquettes.
-• Les notes doivent être des fichiers .txt en UTF-8.
+• Les notes doivent être des fichiers .md ou .txt en UTF-8.
+• Les nouvelles notes sont enregistrées au format .md par défaut.
 • La liste des notes ne parcourt pas les sous-dossiers du dossier par défaut.
 • RAMnotes n’a pas de service de synchronisation à lui.
 

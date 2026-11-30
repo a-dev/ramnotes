@@ -10,8 +10,8 @@ Both products target Apple Silicon and macOS 27.0 or later.
 | `ramnotes` | `RAMnotes.app` | Sparkle 2.10.0, pinned through Swift Package Manager. |
 | `RAMnotesMAS` | `RAMnotes.app` | App Store. No Sparkle linkage, helpers, metadata, or entitlements. |
 
-Both products display RAMnotes and use `com.ramnotes.RAMnotes`. Install one channel at a time because they share settings and note access.
-The direct app embeds `com.ramnotes.RAMnotes.LoginHelper`.
+Distributed builds display RAMnotes and use `com.ramnotes.RAMnotes`. Install one channel at a time because they share settings and note access.
+The direct Release app embeds `com.ramnotes.RAMnotes.LoginHelper`.
 The `ramnotes App Store` scheme is an alias for `RAMnotesMAS`.
 
 Direct Release builds default to `https://a-dev.github.io/ramnotes/appcast.xml` and the RAMnotes public Ed25519 key in the target build settings.
@@ -25,6 +25,13 @@ Ordinary Debug builds omit update metadata and never start the updater.
 A local fixture requires `SPARKLE_TEST_FEED=YES`, a loopback feed URL, and its public key.
 Only that Debug mode permits HTTP. Sparkle owns consent, downloads, and installation UI.
 Sparkle does not install updates automatically. Update relaunch uses the app's save-and-quit workflow.
+
+## Debug identity
+
+Direct Debug builds appear as RAMnotes Dev and keep the filename `RAMnotes.app`.
+The bundle ID `com.ramnotes.RAMnotes.dev` gives them a separate sandbox container for preferences, folder grants, and the notes library.
+The embedded login item uses `com.ramnotes.RAMnotes.dev.LoginHelper`.
+Quit the installed copy before using the global shortcut (⌃⌥⌘N) in RAMnotes Dev because only one app can register it.
 
 ## Translations
 
