@@ -453,8 +453,13 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
     func tableViewSelectionDidChange(_ notification: Notification) { updateSelectionCount() }
 
     private func droppedFiles(_ info: NSDraggingInfo) -> [URL]? {
-        guard actionsAllowed(), info.draggingSource == nil,
-              let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+        guard info.draggingSource == nil else { return nil }
+        return droppedFiles(from: info.draggingPasteboard)
+    }
+
+    private func droppedFiles(from pasteboard: NSPasteboard) -> [URL]? {
+        guard actionsAllowed(),
+              let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                 options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
               urls.allSatisfy({ $0.isFileURL && NoteFilename($0.lastPathComponent) != nil }) else { return nil }
         return urls
@@ -470,8 +475,14 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo,
                    row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let urls = droppedFiles(info), let delegate else { return false }
+        guard info.draggingSource == nil else { return false }
         (tableView as? NoteListTableView)?.isDropTarget = false
+        return acceptFileDrop(from: info.draggingPasteboard)
+    }
+
+    /// Registers supported file URLs from the pasteboard used by an external Finder drop.
+    func acceptFileDrop(from pasteboard: NSPasteboard) -> Bool {
+        guard let urls = droppedFiles(from: pasteboard), let delegate else { return false }
         delegate.registerFiles(urls)
         return true
     }

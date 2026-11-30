@@ -341,7 +341,7 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), invalidBytes)
     }
 
-    func testDiscoverSkipsNestedMarkdownAndSymbolicLinks() async throws {
+    func testDiscoverIncludesMarkdownAndSkipsNestedFilesAndSymbolicLinks() async throws {
         let fixture = try TestFixture()
         let store = try NoteStore(support: fixture.root, clock: fixture.clock)
         let folder = await store.defaultFolder()
@@ -356,7 +356,7 @@ final class StorageTests: XCTestCase {
 
         let notes = try await store.discover(in: folder, collectionToken: CollectionToken())
 
-        XCTAssertEqual(notes.map { $0.fileURL.lastPathComponent }, ["Target.txt"])
+        XCTAssertEqual(Set(notes.map { $0.fileURL.lastPathComponent }), ["Readme.md", "Target.txt"])
     }
 
     func testCreateRetriesOccupiedShortNameWithoutOverwriting() async throws {

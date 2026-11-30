@@ -683,6 +683,7 @@ extension AppCoordinator: RecoveryHost {
 }
 
 extension AppCoordinator: NoteFileActionsHost {
+    var defaultNewFileFormat: NoteFileExtension { settings.defaultNewFileFormat }
     var locationWorkflow: LocationWorkflow? { locations }
     var fileActionsBlocked: Bool { terminating || lifecycle.busy }
     var noteListWindow: NSWindow? { list.window }

@@ -8,6 +8,18 @@ enum NoteFilePanelTypes {
         UTType(filenameExtension: $0.rawValue)
     }
 
+    static func configureSavePanel(
+        _ panel: NSSavePanel,
+        sourceURL: URL,
+        defaultFormat: NoteFileExtension,
+        suggestedBaseName: String
+    ) {
+        let sourceExtension = NoteFileExtension(urlPathExtension: sourceURL.pathExtension) == nil
+            ? defaultFormat.rawValue : sourceURL.pathExtension
+        panel.allowedContentTypes = [UTType(filenameExtension: sourceExtension) ?? .plainText]
+        panel.nameFieldStringValue = "\(suggestedBaseName).\(sourceExtension)"
+    }
+
     static func configure(_ panel: NSOpenPanel) {
         panel.allowedContentTypes = supported
     }
@@ -18,6 +30,7 @@ enum NoteFilePanelTypes {
 @MainActor
 protocol NoteFileActionsHost: AnyObject {
     var store: NoteStore? { get }
+    var defaultNewFileFormat: NoteFileExtension { get }
     var locationWorkflow: LocationWorkflow? { get }
     var folder: FolderSelection? { get }
     var windows: WindowCoordinator? { get }
@@ -280,9 +293,10 @@ final class NoteFileActions {
                 explanation.bottomAnchor.constraint(equalTo: accessory.bottomAnchor, constant: -12)
             ])
             picker.accessoryView = accessory
-            picker.nameFieldStringValue = destination.lastPathComponent
+            NoteFilePanelTypes.configureSavePanel(picker, sourceURL: destination,
+                defaultFormat: host?.defaultNewFileFormat ?? .markdown,
+                suggestedBaseName: destination.deletingPathExtension().lastPathComponent)
             picker.directoryURL = destination.deletingLastPathComponent()
-            picker.allowedContentTypes = [UTType(filenameExtension: note.fileURL.pathExtension) ?? .plainText]
             picker.canCreateDirectories = true
             let complete: (NSApplication.ModalResponse) -> Void = { [weak self] response in
                 guard let self else { return }
@@ -328,8 +342,9 @@ final class NoteFileActions {
         let picker = NSSavePanel()
         picker.title = String(localized: "Save a Copy", comment: "Title of the save panel for saving a copy of a note")
         let base = note.fileURL.deletingPathExtension().lastPathComponent
-        picker.nameFieldStringValue = String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension") + "." + note.fileURL.pathExtension
-        picker.allowedContentTypes = [UTType(filenameExtension: note.fileURL.pathExtension) ?? .plainText]
+        NoteFilePanelTypes.configureSavePanel(picker, sourceURL: note.fileURL,
+            defaultFormat: host?.defaultNewFileFormat ?? .markdown,
+            suggestedBaseName: String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension"))
         let finish = { [weak self, weak origin] (refocus: Bool) in
             self?.unavailableActions.remove(note.id)
             guard refocus else { return }

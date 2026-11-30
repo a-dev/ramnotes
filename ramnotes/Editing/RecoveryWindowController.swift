@@ -139,10 +139,9 @@ final class RecoveryWindowController: NSWindowController {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         let base = record.originalURL.deletingPathExtension().lastPathComponent
-        let sourceExtension = NoteFileExtension(urlPathExtension: record.originalURL.pathExtension) == nil
-            ? typography.defaultNewFileFormat.rawValue : record.originalURL.pathExtension
-        panel.allowedContentTypes = [UTType(filenameExtension: sourceExtension) ?? .plainText]
-        panel.nameFieldStringValue = String(localized: "\(base) Recovery", comment: "Suggested filename for an exported recovery; value is the original name without extension") + "." + sourceExtension
+        NoteFilePanelTypes.configureSavePanel(panel, sourceURL: record.originalURL,
+            defaultFormat: typography.defaultNewFileFormat,
+            suggestedBaseName: String(localized: "\(base) Recovery", comment: "Suggested filename for an exported recovery; value is the original name without extension"))
         panel.message = String(localized: "Export a verified UTF-8 copy. Export leaves the original note and recovery record unchanged.", comment: "Message in the save panel for exporting recovered text. Keep UTF-8 unchanged")
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }

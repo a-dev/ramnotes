@@ -2,6 +2,7 @@ import ramnotesDomain
 import AppKit
 import Carbon
 import XCTest
+import UniformTypeIdentifiers
 @testable import ramnotes
 
 @MainActor
@@ -519,6 +520,22 @@ final class SettingsTests: XCTestCase {
 
 @MainActor
 final class NoteLocationControllerTests: XCTestCase {
+    func testSavePanelsKeepSourceFormatWhenPreferenceOpposesIt() throws {
+        for (source, preference, expectedName, fileExtension) in [
+            ("/tmp/original.MD", NoteFileExtension.text, "Moved.MD", "md"),
+            ("/tmp/original.TXT", NoteFileExtension.markdown, "Copy.TXT", "txt"),
+            ("/tmp/unknown", NoteFileExtension.markdown, "Recovered.md", "md")
+        ] {
+            let panel = NSSavePanel()
+            NoteFilePanelTypes.configureSavePanel(panel, sourceURL: URL(fileURLWithPath: source),
+                defaultFormat: preference,
+                suggestedBaseName: URL(fileURLWithPath: expectedName).deletingPathExtension().lastPathComponent)
+            XCTAssertEqual(panel.nameFieldStringValue, expectedName)
+            let expectedType = try XCTUnwrap(UTType(filenameExtension: fileExtension)?.identifier)
+            XCTAssertEqual(panel.allowedContentTypes.map(\.identifier), [expectedType])
+        }
+    }
+
     func testUnavailableRecoveryActionsDismissBeforeCallingOwner() throws {
         for title in ["Locate File…", "Remove from List"] {
             var dismissed = false

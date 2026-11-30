@@ -207,10 +207,9 @@ final class RecoveryController {
         controller.exportRequested = { [weak controller] in
             guard let controller, let window = controller.window else { return }
             let panel = NSSavePanel()
-            let sourceExtension = NoteFileExtension(urlPathExtension: controller.editor.note.fileURL.pathExtension) == nil
-                ? self.settings.defaultNewFileFormat.rawValue : controller.editor.note.fileURL.pathExtension
-            panel.nameFieldStringValue = String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension") + "." + sourceExtension
-            panel.allowedContentTypes = [UTType(filenameExtension: sourceExtension) ?? .plainText]
+            NoteFilePanelTypes.configureSavePanel(panel, sourceURL: controller.editor.note.fileURL,
+                defaultFormat: self.settings.defaultNewFileFormat,
+                suggestedBaseName: String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension"))
             panel.beginSheetModal(for: window) { response in
                 Task { @MainActor in controller.restoreRecoveryActionFocus(to: "Export") }
                 guard response == .OK, let url = panel.url else { return }

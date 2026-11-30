@@ -1,6 +1,7 @@
 import ramnotesDomain
 import XCTest
 import AppKit
+import UniformTypeIdentifiers
 @testable import ramnotes
 
 final class SearchTests: XCTestCase {
@@ -223,6 +224,35 @@ final class SearchTests: XCTestCase {
         }
         await fulfillment(of: [completed], timeout: 5)
         XCTAssertEqual(try Data(contentsOf: target), Data("current editor text".utf8))
+    }
+
+    @MainActor
+    func testFilePromiseUsesMarkdownAndTextFilenameTypes() throws {
+        for (name, fileExtension) in [("note.md", "md"), ("note.txt", "txt")] {
+            let promise = NoteDragPromise(name: name) { _ in }
+            let provider = promise.provider
+            XCTAssertEqual(provider.fileType, UTType(filenameExtension: fileExtension)?.identifier)
+            XCTAssertEqual(provider.delegate?.filePromiseProvider(provider, fileNameForType: provider.fileType), name)
+        }
+    }
+
+    @MainActor
+    func testFinderPasteboardDropRegistersMarkdownAndTextAndRejectsUnsupportedFiles() {
+        let list = NoteListController()
+        var registered: [URL] = []
+        list.testDelegate.onRegisterFiles = { registered = $0 }
+        let markdown = URL(fileURLWithPath: "/tmp/from-finder.md")
+        let text = URL(fileURLWithPath: "/tmp/from-finder.txt")
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("ramnotes-test-\(UUID().uuidString)"))
+        pasteboard.writeObjects([markdown as NSURL, text as NSURL])
+
+        XCTAssertTrue(list.acceptFileDrop(from: pasteboard))
+        XCTAssertEqual(registered, [markdown, text])
+
+        pasteboard.clearContents()
+        pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/unsupported.rtf") as NSURL])
+        XCTAssertFalse(list.acceptFileDrop(from: pasteboard))
+        XCTAssertEqual(registered, [markdown, text], "Rejected drops must not reach file registration")
     }
 
     @MainActor
