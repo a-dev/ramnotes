@@ -19,7 +19,7 @@ Read [RAM and notes](https://ramnotes.com/articles/ram-and-notes) for the ideas 
 
 Example:
 
-1. Save a note named `agent-inbox.txt` in your project folder.
+1. Save a note named `agent-inbox.md` in your project folder.
 2. Write tasks, links, and ideas in the note while you work.
 3. Tell your AI tool to read the file. For example, refer to it in `AGENTS.md` or in a scheduled task.
 4. The AI tool does the tasks and edits the file.
