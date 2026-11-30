@@ -19,15 +19,9 @@ public enum NoteFileExtension: String, CaseIterable, Codable, Sendable {
 
 public struct NoteFilenameGenerator: Sendable {
     private let randomIndex: @Sendable (Range<Int>) -> Int
-    private let fileExtension: NoteFileExtension
 
-    public init(fileExtension: NoteFileExtension = .defaultForNewNotes, randomIndex: @escaping @Sendable (Range<Int>) -> Int = { Int.random(in: $0) }) {
-        self.fileExtension = fileExtension
+    public init(randomIndex: @escaping @Sendable (Range<Int>) -> Int = { Int.random(in: $0) }) {
         self.randomIndex = randomIndex
-    }
-
-    public func next() -> String {
-        next(fileExtension: fileExtension)
     }
 
     public func next(fileExtension: NoteFileExtension) -> String {

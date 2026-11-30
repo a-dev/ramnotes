@@ -168,9 +168,15 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
     }
     static func filename(draft: String, original: URL) -> String {
         if draft == original.deletingPathExtension().lastPathComponent { return original.lastPathComponent }
-        // Accept a pasted full filename without duplicating the fixed extension.
+        // A typed supported extension is dropped and the note keeps its own: foo.txt on an
+        // .md note becomes foo.md. Matching the note's extension keeps the typed spelling.
         let suffix = "." + original.pathExtension
-        return draft.lowercased().hasSuffix(suffix.lowercased()) ? draft : draft + suffix
+        if draft.lowercased().hasSuffix(suffix.lowercased()) { return draft }
+        if let typed = NoteFilename.fileExtension(of: draft) {
+            let stem = String(draft.dropLast(typed.suffix.count))
+            if !stem.trimmingCharacters(in: .whitespaces).isEmpty { return stem + suffix }
+        }
+        return draft + suffix
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
     func windowWillClose(_ notification: Notification) {

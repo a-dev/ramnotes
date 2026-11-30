@@ -44,6 +44,7 @@
 		8D2AB5C83098D18500120C56 /* ramnotes/Editing/RecoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0900000000000000000002 /* ramnotes/Editing/RecoveryController.swift */; };
 		8D2AB5C93098D18500120C56 /* ramnotes/Application/Lifecycle/LifecycleController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0800000000000000000002 /* ramnotes/Application/Lifecycle/LifecycleController.swift */; };
 		8D2AB5CA3098D18500120C56 /* ramnotes/App/SettingsCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1200000000000000000002 /* ramnotes/App/SettingsCoordinator.swift */; };
+		AF1F000000000000000000F3 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1F000000000000000000F2 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift */; };
 		8D2AB5CB3098D18500120C56 /* ramnotes/App/NoteFileActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1F00000000000000000002 /* ramnotes/App/NoteFileActions.swift */; };
 		8D2AB5CC3098D18500120C56 /* ramnotes/App/ListWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1100000000000000000002 /* ramnotes/App/ListWindowController.swift */; };
 		8D2AB5CD3098D18500120C56 /* ramnotes/App/FolderState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1000000000000000000002 /* ramnotes/App/FolderState.swift */; };
@@ -189,6 +190,7 @@
 		AF0100000000000000000001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000002 /* AppIcon.icon */; };
 		AF0100000000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000004 /* Assets.xcassets */; };
 		AF0100000000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000006 /* PrivacyInfo.xcprivacy */; };
+		AF1F000000000000000000F4 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1F000000000000000000F2 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift */; };
 		AF1F00000000000000000001 /* ramnotes/App/NoteFileActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1F00000000000000000002 /* ramnotes/App/NoteFileActions.swift */; };
 		AFD300000000000000000100 /* ramnotes/Application/Ports/NoteCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFD300000000000000000200 /* ramnotes/Application/Ports/NoteCapabilities.swift */; };
 		AFD300000000000000000101 /* ramnotes/Application/DeletionWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFD300000000000000000201 /* ramnotes/Application/DeletionWorkflow.swift */; };
@@ -393,6 +395,7 @@
 		AF0100000000000000000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		AF0100000000000000000004 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AF0100000000000000000006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AF1F000000000000000000F2 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Controls/NoteFilePanelTypes.swift; sourceTree = SOURCE_ROOT; };
 		AF1F00000000000000000002 /* ramnotes/App/NoteFileActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/App/NoteFileActions.swift; sourceTree = SOURCE_ROOT; };
 		AFD300000000000000000200 /* ramnotes/Application/Ports/NoteCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Application/Ports/NoteCapabilities.swift; sourceTree = SOURCE_ROOT; };
 		AFD300000000000000000201 /* ramnotes/Application/DeletionWorkflow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Application/DeletionWorkflow.swift; sourceTree = SOURCE_ROOT; };
@@ -525,6 +528,7 @@
 				AC0800000000000000000002 /* ramnotes/Application/Lifecycle/LifecycleController.swift */,
 				AD1200000000000000000002 /* ramnotes/App/SettingsCoordinator.swift */,
 				AF1F00000000000000000002 /* ramnotes/App/NoteFileActions.swift */,
+				AF1F000000000000000000F2 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift */,
 				AD1100000000000000000002 /* ramnotes/App/ListWindowController.swift */,
 				AD1000000000000000000002 /* ramnotes/App/FolderState.swift */,
 				4BE0082376A4C3CDE2B237AE /* ramnotes/Application/Notes/CollectionReadSnapshot.swift */,
@@ -997,6 +1001,7 @@
 				8D2AB5C93098D18500120C56 /* ramnotes/Application/Lifecycle/LifecycleController.swift in Sources */,
 				8D2AB5CA3098D18500120C56 /* ramnotes/App/SettingsCoordinator.swift in Sources */,
 				8D2AB5CB3098D18500120C56 /* ramnotes/App/NoteFileActions.swift in Sources */,
+				AF1F000000000000000000F3 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift in Sources */,
 				8D2AB5CC3098D18500120C56 /* ramnotes/App/ListWindowController.swift in Sources */,
 				8D2AB5CD3098D18500120C56 /* ramnotes/App/FolderState.swift in Sources */,
 				25F96F0C8B6BA31BF6CE2AC5 /* ramnotes/Application/Notes/CollectionReadSnapshot.swift in Sources */,
@@ -1171,6 +1176,7 @@
 				AC0800000000000000000001 /* ramnotes/Application/Lifecycle/LifecycleController.swift in Sources */,
 				AD1200000000000000000001 /* ramnotes/App/SettingsCoordinator.swift in Sources */,
 				AF1F00000000000000000001 /* ramnotes/App/NoteFileActions.swift in Sources */,
+				AF1F000000000000000000F4 /* ramnotes/Presentation/Controls/NoteFilePanelTypes.swift in Sources */,
 				AD1100000000000000000001 /* ramnotes/App/ListWindowController.swift in Sources */,
 				AD1000000000000000000001 /* ramnotes/App/FolderState.swift in Sources */,
 				507F00EFB4D3A49C9FD2970E /* ramnotes/Application/Notes/CollectionReadSnapshot.swift in Sources */,

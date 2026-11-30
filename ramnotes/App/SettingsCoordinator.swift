@@ -142,7 +142,7 @@ final class SettingsCoordinator {
         Task { [weak self] in
             guard let self else { return }
             guard let host else {
-                showFormatError(String(localized: "Could not check the default folder for files to convert.", comment: "Settings error when conversion candidate discovery fails"), NoteOperationError.unavailable)
+                showFormatError(Self.discoveryFailureMessage, NoteOperationError.unavailable)
                 return
             }
             do {
@@ -164,7 +164,7 @@ final class SettingsCoordinator {
                 showConversionResult(result)
             } catch {
                 guard request == formatRequest else { return }
-                showFormatError(String(localized: "Could not check the default folder for files to convert.", comment: "Settings error when conversion candidate discovery fails"), error)
+                showFormatError(Self.discoveryFailureMessage, error)
             }
         }
     }
@@ -193,6 +193,14 @@ final class SettingsCoordinator {
         alert.messageText = String(localized: "Some files could not be converted.", comment: "Settings conversion partial result title")
         alert.informativeText = failures.joined(separator: "\n")
         alert.addButton(withTitle: String(localized: "OK", comment: "Button that dismisses an informational dialog"))
+        present(alert)
+    }
+
+    private static var discoveryFailureMessage: String {
+        String(localized: "Could not check the default folder for files to convert.", comment: "Settings error when conversion candidate discovery fails")
+    }
+
+    private func present(_ alert: NSAlert) {
         if let window = controller?.window { alert.beginSheetModal(for: window) }
         else { alert.runModal() }
     }
@@ -202,8 +210,7 @@ final class SettingsCoordinator {
         alert.messageText = message
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: String(localized: "OK", comment: "Button that dismisses an informational dialog"))
-        if let window = controller?.window { alert.beginSheetModal(for: window) }
-        else { alert.runModal() }
+        present(alert)
     }
 
     private func makeController() -> SettingsController {

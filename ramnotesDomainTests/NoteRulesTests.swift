@@ -21,11 +21,11 @@ final class NoteRulesTests: XCTestCase {
         var vocabulary = Set<String>()
         for fileExtension in NoteFileExtension.allCases {
             for index in 0..<1_295 {
-                let generator = NoteFilenameGenerator(fileExtension: fileExtension, randomIndex: { range in
+                let generator = NoteFilenameGenerator(randomIndex: { range in
                     XCTAssertEqual(range, 0..<1_295)
                     return index
                 })
-                let name = generator.next()
+                let name = generator.next(fileExtension: fileExtension)
                 let words = name.dropFirst(3).dropLast(fileExtension.rawValue.count + 1).split(separator: "-")
                 XCTAssertTrue(name.hasPrefix("rn-"))
                 XCTAssertTrue(name.hasSuffix(fileExtension.suffix))
@@ -40,10 +40,10 @@ final class NoteRulesTests: XCTestCase {
             }
         }
         XCTAssertEqual(vocabulary.count, 1_295)
-        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.lowerBound }).next(), "rn-acid-acid-acid.md")
+        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.lowerBound }).next(fileExtension: .defaultForNewNotes), "rn-acid-acid-acid.md")
         XCTAssertEqual(NoteFileExtension.defaultForNewNotes, .markdown)
-        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.upperBound - 1 }).next(), "rn-zoom-zoom-zoom.md")
-        XCTAssertEqual(NoteFilenameGenerator(fileExtension: .text, randomIndex: { $0.lowerBound }).next(), "rn-acid-acid-acid.txt")
+        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.upperBound - 1 }).next(fileExtension: .markdown), "rn-zoom-zoom-zoom.md")
+        XCTAssertEqual(NoteFilenameGenerator(randomIndex: { $0.lowerBound }).next(fileExtension: .text), "rn-acid-acid-acid.txt")
     }
 
     func testOlderSaveDoesNotClearNewerEdit() {

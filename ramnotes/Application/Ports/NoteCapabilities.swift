@@ -30,11 +30,6 @@ protocol NoteLocations: Sendable {
     func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision) async -> NoteMoveResult
 }
 
-protocol NoteFormatConverting: Sendable {
-    func prepareFormatConversion(to format: NoteFileExtension, collectionToken: CollectionToken) async throws -> PreparedFormatConversion?
-    func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult
-}
-
 protocol EditorNotes: NoteEditing, NoteLocations {
     func retainForExternalTrash(_ edit: EditSnapshot) async throws
     func verifyForPresentation(_ note: NoteSnapshot) async throws -> NoteSnapshot

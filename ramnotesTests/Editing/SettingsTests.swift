@@ -697,6 +697,10 @@ final class NoteLocationControllerTests: XCTestCase {
         XCTAssertEqual(NoteLocationController.filename(draft: "a.txt", original: URL(fileURLWithPath: "/tmp/a.txt.txt")), "a.txt.txt")
         XCTAssertEqual(NoteLocationController.filename(draft: "renamed", original: URL(fileURLWithPath: "/tmp/a.MD")), "renamed.MD")
         XCTAssertEqual(NoteLocationController.filename(draft: "pasted.MD", original: URL(fileURLWithPath: "/tmp/a.MD")), "pasted.MD")
+        XCTAssertEqual(NoteLocationController.filename(draft: "foo.txt", original: URL(fileURLWithPath: "/tmp/a.md")), "foo.md")
+        XCTAssertEqual(NoteLocationController.filename(draft: "foo.TXT", original: URL(fileURLWithPath: "/tmp/a.MD")), "foo.MD")
+        XCTAssertEqual(NoteLocationController.filename(draft: "foo.md", original: URL(fileURLWithPath: "/tmp/a.txt")), "foo.txt")
+        XCTAssertEqual(NoteLocationController.filename(draft: "v1.2", original: URL(fileURLWithPath: "/tmp/a.md")), "v1.2.md")
         XCTAssertEqual(NoteLocationPresentation.label(URL(fileURLWithPath: "/tmp/child/../a.txt"), defaultFolder: URL(fileURLWithPath: "/tmp/")), "default")
         XCTAssertEqual(NoteLocationPresentation.label(URL(fileURLWithPath: "/tmp/custom/a.txt"), defaultFolder: URL(fileURLWithPath: "/tmp")), "/tmp/custom/a.txt")
     }

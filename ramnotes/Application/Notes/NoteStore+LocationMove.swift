@@ -40,7 +40,7 @@ extension NoteStore {
         try validate(token)
         guard self.folder == folder, self.activeFolderIdentity == activeFolderIdentity else { throw NoteOperationError.staleCollection }
         if let defaultAccessFailure { throw defaultAccessFailure }
-        _ = try FolderScanner.candidates(in: folder) { try Task.checkCancellation() }
+        try verifyFolderReadable(folder)
         let notes = Array(records.values)
         var candidates: [PreparedFormatConversion.Candidate] = []
         for note in notes where note.availability == .available {
@@ -56,6 +56,12 @@ extension NoteStore {
         return PreparedFormatConversion(format: format, folder: folder, folderResource: activeFolderIdentity,
             defaultDecision: identities.catalog.defaultDecision,
             collectionToken: token, candidates: candidates.sorted { $0.name < $1.name })
+    }
+
+    /// Reconciliation records an unreadable folder on the notes instead of throwing, so this
+    /// scan is what makes preparation fail with the real error before anything is offered.
+    private func verifyFolderReadable(_ folder: URL) throws {
+        _ = try FolderScanner.candidates(in: folder) { try Task.checkCancellation() }
     }
 
     /// Each move retains its own durable checkpoint. A failed entry never stops its neighbors.
@@ -99,7 +105,11 @@ extension NoteStore {
                     editRevision: session.completions[candidate.id]?.revision ?? EditRevision(rawValue: 0))
                 switch moved.outcome {
                 case .moved: entries.append(.init(name: candidate.name, outcome: .converted))
-                case .unchanged: entries.append(.init(name: candidate.name, outcome: .failed(.conflict)))
+                // The move found nothing to do: the file already has the target name, or
+                // the destination resolves to the same resource under another name.
+                case .unchanged:
+                    let alreadyNamed = destination.lastPathComponent == candidate.name
+                    entries.append(.init(name: candidate.name, outcome: alreadyNamed ? .converted : .conflict))
                 case .failed(.destinationOccupied): entries.append(.init(name: candidate.name, outcome: .conflict))
                 case let .failed(error): entries.append(.init(name: candidate.name, outcome: .failed(error)))
                 case .interrupted: entries.append(.init(name: candidate.name, outcome: .failed(moved.error ?? .locationOperationPending)))
@@ -339,5 +349,3 @@ extension NoteStore {
         }
     }
 }
-
-extension NoteStore: NoteFormatConverting {}
