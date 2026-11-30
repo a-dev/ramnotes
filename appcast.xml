@@ -3,17 +3,20 @@
     <channel>
         <title>RAMnotes</title>
         <item>
-            <title>1.1.0</title>
-            <pubDate>Sun, 22 Nov 2026 00:10:58 +0400</pubDate>
-            <sparkle:version>2</sparkle:version>
-            <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+            <title>1.2.0</title>
+            <pubDate>Tue, 01 Dec 2026 01:07:57 +0400</pubDate>
+            <sparkle:version>4</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
-            <description><![CDATA[<ul>
-  <li>RAMnotes can now hide note windows after a period of inactivity. Choose the delay in Settings → Windows.</li>
-  <li>Improved translations across the app.</li>
+            <description><![CDATA[<h3>RAMnotes 1.2.0</h3>
+<ul>
+  <li><strong>Markdown support.</strong> New notes are saved as Markdown (<code>.md</code>) by default. You can open and edit both <code>.md</code> and <code>.txt</code> files directly in RAMnotes. Markdown syntax stays visible as you edit.</li>
+  <li><strong>Choose your note format.</strong> In <strong>Settings → General</strong>, choose Markdown or Text for new notes. When you switch formats, RAMnotes can offer to convert eligible notes in your default folder.</li>
+  <li><strong>Toggle the note list.</strong> Use the same keyboard shortcut to show and hide the note list.</li>
+  <li><strong>Smoother note switching.</strong> RAMnotes skips unavailable notes when revealing your notes, so the note list stays closed.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/a-dev/ramnotes/releases/download/1.1.0-2/RAMnotes-1.1.0-2.zip" length="4302517" type="application/octet-stream" sparkle:edSignature="OmxdyMJTxTUnaRBWHp46PavDs4HB4NIxAR/N34rMHM7D9noRWWJeyr+LwKVyhxY1zUdvOBibZBuUHa5qUh2XCQ=="/>
+            <enclosure url="https://github.com/a-dev/ramnotes/releases/download/1.2.0-4/RAMnotes-1.2.0-4.zip" length="4330419" type="application/octet-stream" sparkle:edSignature="bWMyhHOFeMexJSIOpGZXA4C1Btmoo17ZK8ipa5+6VSBNmFxKfv87pg3EKoezS6D9Tiy8LM4di5O99NkA1quxCA=="/>
         </item>
     </channel>
 </rss>
