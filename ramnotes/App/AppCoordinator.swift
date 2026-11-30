@@ -649,7 +649,7 @@ extension AppCoordinator: SettingsHost {
     }
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
         guard let store else { throw NoteOperationError.staleCollection }
-        return try await store.convertFormat(prepared)
+        return try await lifecycle.withFlushedEditors(windows) { try await store.convertFormat(prepared) }
     }
     var defaultFolderBusy: Bool { lifecycle.busy }
     var defaultFolderMissing: Bool { list.defaultFolderMissing }

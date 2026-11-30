@@ -154,8 +154,6 @@ struct PreparedFormatConversion: Sendable {
         let id: NoteID
         let name: String
         let locationRevision: LocationRevision
-        let fileRevision: FileRevision
-        let resource: String
     }
     let format: NoteFileExtension
     let folder: URL

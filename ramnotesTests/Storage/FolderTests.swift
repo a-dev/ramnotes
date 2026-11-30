@@ -102,29 +102,33 @@ final class FolderTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: externalNote.fileURL), Data("external".utf8))
     }
 
-    func testFormatConversionReportsPendingEditWithoutRewritingSource() async throws {
+    func testFormatConversionSavesPendingEditAndConvertsNote() async throws {
         let fixture = try TestFixture()
         let store = try NoteStore(support: fixture.root, clock: fixture.clock)
         let selection = try await store.openSelectedFolder()
         let source = selection.url.appendingPathComponent("pending.txt")
-        let bytes = Data("disk\r\n".utf8)
-        try bytes.write(to: source)
+        try Data("disk\r\n".utf8).write(to: source)
         let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
         let id = try XCTUnwrap(prepared.candidates.first?.id)
         let known = await store.knownNote(id)
         let note = try XCTUnwrap(known)
-        try await store.setWriting(true, for: note.id)
         let edit = EditSnapshot(id: note.id, collectionToken: selection.collectionToken,
             revision: EditRevision(rawValue: 1), baseRevision: note.fileRevision,
             text: "unsaved", locationRevision: note.locationRevision)
         _ = await store.submit(edit)
+        let hadPending = await store.hasPendingEdits()
+        XCTAssertTrue(hadPending)
         let result = try await store.convertFormat(prepared)
         XCTAssertEqual(result.entries.count, 1)
-        if case .failed = result.entries[0].outcome {} else { XCTFail("Pending edit must be reported") }
-        XCTAssertEqual(try Data(contentsOf: source), bytes)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: selection.url.appendingPathComponent("pending.md").path))
+        if case .converted = result.entries[0].outcome {} else { XCTFail("Pending edit must not block conversion: \(result.entries[0].outcome)") }
+        let destination = selection.url.appendingPathComponent("pending.md")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "unsaved")
+        let converted = try await store.read(id, collectionToken: selection.collectionToken)
+        XCTAssertEqual(converted.fileURL, destination)
+        XCTAssertEqual(converted.text, "unsaved")
         let hasPending = await store.hasPendingEdits()
-        XCTAssertTrue(hasPending)
+        XCTAssertFalse(hasPending)
     }
 
     func testFormatConversionInterruptedRenameResumesOnRestart() async throws {

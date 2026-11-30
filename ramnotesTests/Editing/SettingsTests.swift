@@ -817,8 +817,7 @@ private final class FormatSettingsHost: SettingsHost {
         return PreparedFormatConversion(format: format, folder: URL(fileURLWithPath: "/tmp"),
             folderResource: "folder", defaultDecision: UUID(), collectionToken: CollectionToken(),
             candidates: candidateNames.map { name in
-                .init(id: NoteID(), name: name, locationRevision: LocationRevision(),
-                    fileRevision: FileRevision(fingerprint: "file", modifiedAt: .now), resource: "file")
+                .init(id: NoteID(), name: name, locationRevision: LocationRevision())
             })
     }
     func finishFirstDiscovery() { firstDiscovery?.resume(); firstDiscovery = nil }

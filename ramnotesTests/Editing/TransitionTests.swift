@@ -633,6 +633,39 @@ extension TransitionTests {
 }
 
 extension TransitionTests {
+    func testFormatConversionFinishesCompositionAndMovesUnsubmittedEditorText() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken, fileExtension: .text)
+        let windows = WindowCoordinator(store: store)
+        defer { windows.perform(.hide) }
+        windows.open(note, focus: false)
+        let editor = try XCTUnwrap(windows.windows[note.id]?.editor)
+        let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        XCTAssertEqual(prepared.candidates.map(\.id), [note.id])
+        // Typed but not captured, then an open IME composition: neither reached the store.
+        editor.textView.insertText("first", replacementRange: NSRange(location: 0, length: 0))
+        editor.textView.setMarkedText(" composed", selectedRange: NSRange(location: 9, length: 0), replacementRange: NSRange(location: 5, length: 0))
+        XCTAssertTrue(editor.textView.hasMarkedText())
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in true }
+        let result = try await lifecycle.withFlushedEditors(windows) {
+            XCTAssertFalse(editor.textView.isEditable)
+            return try await store.convertFormat(prepared)
+        }
+        XCTAssertEqual(result.entries.count, 1)
+        if case .converted = result.entries[0].outcome {} else { XCTFail("Editor text must not block conversion: \(result.entries[0].outcome)") }
+        XCTAssertFalse(editor.textView.hasMarkedText())
+        XCTAssertTrue(editor.textView.isEditable)
+        let converted = try await store.read(note.id, collectionToken: note.collectionToken)
+        XCTAssertEqual(converted.fileURL.pathExtension, "md")
+        XCTAssertEqual(try String(contentsOf: converted.fileURL, encoding: .utf8), "first composed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.fileURL.path))
+        let hasPending = await store.hasPendingEdits()
+        XCTAssertFalse(hasPending)
+    }
+
     func testDefaultChangeFinishesCompositionKeepsEditorsUndoAndWaitsForMetadataAndQuit() async throws {
         let fixture = try TestFixture()
         let hooks = FolderAccessHooks(bookmark: { Data($0.path.utf8) }, resolve: { (URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)), false) }, start: { _ in true }, stop: { _ in })
