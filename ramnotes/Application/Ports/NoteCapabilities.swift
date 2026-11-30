@@ -31,7 +31,7 @@ protocol NoteLocations: Sendable {
 }
 
 protocol NoteFormatConverting: Sendable {
-    func prepareFormatConversion(to format: NoteFileExtension, collectionToken: CollectionToken) async throws -> PreparedFormatConversion
+    func prepareFormatConversion(to format: NoteFileExtension, collectionToken: CollectionToken) async throws -> PreparedFormatConversion?
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult
 }
 

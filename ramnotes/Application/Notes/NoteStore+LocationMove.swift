@@ -30,10 +30,10 @@ private extension LocationOperation {
 extension NoteStore {
     /// Captures direct children of the active default folder for one confirmation.
     /// Discovery also registers files added outside the app before Settings opened.
-    func prepareFormatConversion(to format: NoteFileExtension, collectionToken token: CollectionToken) async throws -> PreparedFormatConversion {
+    func prepareFormatConversion(to format: NoteFileExtension, collectionToken token: CollectionToken) async throws -> PreparedFormatConversion? {
         try validate(token)
-        guard let folder, let activeFolderIdentity,
-              try StorageFiles.resourceID(folder) == activeFolderIdentity else { throw NoteOperationError.staleCollection }
+        guard let folder, let activeFolderIdentity else { return nil }
+        guard try StorageFiles.resourceID(folder) == activeFolderIdentity else { throw NoteOperationError.staleCollection }
         // Reconciliation uses the same default-folder discovery and retains custom
         // registrations. A direct scan here would drop those identities.
         try await reconcile(collectionToken: token)

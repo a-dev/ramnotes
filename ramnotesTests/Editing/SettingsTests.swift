@@ -60,6 +60,26 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
     }
 
+    func testUnavailableFolderSkipsPromptWithoutError() async throws {
+        let app = AppCoordinator()
+        let prepared = try await app.prepareFormatConversion(to: .markdown)
+        XCTAssertNil(prepared)
+
+        let host = FormatSettingsHost()
+        host.skipDiscovery = true
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        defer { coordinator.fileFormatPopUp?.window?.close() }
+        var prompts = 0
+        coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
+        try selectFormat(.markdown, in: coordinator)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(prompts, 0)
+        XCTAssertNil(coordinator.fileFormatPopUp?.window?.attachedSheet)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
+    }
+
     func testSupersededDiscoveryDoesNotPrompt() async throws {
         let host = FormatSettingsHost()
         host.candidateNames = ["a.txt"]
@@ -802,6 +822,7 @@ private final class FormatSettingsHost: SettingsHost {
     var firstDiscoveryWaiting = false
     private var firstDiscovery: CheckedContinuation<Void, Never>?
     var convertCount = 0
+    var skipDiscovery = false
     var defaultFolderBusy: Bool { false }
     var folderStatus: String { "Folder" }
     var defaultFolderMissing: Bool { false }
@@ -814,6 +835,7 @@ private final class FormatSettingsHost: SettingsHost {
             firstDiscoveryWaiting = true
             await withCheckedContinuation { firstDiscovery = $0 }
         }
+        if skipDiscovery { return nil }
         return PreparedFormatConversion(format: format, folder: URL(fileURLWithPath: "/tmp"),
             folderResource: "folder", defaultDecision: UUID(), collectionToken: CollectionToken(),
             candidates: candidateNames.map { name in

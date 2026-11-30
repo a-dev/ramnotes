@@ -642,7 +642,8 @@ extension TransitionTests {
         defer { windows.perform(.hide) }
         windows.open(note, focus: false)
         let editor = try XCTUnwrap(windows.windows[note.id]?.editor)
-        let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        let preparedOptional = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        let prepared = try XCTUnwrap(preparedOptional)
         XCTAssertEqual(prepared.candidates.map(\.id), [note.id])
         // Typed but not captured, then an open IME composition: neither reached the store.
         editor.textView.insertText("first", replacementRange: NSRange(location: 0, length: 0))

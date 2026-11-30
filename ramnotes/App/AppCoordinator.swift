@@ -644,11 +644,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
 extension AppCoordinator: SettingsHost {
     func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion? {
-        guard !lifecycle.busy, let store, let folder else { throw NoteOperationError.unavailable }
+        guard !lifecycle.busy, let store, let folder else { return nil }
         return try await store.prepareFormatConversion(to: format, collectionToken: folder.collectionToken)
     }
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
         guard let store else { throw NoteOperationError.staleCollection }
+        guard !lifecycle.busy else { throw NoteOperationError.unavailable }
         return try await lifecycle.withFlushedEditors(windows) { try await store.convertFormat(prepared) }
     }
     var defaultFolderBusy: Bool { lifecycle.busy }
