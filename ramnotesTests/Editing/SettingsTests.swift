@@ -750,7 +750,8 @@ final class DisplayNameTests: XCTestCase {
         // An InfoPlist catalog entry without a value compiles to "key = key" and shows the key in the UI.
         let bundle = Bundle(for: NoteWindowController.self)
         XCTAssertEqual(bundle.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String, "© 2026 a-dev")
-        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, "RAMnotes")
+        let expectedDisplayName = bundle.bundleIdentifier == "com.ramnotes.RAMnotes.dev" ? "RAMnotes Dev" : "RAMnotes"
+        XCTAssertEqual(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, expectedDisplayName)
     }
 
     func testPathIsolationWrapsTextInFirstStrongIsolates() {

@@ -15,7 +15,9 @@ struct LaunchOrigin: Sendable {
 
 @MainActor
 final class LoginService {
-    private let service = SMAppService.loginItem(identifier: "com.ramnotes.RAMnotes.LoginHelper")
+    private let service = SMAppService.loginItem(
+        identifier: (Bundle.main.bundleIdentifier ?? "com.ramnotes.RAMnotes") + ".LoginHelper"
+    )
     private(set) var error: String?
     var status: SMAppService.Status { service.status }
     var message: String {

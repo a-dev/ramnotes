@@ -1,19 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "CFBundleDisplayName" : {
-      "comment" : "Product name. Never translate.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "RAMnotes"
-          }
-        }
-      },
-      "shouldTranslate" : false
-    },
     "CFBundleName" : {
       "comment" : "Product name. Never translate.",
       "extractionState" : "manual",

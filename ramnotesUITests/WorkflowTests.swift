@@ -511,7 +511,11 @@ final class WorkflowTests: XCTestCase {
         app.launch()
         let list = app.windows["Note list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.ramnotes.RAMnotes").count == 1 else {
+        let bundleIDs = ["com.ramnotes.RAMnotes.dev", "com.ramnotes.RAMnotes"]
+        let runningApps = bundleIDs.flatMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0)
+        }
+        guard runningApps.count == 1 else {
             XCTFail("Quit other RAMnotes builds normally before testing global shortcuts.")
             return
         }

@@ -4,28 +4,36 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: bash scripts/reset-test-state.sh [--yes] [--builds]" >&2
+  echo "Usage: bash scripts/reset-test-state.sh [--yes] [--builds] [--include-release]" >&2
   echo "  --yes     Remove the listed paths. Without it, only list them." >&2
   echo "  --builds  Also remove Xcode build products of RAMnotes." >&2
+  echo "  --include-release  Also include installed RAMnotes and its data." >&2
 }
 
 apply=false
 builds=false
+include_release=false
 for arg in "$@"; do
   case "$arg" in
     --yes) apply=true ;;
     --builds) builds=true ;;
+    --include-release) include_release=true ;;
     *) usage; exit 1 ;;
   esac
 done
 
-# Current and old bundle IDs. Add an ID here when it changes.
 bundle_ids=(
-  com.ramnotes.RAMnotes
-  com.ramnotes.RAMnotes.LoginHelper
+  com.ramnotes.RAMnotes.dev
+  com.ramnotes.RAMnotes.dev.LoginHelper
   com.ramnotes.RAMnotes.uitests.xctrunner
-  dev.ramnotes.app
 )
+if $include_release; then
+  bundle_ids+=(
+    com.ramnotes.RAMnotes
+    com.ramnotes.RAMnotes.LoginHelper
+    dev.ramnotes.app
+  )
+fi
 
 paths=()
 for id in "${bundle_ids[@]}"; do
@@ -38,7 +46,9 @@ for id in "${bundle_ids[@]}"; do
     "$HOME/Library/HTTPStorages/$id"
   )
 done
-paths+=("/Applications/RAMnotes.app" "$HOME/Applications/RAMnotes.app")
+if $include_release; then
+  paths+=("/Applications/RAMnotes.app" "$HOME/Applications/RAMnotes.app")
+fi
 
 if $builds; then
   repo_root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,19 +58,33 @@ if $builds; then
   done
 fi
 
-if pgrep -x RAMnotes >/dev/null; then
-  if $apply; then
-    echo "Quitting RAMnotes."
-    osascript -e 'tell application id "com.ramnotes.RAMnotes" to quit' || true
-    for _ in {1..10}; do pgrep -x RAMnotes >/dev/null || break; sleep 1; done
-    if pgrep -x RAMnotes >/dev/null; then
-      echo "RAMnotes is still running. Quit it, then run this script again." >&2
-      exit 1
-    fi
-  else
-    echo "RAMnotes is running. With --yes, the script quits it first."
-  fi
-fi
+# Query by bundle ID because the Debug and Release executables share a name.
+osascript -l JavaScript - "$apply" "${bundle_ids[@]}" <<'JXA'
+ObjC.import("AppKit");
+
+function run(args) {
+    const apply = args[0] === "true";
+    for (const id of args.slice(1)) {
+        const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(id);
+        if (Number(apps.count) === 0) continue;
+        if (!apply) {
+            console.log(id + " is running. With --yes, the script quits it first.");
+            continue;
+        }
+        console.log("Quitting " + id + ".");
+        for (let index = 0; index < apps.count; index++) {
+            apps.objectAtIndex(index).terminate;
+        }
+        const deadline = Date.now() + 10000;
+        while ($.NSRunningApplication.runningApplicationsWithBundleIdentifier(id).count > 0) {
+            if (Date.now() >= deadline) {
+                throw new Error(id + " is still running. Quit it, then run this script again.");
+            }
+            $.NSThread.sleepForTimeInterval(0.2);
+        }
+    }
+}
+JXA
 
 found=0
 failed=()
@@ -90,11 +114,11 @@ if [[ ${#failed[@]} -gt 0 ]]; then
   echo "Or drag each path to the Trash in Finder and empty the Trash." >&2
 fi
 
-cat <<'EOF'
-
-The script does not change system settings. Do these steps yourself:
-  1. Reset privacy permissions: tccutil reset All com.ramnotes.RAMnotes
-  2. In System Settings > General > Login Items, check that RAMnotes is not listed.
-EOF
+echo
+echo "To reset privacy permissions separately, run:"
+for id in "${bundle_ids[@]}"; do
+  echo "  tccutil reset All $id"
+done
+echo "Review the corresponding entries in System Settings > General > Login Items & Extensions."
 
 [[ ${#failed[@]} -eq 0 ]] || exit 1

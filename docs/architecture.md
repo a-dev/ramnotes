@@ -234,7 +234,7 @@ Accessibility actions check the current text before opening a link.
 `Infrastructure/Log.swift` defines categories for saves, reconciliation, moves, recovery, and access. Logs include note IDs and stages. Paths and system errors are private. Logs exclude note text.
 
 ```sh
-log stream --predicate 'subsystem == "com.ramnotes.RAMnotes"'
+log stream --predicate 'subsystem == "com.ramnotes.RAMnotes.dev"'
 ```
 
 ## Platform and distribution
