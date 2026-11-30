@@ -38,7 +38,7 @@ Close, Trash, and folder changes require preservation of pending text. Quit also
 
 The collection includes direct `.md` and `.txt` files in the default notes folder and individually registered custom-path notes. The initial folder is `Notes/` in Application Support. Discovery accepts either extension in any letter case and skips packages, subfolders, symlinks, and invalid UTF-8. Custom-path notes are individually registered notes whose files are outside the default notes folder; they do not bring sibling files into the collection.
 
-New notes use `rn-word-word-word.md` by default, or `.txt` when Text is selected in Settings. Recovery notes use the source note’s extension when known and the selected default otherwise. Each generated word has at most five letters; words can repeat. Titles use the first nonempty line or, for empty notes, the filename.
+New notes use `rn-word-word-word.md` by default, or `.txt` when Text is selected in Settings. Recovery notes use the source note’s extension when known and Markdown otherwise. Each generated word has at most five letters; words can repeat. Titles use the first nonempty line or, for empty notes, the filename.
 
 Drop files from Finder or choose File > Add Existing Files to register originals in place. RAMnotes rejects folders, symlinks, unsupported encodings, and duplicate file identities. A batch keeps its successful additions.
 

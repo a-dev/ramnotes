@@ -294,7 +294,7 @@ final class NoteFileActions {
             ])
             picker.accessoryView = accessory
             NoteFilePanelTypes.configureSavePanel(picker, sourceURL: destination,
-                defaultFormat: host?.defaultNewFileFormat ?? .markdown,
+                defaultFormat: host?.defaultNewFileFormat ?? .defaultForNewNotes,
                 suggestedBaseName: destination.deletingPathExtension().lastPathComponent)
             picker.directoryURL = destination.deletingLastPathComponent()
             picker.canCreateDirectories = true
@@ -343,7 +343,7 @@ final class NoteFileActions {
         picker.title = String(localized: "Save a Copy", comment: "Title of the save panel for saving a copy of a note")
         let base = note.fileURL.deletingPathExtension().lastPathComponent
         NoteFilePanelTypes.configureSavePanel(picker, sourceURL: note.fileURL,
-            defaultFormat: host?.defaultNewFileFormat ?? .markdown,
+            defaultFormat: host?.defaultNewFileFormat ?? .defaultForNewNotes,
             suggestedBaseName: String(localized: "\(base) copy", comment: "Suggested filename for Save a Copy; value is the original name without extension"))
         let finish = { [weak self, weak origin] (refocus: Bool) in
             self?.unavailableActions.remove(note.id)

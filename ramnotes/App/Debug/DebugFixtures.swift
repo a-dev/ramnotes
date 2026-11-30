@@ -71,7 +71,7 @@ enum RecoveryLayoutFixture {
         let originalURL = selection.url.appendingPathComponent("A04 long filename for recovery layout with long errors.txt")
         try Data("Disposable recovery layout fixture".utf8).write(to: originalURL, options: .withoutOverwriting)
         let original = try await store.adopt(originalURL)
-        let recoveryNote = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+        let recoveryNote = try await store.create(in: selection.url, collectionToken: selection.collectionToken, fileExtension: .text)
         folderState.apply(.changed(original))
         folderState.apply(.changed(recoveryNote))
         try await store.seedRecoveryNoticeForFixture(original: original, recovery: recoveryNote)

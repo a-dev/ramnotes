@@ -49,8 +49,6 @@ actor NoteStore {
     func clearStatuses() { statuses.removeAll() }
     func clearStatus(_ id: NoteID) { statuses.removeValue(forKey: id) }
     var filenameGenerator: NoteFilenameGenerator
-    var defaultNewFileFormat: NoteFileExtension = .markdown
-    func setDefaultNewFileFormat(_ value: NoteFileExtension) { defaultNewFileFormat = value }
     let timing: StoreTiming
     let clock: any Clock
     /// Per-note state for this collection. Kept across default-folder changes.
@@ -346,7 +344,7 @@ actor NoteStore {
         return current
     }
 
-    func create(in folder: URL, collectionToken: CollectionToken, fileExtension: NoteFileExtension = .text) throws -> NoteSnapshot {
+    func create(in folder: URL, collectionToken: CollectionToken, fileExtension: NoteFileExtension = .defaultForNewNotes) throws -> NoteSnapshot {
         if let active = self.folder {
             try validate(collectionToken)
             guard active.standardizedFileURL == folder.standardizedFileURL else { throw NoteOperationError.staleCollection }

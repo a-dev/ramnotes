@@ -40,7 +40,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var shortcut: String? = ShortcutChord.default.storedValue
     var listGlobalShortcut = ShortcutChord.toggleWithList.storedValue
     var bringNotesForwardWhenInactive = true
-    var defaultNewFileFormat: NoteFileExtension = .markdown
+    var defaultNewFileFormat: NoteFileExtension = .defaultForNewNotes
 
     init() {}
 

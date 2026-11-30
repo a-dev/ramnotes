@@ -78,7 +78,7 @@ extension NoteStore {
                 record.promotionURL = nil
             }
             if record.promotionURL == nil {
-                let sourceExtension = NoteFileExtension(urlPathExtension: record.originalURL.pathExtension) ?? defaultNewFileFormat
+                let sourceExtension = NoteFileExtension(urlPathExtension: record.originalURL.pathExtension) ?? .defaultForNewNotes
                 var candidate = folder.appendingPathComponent(filenameGenerator.next(fileExtension: sourceExtension))
                 for _ in 0..<10_000 {
                     if !StorageFiles.exists(candidate) { break }

@@ -13,13 +13,15 @@ public enum NoteFileExtension: String, CaseIterable, Codable, Sendable {
     }
 
     public var suffix: String { ".\(rawValue)" }
+
+    public static let defaultForNewNotes: NoteFileExtension = .markdown
 }
 
 public struct NoteFilenameGenerator: Sendable {
     private let randomIndex: @Sendable (Range<Int>) -> Int
     private let fileExtension: NoteFileExtension
 
-    public init(fileExtension: NoteFileExtension = .text, randomIndex: @escaping @Sendable (Range<Int>) -> Int = { Int.random(in: $0) }) {
+    public init(fileExtension: NoteFileExtension = .defaultForNewNotes, randomIndex: @escaping @Sendable (Range<Int>) -> Int = { Int.random(in: $0) }) {
         self.fileExtension = fileExtension
         self.randomIndex = randomIndex
     }

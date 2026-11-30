@@ -207,7 +207,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             #endif
             let store = try await NoteStore.make(support: support, fault: storageFault)
-            await store.setDefaultNewFileFormat(settings.defaultNewFileFormat)
             #if DEBUG
             if support.lastPathComponent.hasPrefix("ramnotes-ui-"),
                ProcessInfo.processInfo.arguments.contains("--test-folder-access-fixture") {
@@ -655,7 +654,6 @@ extension AppCoordinator: SettingsHost {
     var defaultFolderBusy: Bool { lifecycle.busy }
     var defaultFolderMissing: Bool { list.defaultFolderMissing }
     func settingsDidChange(_ settings: AppSettings) {
-        if let store { Task { await store.setDefaultNewFileFormat(settings.defaultNewFileFormat) } }
         windows?.settings = settings
         list.apply(settings)
         recovery.apply(settings)

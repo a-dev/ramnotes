@@ -372,8 +372,8 @@ final class StorageTests: XCTestCase {
         try Data("collision".utf8).write(to: expectedFirst)
         let collectionToken = CollectionToken()
 
-        let first = try await store.create(in: folder, collectionToken: collectionToken)
-        let second = try await store.create(in: folder, collectionToken: collectionToken)
+        let first = try await store.create(in: folder, collectionToken: collectionToken, fileExtension: .text)
+        let second = try await store.create(in: folder, collectionToken: collectionToken, fileExtension: .text)
 
         XCTAssertEqual(first.fileURL.lastPathComponent, firstName)
         XCTAssertEqual(second.fileURL.lastPathComponent, secondName)
