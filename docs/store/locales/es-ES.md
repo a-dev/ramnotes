@@ -25,7 +25,7 @@ MOSTRAR Y OCULTAR
 • También puedes poner el puntero en la barra de menús y desplazarte.
 • Puedes cambiar la función rápida en Ajustes.
 • Tus notas se abren donde las dejaste.
-• RAMnotes no tiene icono en el Dock ni en la barra de menús.
+• Elige si RAMnotes aparece en el Dock, en la barra de menús o en los dos.
 
 NOTAS EN UN PROYECTO CON IA
 Un ejemplo:

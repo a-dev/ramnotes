@@ -454,4 +454,29 @@ final class SettingsIntegrationTests: XCTestCase {
         if let value = element.value as? NSNumber { return value.intValue }
         return Int(element.value as? String ?? "")
     }
+
+    func testHidingBothIconsKeepsSettingsActive() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-session", UUID().uuidString] + englishLocaleArguments
+        app.launch()
+        defer { app.terminate() }
+        let list = app.windows["Note list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        list.buttons["Settings"].click()
+        let settings = app.windows["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.checkBoxes["Show icon in menu bar"].click()
+        settings.checkBoxes["Show icon in Dock"].click()
+        let warning = settings.staticTexts["To show RAMnotes, use the global shortcut or open the app again."]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        // Settings must stay in front. XCUIApplication.state reports an app without a Dock icon
+        // as background, so ask the workspace which app is frontmost instead.
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.ramnotes.RAMnotes.dev").first
+        let inactive = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in NSWorkspace.shared.frontmostApplication != running }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [inactive], timeout: 2), .timedOut, "RAMnotes went inactive after the Dock icon was hidden: frontmost is \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+        XCTAssertEqual(running?.activationPolicy, .regular, "The Dock icon stays while RAMnotes is in front")
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in running?.activationPolicy == .accessory }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, "The Dock icon goes away once another app is active")
+    }
 }

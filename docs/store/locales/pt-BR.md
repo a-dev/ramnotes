@@ -25,7 +25,7 @@ MOSTRAR E OCULTAR
 • Ou coloque o ponteiro na barra de menus e role.
 • Você pode mudar o atalho em Ajustes.
 • As notas abrem no ponto onde você parou.
-• O RAMnotes não tem ícone no Dock nem na barra de menus.
+• Mostre o RAMnotes no Dock, na barra de menus ou nos dois.
 
 NOTAS EM UM PROJETO COM IA
 Exemplo:

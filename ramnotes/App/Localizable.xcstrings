@@ -2933,53 +2933,6 @@
         }
       }
     },
-    "At login, RAMnotes runs in the background without opening windows. Use the global shortcut to reveal active notes." : {
-      "comment" : "Settings explanation under Launch at login. Keep the product name RAMnotes unchanged.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عند تسجيل الدخول، يعمل RAMnotes في الخلفية دون فتح نوافذ. استخدم الاختصار العام لإظهار الملاحظات النشطة."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nach der Anmeldung läuft RAMnotes im Hintergrund und öffnet keine Fenster. Mit dem globalen Kurzbefehl blenden Sie aktive Notizen ein."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Al iniciar sesión, RAMnotes se abre en segundo plano, sin ventanas. Usa la función rápida global para ver las notas activas."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "À l’ouverture de session, RAMnotes démarre en arrière-plan, sans fenêtre. Le raccourci global affiche les notes actives."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ログイン時、RAMnotesはウインドウを開かずにバックグラウンドで起動します。開いているメモはグローバルショートカットで表示できます。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ao iniciar a sessão, o RAMnotes abre em segundo plano, sem janelas. Use o atalho global para mostrar as notas ativas."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录时，RAMnotes在后台运行，不打开窗口。按全局快捷键即可显示当前的笔记。"
-          }
-        }
-      }
-    },
     "Automatically check for updates" : {
       "comment" : "Settings checkbox for automatic update checks",
       "localizations" : {
@@ -3258,6 +3211,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "粗体"
+          }
+        }
+      }
+    },
+    "To show RAMnotes, use the global shortcut or open the app again." : {
+      "comment" : "Settings warning shown when both the Dock and menu bar icons are off. Keep the product name RAMnotes unchanged.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لإظهار RAMnotes، استخدم الاختصار العام أو افتح التطبيق مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um RAMnotes anzuzeigen, verwenden Sie den globalen Kurzbefehl oder öffnen Sie die App erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para mostrar RAMnotes, usa la función rápida global o vuelve a abrir la app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour afficher RAMnotes, utilisez le raccourci global ou rouvrez l’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotesを表示するには、グローバルショートカットを使うか、アプリをもう一度開いてください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para mostrar o RAMnotes, use o atalho global ou reabra o app."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按全局快捷键或重新打开应用，即可显示 RAMnotes。"
           }
         }
       }
@@ -4535,54 +4535,6 @@
         }
       }
     },
-    "Close window" : {
-      "comment" : "Fixed shortcut list entry: command name shown next to its keys",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إغلاق النافذة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fenster schließen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cerrar ventana"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fermer la fenêtre"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ウインドウを閉じる"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fechar janela"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭窗口"
-          }
-        }
-      }
-    },
     "Close Without Saving" : {
       "comment" : "Button that confirms closing a note and losing its unsaved text",
       "localizations" : {
@@ -5243,54 +5195,6 @@
       }
     },
 
-    "Create plain-text notes with New Note (⌘N). Notes save automatically. Use the note list to search and reopen notes, and Settings to choose a folder, appearance, and shortcuts. Move to Trash asks for confirmation; restore files from Finder. Use View to change the active note’s font size or background tint. Open Commands (⇧⌘?) from any window to browse all menus without a Dock or status icon. If saving fails, keep the note open and use its recovery actions to export the text." : {
-      "comment" : "Body of the Help dialog. Keep the shortcut symbols ⌘N and ⇧⌘? unchanged. Menu names (New Note, Settings, Move to Trash, View, Commands) must match the translated menu titles. Use the system terms for Trash, Finder and Dock",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أنشئ ملاحظة نصية من «ملاحظة جديدة» (⌘N)، وستُحفظ تلقائيًا. ابحث في ملاحظاتك وأعد فتحها من قائمة الملاحظات، واختر المجلد والمظهر والاختصارات من الإعدادات. يطلب «نقل إلى سلة المهملات» تأكيدًا، ويمكنك استعادة الملفات من Finder. لتغيير حجم خط الملاحظة النشطة أو لون خلفيتها، استخدم قائمة «عرض». افتح «الأوامر» (⇧⌘?) من أي نافذة لتصفح كل القوائم، فلا أيقونة للتطبيق في Dock ولا في شريط الحالة. إذا فشل الحفظ، فأبقِ الملاحظة مفتوحة واستخدم إجراءات الاسترداد فيها لتصدير النص."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mit „Neue Notiz“ (⌘N) erstellen Sie eine reine Textnotiz. Notizen werden automatisch gesichert. In der Notizliste suchen Sie Notizen und öffnen sie erneut. Ordner, Erscheinungsbild und Kurzbefehle legen Sie in den Einstellungen fest. Vor „In den Papierkorb legen“ kommt eine Rückfrage. Dateien aus dem Papierkorb stellen Sie im Finder wieder her. Unter „Darstellung“ ändern Sie Schriftgröße und Hintergrundtönung der aktiven Notiz. „Befehle“ (⇧⌘?) zeigt in jedem Fenster alle Menüs, auch ohne Dock- oder Statussymbol. Schlägt das Sichern fehl, lassen Sie die Notiz geöffnet und exportieren Sie den Text über ihre Wiederherstellungsaktionen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crea notas de texto con «Nueva nota» (⌘N). Se guardan automáticamente. En la lista de notas puedes buscar y volver a abrir notas, y en Ajustes eliges la carpeta, la apariencia y las funciones rápidas. «Trasladar a la Papelera» pide confirmación, y puedes restaurar los archivos desde Finder. Usa el menú «Visualización» para cambiar el tamaño de letra o el tono de fondo de la nota activa. RAMnotes no tiene icono en el Dock ni en la barra de estado: abre «Comandos» (⇧⌘?) desde cualquier ventana para ver todos los menús. Si falla el guardado, deja la nota abierta y exporta el texto con sus acciones de recuperación."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Créez une note en texte brut avec « Nouvelle note » (⌘N). L’enregistrement est automatique. La liste des notes sert à chercher et à rouvrir vos notes ; les Réglages, à choisir le dossier, l’apparence et les raccourcis. « Placer dans la corbeille » demande une confirmation, et vous pouvez restaurer les fichiers depuis le Finder. Le menu « Présentation » change la taille de police ou la teinte d’arrière-plan de la note active. « Commandes » (⇧⌘?) donne accès à tous les menus depuis n’importe quelle fenêtre, même sans icône dans le Dock ni dans la barre des menus. Si l’enregistrement échoue, gardez la note ouverte et exportez le texte avec ses actions de récupération."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「新規メモ」（⌘N）でプレーンテキストのメモを作成できます。メモは自動で保存されます。メモリストでは、メモを検索して開き直せます。「設定」では、フォルダ、外観、ショートカットを選べます。「ゴミ箱に入れる」は実行前に確認します。ゴミ箱に入れたファイルはFinderで戻せます。前面のメモのフォントサイズと背景の色合いは、「表示」メニューで変更します。「コマンド」（⇧⌘?）はどのウインドウからでも開けます。Dockやステータスアイコンがなくても、ここからすべてのメニューを使えます。保存に失敗したときは、メモを開いたまま復旧アクションでテキストを書き出してください。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Crie notas em texto puro com Nova Nota (⌘N). As notas são salvas automaticamente. Na lista de notas, você busca e reabre notas. Em Ajustes, você escolhe a pasta, a aparência e os atalhos. Mover para o Lixo pede confirmação, e você pode restaurar os arquivos pelo Finder. No menu Visualizar, você muda o tamanho da fonte ou a tonalidade do fundo da nota ativa. Abra Comandos (⇧⌘?) em qualquer janela para ver todos os menus, mesmo sem ícone no Dock ou na barra de menus. Se não for possível salvar, deixe a nota aberta e use as ações de recuperação para exportar o texto."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用“新建笔记”（⌘N）创建纯文本笔记，笔记会自动存储。在笔记列表中可以搜索并重新打开笔记；在“设置”中可以选择文件夹、外观和快捷键。“移到废纸篓”前会请你确认，移走的文件可在访达中恢复。在“显示”菜单中可以更改当前笔记的字体大小或背景色调。RAMnotes没有程序坞图标或菜单栏图标，你可以在任意窗口中打开“命令”（⇧⌘?）浏览所有菜单。如果存储失败，请不要关闭笔记，并用其中的恢复操作导出文本。"
-          }
-        }
-      }
-    },
     "Current file path: %@" : {
       "comment" : "Accessibility label of the file path in the Note location panel. The value is a file path",
       "localizations" : {
@@ -5522,54 +5426,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "减小笔记字体大小"
-          }
-        }
-      }
-    },
-    "Decrease recovery text size" : {
-      "comment" : "Tooltip and accessibility label of a button in the recovery viewer",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تصغير حجم نص الاسترداد"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Textgröße der Wiederherstellung verkleinern"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reducir el tamaño del texto de recuperación"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réduire la taille du texte récupéré"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復旧テキストのサイズを小さくする"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diminuir tamanho do texto de recuperação"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "减小恢复文本的字体大小"
           }
         }
       }
@@ -5951,6 +5807,53 @@
       }
     },
 
+    "Dock and menu bar" : {
+      "comment" : "Settings section title for the Dock and menu bar icons",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock وشريط القائمة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock und Menüleiste"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock y barra de menús"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock et barre des menus"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dockとメニューバー"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock e barra de menus"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程序坞与菜单栏"
+          }
+        }
+      }
+    },
     "Download required" : {
       "comment" : "Row title for a note stored in iCloud that has not been downloaded",
       "localizations" : {
@@ -6471,6 +6374,194 @@
     },
 
 
+    "Show icon in Dock" : {
+      "comment" : "Settings checkbox that shows the app icon in the Dock",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الأيقونة في Dock"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Symbol im Dock anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar icono en el Dock"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher l’icône dans le Dock"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dockにアイコンを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar ícone no Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在程序坞中显示图标"
+          }
+        }
+      }
+    },
+    "Show icon in menu bar" : {
+      "comment" : "Settings checkbox that shows the app icon and its menu in the menu bar",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الأيقونة في شريط القائمة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Symbol in der Menüleiste anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar icono en la barra de menús"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher l’icône dans la barre des menus"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メニューバーにアイコンを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar ícone na barra de menus"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在菜单栏中显示图标"
+          }
+        }
+      }
+    },
+    "Show Note List" : {
+      "comment" : "Menu bar extra item that shows the note list window",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار قائمة الملاحظات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizliste anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar lista de notas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher la liste des notes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリストを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar Lista de Notas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示笔记列表"
+          }
+        }
+      }
+    },
+    "Show Notes" : {
+      "comment" : "Menu bar extra item that shows the open notes",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الملاحظات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizen anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar notas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les notes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar Notas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示笔记"
+          }
+        }
+      }
+    },
     "Show Notes Folder in Finder" : {
       "comment" : "Opens the default notes folder in Finder",
       "localizations" : {
@@ -6514,6 +6605,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在访达中显示笔记文件夹"
+          }
+        }
+      }
+    },
+    "Warning" : {
+      "comment" : "Accessibility description of the yellow warning icon in Settings",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحذير"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warnung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advertencia"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avertissement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aviso"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告"
           }
         }
       }
@@ -8634,54 +8772,6 @@
         }
       }
     },
-    "Hide notes / dismiss" : {
-      "comment" : "Fixed shortcut list entry: Escape hides notes or dismisses a panel",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إخفاء الملاحظات / تجاهل"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notizen ausblenden / schließen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ocultar notas / descartar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Masquer les notes / ignorer"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "メモを隠す / 閉じる"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ocultar notas / fechar"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "隐藏笔记 / 关闭"
-          }
-        }
-      }
-    },
     "Hide Others" : {
       "comment" : "App menu item that hides all other apps. Use the system term.",
       "localizations" : {
@@ -9054,54 +9144,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "增大笔记字体大小"
-          }
-        }
-      }
-    },
-    "Increase recovery text size" : {
-      "comment" : "Tooltip and accessibility label of a button in the recovery viewer",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تكبير حجم نص الاسترداد"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Textgröße der Wiederherstellung vergrößern"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aumentar el tamaño del texto de recuperación"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Augmenter la taille du texte récupéré"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "復旧テキストのサイズを大きくする"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aumentar tamanho do texto de recuperação"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "增大恢复文本的字体大小"
           }
         }
       }
@@ -9670,54 +9712,6 @@
         }
       }
     },
-    "Local text is retained; the original file is unavailable." : {
-      "comment" : "Tooltip of a note row whose original file is unavailable but whose text is kept",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "النص المحلي محفوظ، لكن الملف الأصلي غير متاح."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der lokale Text bleibt erhalten; die Originaldatei ist nicht verfügbar."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se conserva el texto local, pero el archivo original no está disponible."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le texte local est conservé ; le fichier d’origine est indisponible."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ローカルのテキストは保持しています。元のファイルにはアクセスできません。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O texto local foi mantido. O arquivo original está indisponível."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地文本已保留；原始文件不可用。"
-          }
-        }
-      }
-    },
     "Local text is retained. The original file is unavailable." : {
       "comment" : "Tooltip of a note row whose original file is unavailable but whose text is kept",
       "localizations" : {
@@ -9855,54 +9849,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "定位文件"
-          }
-        }
-      }
-    },
-    "Locate file…" : {
-      "comment" : "Note list footer button that lets the user pick the file for an unavailable note",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تحديد موقع الملف…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Datei suchen …"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Localizar archivo…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Localiser le fichier…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイルを探す…"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Localizar arquivo…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "定位文件…"
           }
         }
       }
@@ -12467,54 +12413,6 @@
         }
       }
     },
-    "New note" : {
-      "comment" : "Fixed shortcut list entry: command name shown next to its keys",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ملاحظة جديدة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neue Notiz"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nueva nota"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouvelle note"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新規メモ"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nova nota"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新建笔记"
-          }
-        }
-      }
-    },
     "New Note" : {
       "comment" : "File menu item that creates a note\nHeader button tooltip and accessibility label that creates a note\nNote list button that creates a note",
       "localizations" : {
@@ -12652,54 +12550,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下一个笔记"
-          }
-        }
-      }
-    },
-    "Next window" : {
-      "comment" : "Fixed shortcut list entry: command name shown next to its keys",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "النافذة التالية"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nächstes Fenster"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ventana siguiente"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fenêtre suivante"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "次のウインドウ"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Próxima janela"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下一个窗口"
           }
         }
       }
@@ -14153,54 +14003,6 @@
         }
       }
     },
-    "Original unavailable. Local text preserved: %@" : {
-      "comment" : "Note list footer about retained text. The value is the original file name",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الأصل غير متاح. النص المحلي محفوظ: %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Original nicht verfügbar. Lokaler Text aufbewahrt: %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Original no disponible. Texto local conservado: %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Original indisponible. Texte local conservé : %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "元のファイルにアクセスできません。ローカルのテキストは保持しています：%@"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Original indisponível. Texto local preservado: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "原始文件不可用。本地文本已保留：%@"
-          }
-        }
-      }
-    },
     "Original unavailable. Local text preserved." : {
       "comment" : "Line below a note card title about retained text",
       "localizations" : {
@@ -14244,54 +14046,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原始文件不可用。本地文本已保留。"
-          }
-        }
-      }
-    },
-    "Other shortcuts" : {
-      "comment" : "Settings section title for the list of fixed shortcuts",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اختصارات أخرى"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weitere Kurzbefehle"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otras funciones rápidas"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Autres raccourcis"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他のショートカット"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Outros atalhos"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他快捷键"
           }
         }
       }
@@ -14621,54 +14375,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上一个笔记"
-          }
-        }
-      }
-    },
-    "Previous window" : {
-      "comment" : "Fixed shortcut list entry: command name shown next to its keys",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "النافذة السابقة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vorheriges Fenster"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ventana anterior"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fenêtre précédente"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "前のウインドウ"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Janela anterior"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上一个窗口"
           }
         }
       }
@@ -17014,54 +16720,6 @@
         }
       }
     },
-    "Search inside note" : {
-      "comment" : "Fixed shortcut list entry: command name shown next to its keys",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "البحث داخل الملاحظة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In Notiz suchen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Buscar en la nota"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rechercher dans la note"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "メモ内を検索"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Buscar na nota"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在笔记中搜索"
-          }
-        }
-      }
-    },
     "Search notes" : {
       "comment" : "Placeholder and accessibility label of the note list search field",
       "localizations" : {
@@ -17199,54 +16857,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请选择 %@，让RAMnotes可以读取和存储此笔记。"
-          }
-        }
-      }
-    },
-    "Select all" : {
-      "comment" : "Fixed shortcut list entry: command name shown next to its keys",
-      "extractionState" : "stale",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تحديد الكل"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alles auswählen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Seleccionar todo"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tout sélectionner"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "すべてを選択"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selecionar tudo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "全选"
           }
         }
       }
@@ -21105,7 +20715,7 @@
       }
     },
     "Default new file format" : {
-      "comment" : "Settings section title below default notes folder",
+      "comment" : "Settings section title for the format of new notes",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

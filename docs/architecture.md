@@ -1,6 +1,6 @@
 # Architecture
 
-RAMnotes uses Swift 6 and AppKit. It runs as a sandboxed accessory app with `LSUIElement` enabled.
+RAMnotes uses Swift 6 and AppKit. It runs sandboxed. Its Info.plist omits `LSUIElement`, so launch starts a regular app with a Dock icon and main menu. `AppPresenceController` then applies the saved `AppPresence`: it switches to the accessory activation policy when the Dock icon is off, and it owns the menu bar extra. Because that switch deactivates the app and macOS ignores the request to activate again, the controller waits until RAMnotes resigns active before it removes the Dock icon. Only the login helper keeps `LSUIElement`.
 Note files contain the authoritative text. Catalogs track files and operations. Journals preserve unsaved text.
 
 ## Code map

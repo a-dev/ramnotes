@@ -214,6 +214,66 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testPresenceShowsBothIconsByDefaultAndPersistsEveryChoice() throws {
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: Data("{}".utf8)).presence, .dockAndMenuBar)
+        for presence in [AppPresence.dockAndMenuBar, .dock, .menuBar, .hidden] {
+            var settings = AppSettings()
+            settings.presence = presence
+            XCTAssertEqual(try decoder.decode(AppSettings.self, from: JSONEncoder().encode(settings)).presence, presence)
+        }
+    }
+
+    func testIconCheckboxesSaveEachChoiceIncludingBothOff() throws {
+        let controller = SettingsController(settings: AppSettings())
+        var saved: AppSettings?
+        controller.changed = { saved = $0 }
+        XCTAssertEqual([controller.dockIcon.state, controller.menuBarIcon.state], [.on, .on])
+        controller.dockIcon.performClick(nil)
+        XCTAssertEqual(saved?.presence, .menuBar)
+        XCTAssertTrue(controller.hiddenIconsWarning.isHidden)
+        controller.menuBarIcon.performClick(nil)
+        XCTAssertEqual(saved?.presence, .hidden)
+        XCTAssertFalse(controller.hiddenIconsWarning.isHidden, "Hiding both icons warns how to reach RAMnotes")
+        controller.close()
+
+        let reopened = try SettingsController(settings: XCTUnwrap(saved))
+        defer { reopened.close() }
+        XCTAssertEqual([reopened.dockIcon.state, reopened.menuBarIcon.state], [.off, .off])
+        XCTAssertFalse(reopened.hiddenIconsWarning.isHidden)
+    }
+
+    func testHiddenIconsWarningLinesUpWithTheCheckboxAboveIt() throws {
+        var settings = AppSettings()
+        settings.presence = .hidden
+        let controller = SettingsController(settings: settings)
+        defer { controller.close() }
+        controller.showWindow(nil)
+        let window = try XCTUnwrap(controller.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let checkbox = controller.menuBarIcon
+        let cell = try XCTUnwrap(checkbox.cell)
+        let warning = controller.hiddenIconsWarning
+        let icon = try XCTUnwrap(warning.subviews.first { $0 is NSImageView })
+        let text = try XCTUnwrap(warning.subviews.first { $0 is NSTextField } as? NSTextField)
+        let box = checkbox.convert(cell.imageRect(forBounds: checkbox.bounds), to: nil)
+        let title = checkbox.convert(cell.titleRect(forBounds: checkbox.bounds), to: nil)
+        XCTAssertEqual(icon.convert(icon.bounds, to: nil).midX, box.midX, accuracy: 1, "The warning icon sits over the check box")
+        // A label's frame starts 2 pt before its first glyph; a rendered snapshot showed both texts
+        // starting at the same x.
+        XCTAssertEqual(text.convert(text.bounds, to: nil).minX, title.minX - 2, accuracy: 1, "The warning text starts where the checkbox title starts")
+        XCTAssertEqual(text.font, checkbox.font)
+    }
+
+    func testMenuBarExtraMenuReachesNotesSettingsAndQuit() throws {
+        let app = AppCoordinator()
+        let oldMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = oldMenu }
+        app.installMenu()
+        let menu = try XCTUnwrap(app.menu).makeStatusMenu()
+        XCTAssertEqual(menu.items.map(\.title), ["New Note", "Show Notes", "Show Note List", "", "Settings…", "About RAMnotes", "", "Quit RAMnotes"])
+    }
+
     func testAutoHideDelayPopUpListsEveryChoiceSavesAndReopensWithSavedState() throws {
         let controller = SettingsController(settings: AppSettings())
         var saved: AppSettings?

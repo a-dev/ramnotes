@@ -1,6 +1,6 @@
 # Product spec
 
-RAMnotes edits local UTF-8 `.md` and `.txt` files on Apple Silicon Macs running macOS 27 or later. Both are plain text; Markdown punctuation remains literal in the editor and in saved files. It has no Dock icon or status item. The direct and App Store builds have the same editing features. See [Build and release](build.md) for update channels.
+RAMnotes edits local UTF-8 `.md` and `.txt` files on Apple Silicon Macs running macOS 27 or later. Both are plain text; Markdown punctuation remains literal in the editor and in saved files. By default it shows a Dock icon with the app menu and a menu bar icon. Settings > General can hide either icon or both. The direct and App Store builds have the same editing features. See [Build and release](build.md) for update channels.
 
 ## Languages
 

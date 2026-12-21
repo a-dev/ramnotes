@@ -21,6 +21,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// Every message shown in the list footer is also logged, because the next one replaces it.
     private var diagnostic: LoggedDiagnostic { LoggedDiagnostic(field: list.diagnostic) }
     private(set) var menu: AppMenuController?
+    private var presence: AppPresenceController?
     private var launchOrigin = LaunchOrigin()
     private let lifecycle = LifecycleController()
     private var storageReady: Bool { !setupDeferred && (lifecycle.state == .ready || lifecycle.state == .failed) }
@@ -51,7 +52,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
         // Unit tests build their own throwaway stores.
         if NSClassFromString("XCTestCase") != nil { return }
         recovery.host = self
@@ -215,6 +215,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         let loaded = await metadata.loadSettings()
         settingsCoordinator.load(loaded.value)
+        presence?.apply(settings.presence)
         list.apply(settings)
         recovery.apply(settings)
         menu?.syncShortcuts()
@@ -440,6 +441,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             nextNote: { [weak self] in self?.nextNote(nil) },
             previousNote: { [weak self] in self?.previousNote(nil) },
             toggleNotes: { [weak self] in self?.toggleNotes() },
+            revealNotes: { [weak self] in self?.toggleNotes(.bringForward) },
+            showList: { [weak self] in self?.showList(nil) },
             showCommands: { [weak self] in self?.showCommands(nil) },
             changeFontSize: { [weak self] in self?.changeNoteFont(by: $0) },
             changeTint: { [weak self] in self?.activeNote?.chooseBackgroundTint($0) }),
@@ -448,6 +451,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             updateTarget: updateTarget)
         menu.install()
         self.menu = menu
+        presence = AppPresenceController { menu.makeStatusMenu() }
     }
     /// The values the application menu validates its items and shortcuts against.
     private var menuState: AppMenuState {
@@ -722,6 +726,7 @@ extension AppCoordinator: SettingsHost {
         list.apply(settings)
         recovery.apply(settings)
         menu?.syncShortcuts()
+        presence?.apply(settings.presence)
         metadataDelivery?.submit(.settings(settings))
     }
     func shortcutMessageChanged(_ message: String) { list.shortcutLabel.stringValue = message }

@@ -19,6 +19,24 @@ enum AutoHideDelay: Int, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Where RAMnotes shows its icon while it runs. The default shows both, which App Store review
+/// expects on first launch; `hidden` leaves only shortcuts, gestures, and reopening the app.
+enum AppPresence: String, Codable, Sendable {
+    case dockAndMenuBar, dock, menuBar, hidden
+
+    init(dockIcon: Bool, menuBarIcon: Bool) {
+        switch (dockIcon, menuBarIcon) {
+        case (true, true): self = .dockAndMenuBar
+        case (true, false): self = .dock
+        case (false, true): self = .menuBar
+        case (false, false): self = .hidden
+        }
+    }
+
+    var showsDockIcon: Bool { self == .dockAndMenuBar || self == .dock }
+    var showsMenuBarIcon: Bool { self == .dockAndMenuBar || self == .menuBar }
+}
+
 struct AppSettings: Codable, Equatable, Sendable {
     var appearance: AppearancePreference = .system
     var alwaysOnTop = false
@@ -41,6 +59,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var listGlobalShortcut = ShortcutChord.toggleWithList.storedValue
     var bringNotesForwardWhenInactive = true
     var defaultNewFileFormat: NoteFileExtension = .defaultForNewNotes
+    var presence: AppPresence = .dockAndMenuBar
 
     init() {}
 
@@ -49,7 +68,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         case menuBarGestureEnabled, menuBarHorizontalGestureEnabled, nextNoteShortcut, previousNoteShortcut, shortcut
         case noteListShortcut, moveToTrashShortcut, listGlobalShortcut, bringNotesForwardWhenInactive
         case increaseFontShortcut, decreaseFontShortcut, resetFontShortcut
-        case defaultNewFileFormat
+        case defaultNewFileFormat, presence
     }
 
     // Only a missing key means an older schema. An invalid value blocks overwriting
@@ -78,6 +97,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         if fields.contains(.shortcut) { shortcut = try fields.decodeIfPresent(String.self, forKey: .shortcut) }
         if fields.contains(.listGlobalShortcut) { listGlobalShortcut = try fields.decode(String.self, forKey: .listGlobalShortcut) }
         if fields.contains(.defaultNewFileFormat) { defaultNewFileFormat = try fields.decode(NoteFileExtension.self, forKey: .defaultNewFileFormat) }
+        if fields.contains(.presence) { presence = try fields.decode(AppPresence.self, forKey: .presence) }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -104,5 +124,6 @@ struct AppSettings: Codable, Equatable, Sendable {
         try fields.encode(listGlobalShortcut, forKey: .listGlobalShortcut)
         try fields.encode(bringNotesForwardWhenInactive, forKey: .bringNotesForwardWhenInactive)
         try fields.encode(defaultNewFileFormat, forKey: .defaultNewFileFormat)
+        try fields.encode(presence, forKey: .presence)
     }
 }

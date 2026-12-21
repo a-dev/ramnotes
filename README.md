@@ -13,7 +13,7 @@ Read [RAM and notes](https://ramnotes.com/articles/ram-and-notes) for the ideas 
 - Control-Command-Backslash shows your open notes and the note list.
 - You can change both shortcuts in Settings.
 - Your notes open at the place where you stopped.
-- RAMnotes has no Dock icon and no menu bar icon.
+- Show RAMnotes in the Dock, the menu bar, or both.
 
 ## Notes in an AI project
 
