@@ -89,6 +89,52 @@ final class ExternalTests: XCTestCase {
         XCTAssertEqual(refreshed?.fileRevision?.modifiedAt.timeIntervalSince1970 ?? 0, timestamp.timeIntervalSince1970, accuracy: 0.001)
     }
 
+    func testExternalEventAdapterForwardsEventsMarksEvictedAndCancels() throws {
+        let fixture = try TestFixture()
+        let folder = fixture.root.appendingPathComponent("Observed", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let child = folder.appendingPathComponent("note.md")
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [URL?] = []
+            func append(_ url: URL?) { lock.withLock { values.append(url) } }
+            func snapshot() -> [URL?] { lock.withLock { values } }
+        }
+        let received = Box()
+        let adapter = ExternalEventAdapter(folder: folder, observesActivation: false) { url in
+            received.append(url)
+        }
+        defer { adapter.cancel() }
+
+        XCTAssertTrue(adapter.isActive)
+        adapter.presentedItemDidChange()
+        adapter.presentedSubitemDidChange(at: child)
+
+        var itemDeleteDone = false
+        adapter.accommodatePresentedItemDeletion { error in
+            XCTAssertNil(error)
+            itemDeleteDone = true
+        }
+        var subitemDeleteDone = false
+        adapter.accommodatePresentedSubitemDeletion(at: child) { error in
+            XCTAssertNil(error)
+            subitemDeleteDone = true
+        }
+        XCTAssertTrue(itemDeleteDone)
+        XCTAssertTrue(subitemDeleteDone)
+
+        var evictionDone = false
+        adapter.accommodatePresentedItemEviction { error in
+            XCTAssertNil(error)
+            evictionDone = true
+        }
+        XCTAssertTrue(evictionDone)
+        XCTAssertFalse(adapter.isActive)
+        let events = received.snapshot()
+        XCTAssertEqual(events.count, 4)
+        XCTAssertEqual(events[1], child)
+    }
+
     func testPresentationVerificationDefersDuringComposition() async throws {
         let prepared = try await makeExternalNote()
         try await prepared.store.setWriting(true, for: prepared.note.id)

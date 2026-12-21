@@ -174,3 +174,156 @@ private func snapshot(_ token: CollectionToken = CollectionToken()) -> NoteSnaps
 private final class TextUndoProbe: NSObject {
     var count = 0
 }
+
+@MainActor
+final class LocationWorkflowTests: XCTestCase {
+    func testMoveLocksEditorFlushesAcceptsLocationAndReleasesLock() async throws {
+        let token = CollectionToken()
+        let initial = NoteSnapshot(id: NoteID(), collectionToken: token,
+            fileURL: URL(fileURLWithPath: "/notes/a.md"), fileRevision: nil,
+            text: "draft", availability: .available, editRevision: EditRevision(rawValue: 0))
+        let destination = URL(fileURLWithPath: "/notes/b.md")
+        let moved = NoteSnapshot(id: initial.id, collectionToken: token, fileURL: destination,
+            fileRevision: nil, text: "draft", availability: .available,
+            editRevision: EditRevision(rawValue: 2), locationRevision: initial.locationRevision.advanced())
+        let storage = StubLocationStorage(readResult: .success(moved),
+            moveOutcome: .moved)
+        let editor = StubLocationEditor(note: initial, moveRevision: EditRevision(rawValue: 2))
+        let workflow = LocationWorkflow(notes: storage)
+
+        let result = try await workflow.move(initial, to: destination, editor: editor)
+
+        guard case .moved = result.outcome else { return XCTFail("Expected .moved outcome") }
+        XCTAssertEqual(editor.events, ["lock", "prepareMove", "acceptLocation", "unlock"])
+        XCTAssertEqual(editor.acceptedNote?.fileURL, destination)
+        let recordedRevision = await storage.lastMoveEditRevision
+        XCTAssertEqual(recordedRevision, EditRevision(rawValue: 2))
+    }
+
+    func testMoveRejectsStaleLocationRevisionAndReleasesEditorLock() async throws {
+        let token = CollectionToken()
+        let expected = NoteSnapshot(id: NoteID(), collectionToken: token,
+            fileURL: URL(fileURLWithPath: "/notes/a.md"), fileRevision: nil,
+            text: "draft", availability: .available, editRevision: EditRevision(rawValue: 0))
+        let advanced = NoteSnapshot(id: expected.id, collectionToken: token,
+            fileURL: URL(fileURLWithPath: "/notes/moved.md"), fileRevision: nil,
+            text: "draft", availability: .available, editRevision: EditRevision(rawValue: 0),
+            locationRevision: expected.locationRevision.advanced())
+        let storage = StubLocationStorage(readResult: .success(advanced), moveOutcome: .moved)
+        let editor = StubLocationEditor(note: advanced, moveRevision: EditRevision(rawValue: 0))
+        let workflow = LocationWorkflow(notes: storage)
+
+        do {
+            _ = try await workflow.move(expected, to: URL(fileURLWithPath: "/notes/b.md"), editor: editor)
+            XCTFail("Expected staleLocation when editor moved ahead of expected snapshot")
+        } catch let error as NoteOperationError {
+            XCTAssertEqual(error, .staleLocation)
+        }
+        XCTAssertEqual(editor.events, ["lock", "unlock"])
+        let moveCalls = await storage.moveCalls
+        XCTAssertEqual(moveCalls, 0)
+    }
+
+    func testRenewRelinkAndRemoveTrackingLockEditorAndReleaseOnFailure() async throws {
+        let token = CollectionToken()
+        let note = NoteSnapshot(id: NoteID(), collectionToken: token,
+            fileURL: URL(fileURLWithPath: "/notes/a.md"), fileRevision: nil,
+            text: "draft", availability: .missingOriginal, editRevision: EditRevision(rawValue: 0))
+        let grant = StubFileGrant(url: URL(fileURLWithPath: "/notes/a.md"))
+        let storage = StubLocationStorage(readResult: .success(note), moveOutcome: .unchanged,
+            renewError: NoteOperationError.notOriginalFile, relinkError: NoteOperationError.conflict,
+            removeError: NoteOperationError.originalNotMissing)
+        let editor = StubLocationEditor(note: note, moveRevision: EditRevision(rawValue: 0))
+        let workflow = LocationWorkflow(notes: storage)
+
+        do {
+            _ = try await workflow.renewAccess(note, file: grant, editor: editor)
+            XCTFail("Expected renewAccess failure")
+        } catch let error as NoteOperationError { XCTAssertEqual(error, .notOriginalFile) }
+        XCTAssertEqual(editor.events, ["lock", "prepareRemoval", "unlock"])
+
+        editor.events.removeAll()
+        do {
+            _ = try await workflow.relink(note, file: grant, editor: editor)
+            XCTFail("Expected relink failure")
+        } catch let error as NoteOperationError { XCTAssertEqual(error, .conflict) }
+        XCTAssertEqual(editor.events, ["lock", "prepareRemoval", "unlock"])
+
+        editor.events.removeAll()
+        do {
+            try await workflow.removeTracking(note, editor: editor)
+            XCTFail("Expected removeTracking failure")
+        } catch let error as NoteOperationError { XCTAssertEqual(error, .originalNotMissing) }
+        XCTAssertEqual(editor.events, ["lock", "prepareRemoval", "unlock"])
+    }
+}
+
+private struct StubFileGrant: FileGrant {
+    let url: URL
+}
+
+@MainActor
+private final class StubLocationEditor: LocationEditor {
+    var note: NoteSnapshot
+    let moveRevision: EditRevision
+    var events: [String] = []
+    var acceptedNote: NoteSnapshot?
+
+    init(note: NoteSnapshot, moveRevision: EditRevision) {
+        self.note = note
+        self.moveRevision = moveRevision
+    }
+
+    func beginEditingLock(_ token: UUID) -> UUID { events.append("lock"); return token }
+    func endEditingLock(_ token: UUID) { events.append("unlock") }
+    func prepareForTrackingRemoval() async throws { events.append("prepareRemoval") }
+    func prepareForMove() async throws -> EditRevision { events.append("prepareMove"); return moveRevision }
+    func acceptLocation(_ note: NoteSnapshot) { events.append("acceptLocation"); acceptedNote = note; self.note = note }
+}
+
+private actor StubLocationStorage: NoteLocations {
+    let readResult: Result<NoteSnapshot, Error>
+    let moveOutcome: NoteMoveResult.Outcome
+    let renewError: Error?
+    let relinkError: Error?
+    let removeError: Error?
+    private(set) var moveCalls = 0
+    private(set) var lastMoveEditRevision: EditRevision?
+
+    init(readResult: Result<NoteSnapshot, Error>, moveOutcome: NoteMoveResult.Outcome,
+         renewError: Error? = nil, relinkError: Error? = nil, removeError: Error? = nil) {
+        self.readResult = readResult
+        self.moveOutcome = moveOutcome
+        self.renewError = renewError
+        self.relinkError = relinkError
+        self.removeError = removeError
+    }
+
+    func retryLocationOperation(_ id: UUID) async throws -> NoteMoveResult {
+        throw NoteOperationError.unavailable
+    }
+    func acquireFile(_ url: URL) async throws -> any FileGrant { StubFileGrant(url: url) }
+    func acquireDestinationFile(_ url: URL) async throws -> any FileGrant { StubFileGrant(url: url) }
+    func createCopy(from source: NoteSnapshot, editRevision: EditRevision, text: String, to destination: any FileGrant) async throws -> NoteSnapshot {
+        source
+    }
+    func read(_ id: NoteID, collectionToken: CollectionToken) async throws -> NoteSnapshot {
+        try readResult.get()
+    }
+    func removeUnavailableNote(_ id: NoteID, collectionToken: CollectionToken, locationRevision: LocationRevision) async throws {
+        if let removeError { throw removeError }
+    }
+    func renewFileAccess(_ id: NoteID, file: any FileGrant, collectionToken: CollectionToken, locationRevision: LocationRevision) async throws -> NoteSnapshot {
+        if let renewError { throw renewError }
+        return try readResult.get()
+    }
+    func relinkNote(_ id: NoteID, file: any FileGrant, collectionToken: CollectionToken, locationRevision: LocationRevision) async throws -> NoteSnapshot {
+        if let relinkError { throw relinkError }
+        return try readResult.get()
+    }
+    func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision) async -> NoteMoveResult {
+        moveCalls += 1
+        lastMoveEditRevision = editRevision
+        return NoteMoveResult(noteID: id, location: NoteLocation(id: id, revision: locationRevision.advanced()), outcome: moveOutcome)
+    }
+}

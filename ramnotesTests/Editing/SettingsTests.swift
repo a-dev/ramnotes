@@ -886,7 +886,62 @@ final class DisplayNameTests: XCTestCase {
             XCTAssertEqual(TypographyNumber.parse("144", locale: locale), 144, identifier)
         }
         XCTAssertEqual(TypographyNumber.parse("١٤٤", locale: Locale(identifier: "ar")), 144)
+        XCTAssertEqual(TypographyNumber.parse("  18,5  ", locale: Locale(identifier: "de_DE")), 18.5)
+        XCTAssertEqual(TypographyNumber.parse("18,5", locale: Locale(identifier: "fr_FR")), 18.5)
+        XCTAssertEqual(TypographyNumber.parse("١٨٫٥", locale: Locale(identifier: "ar")), 18.5)
+        XCTAssertNil(TypographyNumber.parse("", locale: Locale(identifier: "en_US")))
         XCTAssertNil(TypographyNumber.parse("abc", locale: Locale(identifier: "ar")))
+    }
+
+    func testOperationErrorsFormatAllRemainingTypedCases() {
+        let cases: [NoteOperationError] = [
+            .accessFailure(NoteAccessFailure(reason: .staleBookmark, domain: "test", code: 1, message: "Bookmark stale")),
+            .destinationOccupied, .invalidFilename, .locationOperationPending, .conflict,
+            .notOriginalFile, .originalNotMissing, .permissionDenied, .unavailable,
+            .unsupportedEncoding, .moveInterrupted(underlying: "Disk full"),
+            .locationChangeInterrupted(underlying: nil),
+            .locationChangeInterrupted(underlying: "Read-only"),
+            .cancelled, .staleLocation, .staleCollection,
+        ]
+        for error in cases {
+            XCTAssertFalse(error.localizedDescription.isEmpty, "\(error)")
+        }
+        XCTAssertTrue(NoteOperationError.moveInterrupted(underlying: "Disk full").localizedDescription.contains("Disk full"))
+        XCTAssertTrue(NoteOperationError.locationChangeInterrupted(underlying: "Read-only").localizedDescription.contains("Read-only"))
+    }
+
+    func testShortcutRecorderRejectsModifierlessKeyCancelsOnEscapeAndAcceptsChord() throws {
+        let recorder = ShortcutRecorder()
+        var states: [Bool] = []
+        var recorded: [ShortcutChord] = []
+        recorder.recordingChanged = { states.append($0) }
+        recorder.recorded = { recorded.append($0) }
+
+        recorder.performClick(nil)
+        XCTAssertEqual(states, [true])
+
+        // A plain letter without modifiers must keep recording and reject the chord.
+        let plainKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        recorder.keyDown(with: plainKey)
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertEqual(states, [true])
+
+        // Escape cancels recording without delivering a chord.
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        recorder.keyDown(with: escape)
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertEqual(states, [true, false])
+
+        // Starting again and pressing a valid modified chord completes recording.
+        recorder.performClick(nil)
+        let valid = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "K", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        recorder.keyDown(with: valid)
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertEqual(recorded.first?.keyCode, 40)
+        XCTAssertEqual(states, [true, false, true, false])
     }
 }
 

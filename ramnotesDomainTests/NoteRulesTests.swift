@@ -174,4 +174,33 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertThrowsError(try touched.abandonPrepared())
     }
 
+    func testCatalogRetentionRulesForOperationsAndBatches() {
+        let incomplete: [LocationOperationStage] = [.prepared, .destinationVerified, .sourceRemoved, .catalogCommitted]
+        for stage in incomplete {
+            XCTAssertFalse(CatalogRetention.canDropOperation(stage: stage, referencedByRetainedBatch: false), "\(stage)")
+            XCTAssertFalse(CatalogRetention.canDropOperation(stage: stage, referencedByRetainedBatch: true), "\(stage)")
+        }
+        XCTAssertFalse(CatalogRetention.canDropOperation(stage: .complete, referencedByRetainedBatch: true))
+        XCTAssertTrue(CatalogRetention.canDropOperation(stage: .complete, referencedByRetainedBatch: false))
+
+        XCTAssertFalse(CatalogRetention.canDropBatch(settled: false, allEntriesMoved: false))
+        XCTAssertFalse(CatalogRetention.canDropBatch(settled: false, allEntriesMoved: true))
+        XCTAssertFalse(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: false))
+        XCTAssertTrue(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: true))
+    }
+
+    func testSaveStateBoundaryGuardsAndTrashedRemovalPolicy() {
+        var state = NoteSaveState(savedRevision: EditRevision(rawValue: 2), currentRevision: EditRevision(rawValue: 4))
+        // Future and already-saved revisions must not corrupt savedRevision.
+        state.completedSave(revision: EditRevision(rawValue: 5))
+        XCTAssertEqual(state.savedRevision, EditRevision(rawValue: 2))
+        state.completedSave(revision: EditRevision(rawValue: 1))
+        XCTAssertEqual(state.savedRevision, EditRevision(rawValue: 2))
+        state.completedSave(revision: EditRevision(rawValue: 4))
+        XCTAssertEqual(state.savedRevision, EditRevision(rawValue: 4))
+        XCTAssertFalse(state.hasUnsavedEdits)
+
+        XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .trashed, confirmedMissing: false))
+        XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .trashed, confirmedMissing: true))
+    }
 }
