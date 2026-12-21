@@ -113,7 +113,7 @@ extension NoteStore {
         guard let folder,
               url.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path else { return false }
         let name = url.lastPathComponent
-        if name.hasPrefix(StorageFiles.temporaryPrefix) && url.pathExtension.isEmpty { return true }
+        if StorageFiles.isTemporaryName(name) { return true }
         let local = folder.appendingPathComponent(name)
         guard let cached = bodyCache[local.path], let stamp = try? StorageFiles.stamp(local) else { return false }
         return cached.stamp == stamp

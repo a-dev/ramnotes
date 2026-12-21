@@ -407,7 +407,7 @@ extension NoteStore {
         let retainedAccess = [lease].compactMap { $0 } + (accessLeases[requested.id] ?? [])
         defer { withExtendedLifetime(retainedAccess) {} }
         let data = Data((text ?? pending[requested.id]?.text ?? current.text).utf8)
-        try StorageFiles.create(data, at: destination)
+        try StorageFiles.create(data, at: destination, syncParentDirectory: false)
         guard try Data(contentsOf: destination) == data else { throw NoteOperationError.inputOutput(LocalizedStringResource("Export verification failed", comment: "Error when an exported file does not match the text")) }
     }
 

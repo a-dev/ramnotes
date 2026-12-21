@@ -153,7 +153,8 @@ final class NoteRulesTests: XCTestCase {
         }
         for incomplete in [state(sourceID: NoteID()), state(sourceResource: nil), state(sourceParent: nil),
                            state(revision: nil), state(destinationParent: nil), state(name: nil),
-                           state(name: "bad"), state(stage: .destinationVerified)] {
+                           state(name: "bad"), state(stage: .destinationVerified),
+                           state(stage: .destinationVerified, resource: "")] {
             XCTAssertThrowsError(try incomplete.validateForExecution()) { XCTAssertEqual($0 as? LocationOperationState.Failure, .missingEvidence) }
         }
         var operation = state()
@@ -187,6 +188,13 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertFalse(CatalogRetention.canDropBatch(settled: false, allEntriesMoved: true))
         XCTAssertFalse(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: false))
         XCTAssertTrue(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: true))
+    }
+
+    func testSaveStateNeverStartsBehindItsSavedRevision() {
+        var state = NoteSaveState(savedRevision: EditRevision(rawValue: 3), currentRevision: EditRevision(rawValue: 1))
+        XCTAssertEqual(state.currentRevision, EditRevision(rawValue: 3))
+        XCTAssertFalse(state.hasUnsavedEdits)
+        XCTAssertEqual(state.edited(), EditRevision(rawValue: 4))
     }
 
     func testSaveStateBoundaryGuardsAndTrashedRemovalPolicy() {

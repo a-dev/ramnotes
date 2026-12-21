@@ -134,7 +134,8 @@ Each editor change advances the edit revision.
 5. Storage verifies the written bytes before reporting success. Saving revision N cannot mark revision N+1 as saved.
 
 Default-folder writes use sibling temporary files and directory syncing under their folder grant.
-Each folder scan deletes regular `.ramnotes-*` files older than 10 minutes, left by a crash. It ignores symlinks and errors.
+Each folder scan deletes regular temporary files older than 10 minutes, left by a crash. It matches only `.ramnotes-<UUID>` with no extension, so other files with the prefix stay. It ignores symlinks and errors.
+Export to a new file and drag copies flush the file only, because their grant does not cover the parent directory. A failed exclusive write removes the file that it created.
 Custom-note writes use `NSDocument.writeSafely` with autosaving and versions disabled.
 They do not create arbitrary siblings or sync the parent directory.
 Custom saves verify bytes and checkpoint the renewed identity and bookmark under the same coordination.
@@ -158,6 +159,7 @@ See [Editing and saving](SPEC.md#editing-and-saving) for recovery options and th
 
 Before each note write, save the journal. Flush deferred journals before explicit flushes, folder changes, and Quit.
 `StorageFiles.barrier` uses `F_BARRIERFSYNC` for files and directories and falls back to `fsync` on failure.
+A file system that returns `ENOTSUP` for a directory flush gives no directory durability.
 The barrier orders writes. Power loss can still discard the newest checkpoint from the drive cache.
 
 ## Location transactions

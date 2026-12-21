@@ -7,19 +7,22 @@ enum RecoveryFiles {
     static func createOrVerify(_ record: RecoveryRecord) throws -> String? {
         guard let promoted = record.promotionURL else { throw NoteOperationError.unavailable }
         let data = Data(record.text.utf8)
-        // Once creation is checkpointed, matching bytes cannot substitute for identity.
-        if let resource = record.promotionResource {
-            guard try StorageFiles.fileResourceID(promoted) == resource else { throw NoteOperationError.conflict }
-        } else {
+        var occupied = false
+        if record.promotionResource == nil {
             do { try StorageFiles.create(data, at: promoted) }
-            catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST) {
-                guard try StorageFiles.coordinatedRead(promoted) == data else { throw NoteOperationError.destinationOccupied }
+            catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST) { occupied = true }
+        }
+        // Check the bytes and take the identity under one claim, so both describe the same file.
+        return try StorageFiles.coordinateReading(promoted) { claimed in
+            let resource = try StorageFiles.fileResourceID(claimed)
+            // Once creation is checkpointed, matching bytes cannot substitute for identity.
+            if let recorded = record.promotionResource, resource != recorded { throw NoteOperationError.conflict }
+            guard try Data(contentsOf: claimed) == data else {
+                if occupied { throw NoteOperationError.destinationOccupied }
+                throw NoteOperationError.inputOutput(LocalizedStringResource("Recovery verification failed", comment: "Error when a recovery file does not match the saved text"))
             }
+            return resource
         }
-        guard try StorageFiles.coordinatedRead(promoted) == data else {
-            throw NoteOperationError.inputOutput(LocalizedStringResource("Recovery verification failed", comment: "Error when a recovery file does not match the saved text"))
-        }
-        return try StorageFiles.fileResourceID(promoted)
     }
 }
 

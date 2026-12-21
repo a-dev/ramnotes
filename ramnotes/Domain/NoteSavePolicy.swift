@@ -6,7 +6,7 @@ public struct NoteSaveState: Sendable {
 
     public init(savedRevision: EditRevision = EditRevision(rawValue: 0), currentRevision: EditRevision? = nil) {
         self.savedRevision = savedRevision
-        self.currentRevision = currentRevision ?? savedRevision
+        self.currentRevision = max(currentRevision ?? savedRevision, savedRevision)
     }
 
     public mutating func edited() -> EditRevision {

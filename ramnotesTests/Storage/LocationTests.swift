@@ -376,6 +376,29 @@ final class LocationTests: XCTestCase {
         XCTAssertEqual(restored, attribute)
     }
 
+    /// The coordinator can hand back a URL other than the recorded path. Verify the file that
+    /// the effects will touch.
+    func testMoveEffectsVerifyTheCoordinatedSource() async throws {
+        let fixture = try TestFixture()
+        let (note, target, id) = try await prepareCopy(fixture)
+        let catalog = try CatalogPersistence.load(at: fixture.root.appendingPathComponent("collection.json"))
+        var operation = try XCTUnwrap(catalog.operations[id])
+        let other = note.fileURL.deletingLastPathComponent().appendingPathComponent("other.txt")
+        try Data(contentsOf: note.fileURL).write(to: other)
+        try FileManager.default.setAttributes([.modificationDate: try XCTUnwrap(note.fileRevision).modifiedAt], ofItemAtPath: other.path)
+
+        XCTAssertThrowsError(try LocationFiles.createDestination(operation, from: other, to: target,
+            coordinator: NSFileCoordinator(), fault: { _ in }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+
+        try StorageFiles.copyExclusive(note.fileURL, to: target)
+        operation.destinationResource = try StorageFiles.fileResourceID(target)
+        XCTAssertThrowsError(try LocationFiles.removeSource(operation, from: other, to: target,
+            coordinator: NSFileCoordinator(), syncParentDirectory: true, fault: { _ in }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.fileURL.path))
+    }
+
     func testCopyRemovalFailureRetainsBothAndRetriesWithoutCopyingAgain() async throws {
         let fixture = try TestFixture()
         let (note, target, id) = try await prepareCopy(fixture)

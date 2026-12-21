@@ -104,15 +104,23 @@ enum StorageFiles {
                          try $0.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus == .notDownloaded
                      }) throws -> (text: String, revision: FileRevision) {
         guard try supported(url) else { throw NoteOperationError.unavailable }
-        let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
-        guard try !isPlaceholder(url) else {
+        var current = url
+        current.removeAllCachedResourceValues()
+        // Uncoordinated: a coordinated read of a placeholder would wait for the download.
+        guard try !isPlaceholder(current) else {
             // File events and app activation reconcile availability after the request.
             throw cloudPlaceholderFailure(at: url, startDownload: startDownload)
         }
-        let data = try coordinatedRead(url, readBody: readBody)
+        // One claim, so that the date and the bytes describe the same write.
+        let (data, modified) = try coordinateReading(url) { claimed in
+            let data = try readBody(claimed)
+            var claimed = claimed
+            claimed.removeAllCachedResourceValues()
+            return (data, try claimed.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        }
         let body = data.starts(with: [0xef, 0xbb, 0xbf]) ? data.dropFirst(3) : data[...]
         guard let text = String(data: body, encoding: .utf8) else { throw NoteOperationError.unsupportedEncoding }
-        return (text, FileRevision(fingerprint: digest(data), modifiedAt: values.contentModificationDate ?? .distantPast))
+        return (text, FileRevision(fingerprint: digest(data), modifiedAt: modified ?? .distantPast))
     }
 
     private static func cloudPlaceholderFailure(at url: URL, startDownload: (URL) throws -> Void) -> NoteOperationError {
@@ -133,14 +141,19 @@ enum StorageFiles {
         return try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
     }
 
-    static func coordinatedRead(_ url: URL, readBody: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) throws -> Data {
+    static func coordinatedRead(_ url: URL) throws -> Data {
+        try coordinateReading(url) { try Data(contentsOf: $0) }
+    }
+
+    /// Runs `work` on a supported file under one coordinated read claim.
+    static func coordinateReading<T>(_ url: URL, work: (URL) throws -> T) throws -> T {
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var failure: NSError?
-        var result: Result<Data, Error>?
+        var result: Result<T, Error>?
         coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { safeURL in
             result = Result {
                 guard try supported(safeURL) else { throw NoteOperationError.unavailable }
-                return try readBody(safeURL)
+                return try work(safeURL)
             }
         }
         if let failure { throw failure }
@@ -152,15 +165,19 @@ enum StorageFiles {
     /// confirmed Replace, so overwrite it in place. The sandbox grants only that URL.
     static func export(_ data: Data, to url: URL) throws {
         if FileManager.default.fileExists(atPath: url.path) { try data.write(to: url) }
-        else { try create(data, at: url) }
+        else { try create(data, at: url, syncParentDirectory: false) }
         guard try Data(contentsOf: url) == data else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Export verification failed", comment: "Error when an exported file does not match the text"))
         }
     }
 
     /// O_EXCL decides name clashes. An existence check first would race.
-    static func create(_ data: Data, at url: URL) throws {
-        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+    /// Pass `syncParentDirectory: false` without a folder grant: a Save panel or a drag promise
+    /// authorizes the file, and the sandbox refuses to open its parent.
+    static func create(_ data: Data, at url: URL, syncParentDirectory: Bool = true) throws {
+        var descriptor: Int32
+        repeat { descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR) }
+        while descriptor < 0 && errno == EINTR
         guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         defer { close(descriptor) }
         // The file is ours (O_EXCL). A partial file would block every retry with EEXIST.
@@ -169,29 +186,35 @@ enum StorageFiles {
                 var offset = 0
                 while offset < bytes.count {
                     let count = Darwin.write(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                    if count < 0, errno == EINTR { continue }
                     guard count > 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
                     offset += count
                 }
             }
             try barrier(descriptor)
+            if syncParentDirectory { try syncDirectory(url.deletingLastPathComponent()) }
         } catch {
             unlink(url.path)
             throw error
         }
-        try syncDirectory(url.deletingLastPathComponent())
     }
 
     /// Prefix of our temporary files. Events for them are never external edits.
     static let temporaryPrefix = ".ramnotes-"
 
-    /// Best effort. Removes regular `.ramnotes-*` files that a crash left behind and that nothing
+    /// The exact name `atomic` gives its temporary files. A user's note can share the prefix.
+    static func isTemporaryName(_ name: String) -> Bool {
+        name.hasPrefix(temporaryPrefix) && UUID(uuidString: String(name.dropFirst(temporaryPrefix.count))) != nil
+    }
+
+    /// Best effort. Removes regular temporary files that a crash left behind and that nothing
     /// has written for `age` seconds. `lstat` means a symlink is never followed or removed.
     static func removeStaleTemporaries(among children: [URL], olderThan age: TimeInterval = 600, now: Date = Date()) {
-        for url in children where url.lastPathComponent.hasPrefix(temporaryPrefix) {
+        for url in children where isTemporaryName(url.lastPathComponent) {
             var info = stat()
             guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
             let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))
-            if now.timeIntervalSince(modified) > age { try? FileManager.default.removeItem(at: url) }
+            if now.timeIntervalSince(modified) > age { unlink(url.path) }
         }
     }
 
@@ -234,10 +257,12 @@ enum StorageFiles {
     }
 
     static func syncDirectory(_ url: URL) throws {
-        let descriptor = open(url.path, O_RDONLY)
+        let descriptor = open(url.path, O_RDONLY | O_DIRECTORY)
         guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         defer { close(descriptor) }
-        try barrier(descriptor)
+        do { try barrier(descriptor) }
+        // Some file systems cannot flush a directory. Retrying would never succeed there.
+        catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOTSUP) {}
     }
 
     /// A deleted ancestor also makes the selected folder missing. Stop at the

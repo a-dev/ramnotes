@@ -165,13 +165,19 @@ final class FolderTests: XCTestCase {
         let fixture = try TestFixture()
         let folder = fixture.root.appendingPathComponent("Notes", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stale = folder.appendingPathComponent(StorageFiles.temporaryPrefix + "stale")
-        let fresh = folder.appendingPathComponent(StorageFiles.temporaryPrefix + "fresh")
-        for url in [stale, fresh] { try Data("x".utf8).write(to: url) }
-        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: stale.path)
+        let stale = folder.appendingPathComponent(StorageFiles.temporaryPrefix + UUID().uuidString)
+        let fresh = folder.appendingPathComponent(StorageFiles.temporaryPrefix + UUID().uuidString)
+        // User files that share the prefix but not the exact temporary name.
+        let users = ["todo.md", "todo.txt", "stale", UUID().uuidString + ".md"]
+            .map { folder.appendingPathComponent(StorageFiles.temporaryPrefix + $0) }
+        for url in [stale, fresh] + users { try Data("x".utf8).write(to: url) }
+        for url in [stale] + users {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: url.path)
+        }
         _ = try FolderScanner.candidates(in: folder) {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+        for url in users { XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), url.lastPathComponent) }
     }
 
     func testCandidateUnchangedIDsRequireUniqueFileAndParentIdentity() throws {

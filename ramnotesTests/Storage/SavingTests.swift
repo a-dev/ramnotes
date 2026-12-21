@@ -87,6 +87,20 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("original".utf8))
     }
 
+    func testDragCopyNeedsNoParentDirectoryAccess() async throws {
+        let prepared = try await makeNote()
+        let folder = prepared.fixture.root.appendingPathComponent("Unopenable", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Files can be created here, but the directory cannot be opened, as beside a drag promise.
+        XCTAssertEqual(chmod(folder.path, 0o300), 0)
+        defer { _ = chmod(folder.path, 0o700) }
+        let destination = folder.appendingPathComponent("drag-copy.txt")
+
+        try await prepared.store.writeDragCopy(prepared.note, text: "dragged", to: destination)
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("dragged".utf8))
+    }
+
     func testDragCopyRejectsMissingOriginalWithoutCreatingOutput() async throws {
         let prepared = try await makeNote()
         try FileManager.default.removeItem(at: prepared.note.fileURL)

@@ -907,4 +907,75 @@ extension StorageTests {
         XCTAssertTrue(dirty)
         XCTAssertEqual(notices.count, 1)
     }
+
+    /// Search and write without read: files can be created, but the directory cannot be opened.
+    /// This stands in for a Save panel grant, which covers the file and not its parent.
+    /// The caller restores the permissions, so that the fixture can remove the directory.
+    private func unopenableDirectory(_ fixture: TestFixture) throws -> URL {
+        let folder = fixture.root.appendingPathComponent("Unopenable", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(folder.path, 0o300), 0)
+        return folder
+    }
+
+    func testExportToNewFileNeedsNoParentDirectoryAccess() async throws {
+        let fixture = try TestFixture()
+        let folder = try unopenableDirectory(fixture)
+        defer { _ = chmod(folder.path, 0o700) }
+        let exported = folder.appendingPathComponent("export.txt")
+        let recovered = folder.appendingPathComponent("recovered.txt")
+
+        try StorageFiles.export(Data("exported".utf8), to: exported)
+        try await VerifiedRecoveryExporter().exportRecoveryText(Data("recovered".utf8), to: recovered)
+
+        XCTAssertEqual(try Data(contentsOf: exported), Data("exported".utf8))
+        XCTAssertEqual(try Data(contentsOf: recovered), Data("recovered".utf8))
+    }
+
+    func testFailedExclusiveWritesLeaveNoOrphanAndKeepExistingFiles() throws {
+        let fixture = try TestFixture()
+        let source = fixture.root.appendingPathComponent("source.txt")
+        try Data("source".utf8).write(to: source)
+        let folder = try unopenableDirectory(fixture)
+        defer { _ = chmod(folder.path, 0o700) }
+        let created = folder.appendingPathComponent("created.txt")
+        let copied = folder.appendingPathComponent("copied.txt")
+
+        XCTAssertThrowsError(try StorageFiles.create(Data("text".utf8), at: created))
+        XCTAssertThrowsError(try StorageFiles.copyExclusive(source, to: copied))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: created.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copied.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+
+        XCTAssertThrowsError(try StorageFiles.create(Data("new".utf8), at: source))
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+    }
+
+    func testDirectorySyncRejectsRegularFile() throws {
+        let fixture = try TestFixture()
+        let file = fixture.root.appendingPathComponent("file.txt")
+        try Data("text".utf8).write(to: file)
+
+        XCTAssertThrowsError(try StorageFiles.syncDirectory(file))
+    }
+
+    func testReadTakesModificationDateTogetherWithBytes() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("note.txt")
+        try Data("old".utf8).write(to: url)
+        let old = Date(timeIntervalSince1970: 1_000), new = Date(timeIntervalSince1970: 2_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        // A cached value on the caller's URL must not reach the revision.
+        XCTAssertEqual(try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, old)
+
+        // Another writer finishes after the read starts and before the bytes are taken.
+        let read = try StorageFiles.read(url, readBody: { claimed in
+            try Data("new".utf8).write(to: claimed)
+            try FileManager.default.setAttributes([.modificationDate: new], ofItemAtPath: claimed.path)
+            return try Data(contentsOf: claimed)
+        })
+
+        XCTAssertEqual(read.text, "new")
+        XCTAssertEqual(read.revision.modifiedAt, new)
+    }
 }

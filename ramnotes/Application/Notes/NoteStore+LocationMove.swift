@@ -224,7 +224,7 @@ extension NoteStore {
     }
 
     func verifyLocationSource(_ source: NoteLocationRecord, revision: FileRevision?) throws {
-        try LocationFiles.verifySource(source, revision: revision)
+        try LocationFiles.verifySource(source, revision: revision, at: URL(fileURLWithPath: source.path))
     }
 
     /// Keeps both access scopes open from the copy through the presenter update.

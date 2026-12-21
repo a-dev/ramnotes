@@ -67,7 +67,7 @@ extension NoteStore: NoteTrashing {
               try StorageFiles.locationRevision(source) == revision else {
             throw NoteOperationError.conflict
         }
-        guard try StorageFiles.linkCount(source) == 1 else {
+        guard try StorageFiles.linkCount(source) ?? 1 <= 1 else {
             throw NoteOperationError.conflict
         }
     }

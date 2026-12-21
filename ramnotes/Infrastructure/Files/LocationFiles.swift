@@ -5,14 +5,13 @@ import Darwin
 /// Coordinated filesystem facts and effects. The caller retains leases and owns all
 /// durable checkpoints; the synchronous callback never releases the coordination claim.
 enum LocationFiles {
-    static func verifySource(_ source: NoteLocationRecord, revision: FileRevision?) throws {
-        let url = URL(fileURLWithPath: source.path)
+    /// `url` is the file the effects will touch: under coordination, the claimed URL.
+    static func verifySource(_ source: NoteLocationRecord, revision: FileRevision?, at url: URL) throws {
         guard let revision, source.resource != nil, try StorageFiles.supported(url),
               try StorageFiles.resourceID(url.deletingLastPathComponent()) == source.parentResource,
               try StorageFiles.fileResourceID(url) == source.resource,
               try StorageFiles.locationRevision(url) == revision else { throw NoteOperationError.conflict }
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard (attributes[.referenceCount] as? NSNumber)?.intValue == 1 else { throw NoteOperationError.conflict }
+        guard try StorageFiles.linkCount(url) ?? 1 <= 1 else { throw NoteOperationError.conflict }
     }
 
     static func coordinate(source: URL, target: URL, presenter: NSFilePresenter?,
@@ -38,7 +37,7 @@ enum LocationFiles {
             (StorageFiles.isMissing(from) || (try? StorageFiles.fileResourceID(from)) != operation.source.resource) &&
             (try? StorageFiles.fileResourceID(to)) == operation.source.resource
         if !arrived {
-            try verifySource(operation.source, revision: revision)
+            try verifySource(operation.source, revision: revision, at: from)
             if operation.crossVolume {
                 try fault(.moveFilesystem)
                 try StorageFiles.copyExclusive(from, to: to,
@@ -64,10 +63,10 @@ enum LocationFiles {
         guard try StorageFiles.fileResourceID(to) == operation.destinationResource,
               try StorageFiles.locationRevision(to) == revision else { throw NoteOperationError.conflict }
         if operation.crossVolume, !StorageFiles.isMissing(from) {
-            try verifySource(operation.source, revision: revision)
+            try verifySource(operation.source, revision: revision, at: from)
             try fault(.moveSourceRemoval)
             // Check again after the delay, under the same coordination.
-            try verifySource(operation.source, revision: revision)
+            try verifySource(operation.source, revision: revision, at: from)
             guard try StorageFiles.fileResourceID(to) == operation.destinationResource,
                   try StorageFiles.locationRevision(to) == revision else { throw NoteOperationError.conflict }
             try FileManager.default.removeItem(at: from)
@@ -119,13 +118,19 @@ extension StorageFiles {
             if errno == EEXIST { throw NoteOperationError.destinationOccupied }
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
-        let descriptor = open(destination.path, O_RDONLY | O_NOFOLLOW)
-        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        defer { close(descriptor) }
-        try StorageFiles.barrier(descriptor)
-        // A Save panel authorizes the selected file, not opening its parent for fsync.
-        // Flush the file above; sync the directory only with a retained folder grant.
-        if syncParentDirectory { try syncDirectory(destination.deletingLastPathComponent()) }
+        // COPYFILE_EXCL made the copy ours. A leftover would block every retry with EEXIST.
+        do {
+            let descriptor = open(destination.path, O_RDONLY | O_NOFOLLOW)
+            guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            defer { close(descriptor) }
+            try StorageFiles.barrier(descriptor)
+            // A Save panel authorizes the selected file, not opening its parent for fsync.
+            // Flush the file above; sync the directory only with a retained folder grant.
+            if syncParentDirectory { try syncDirectory(destination.deletingLastPathComponent()) }
+        } catch {
+            unlink(destination.path)
+            throw error
+        }
     }
 }
 import Foundation
