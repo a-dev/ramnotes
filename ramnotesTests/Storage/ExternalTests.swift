@@ -529,6 +529,46 @@ final class ExternalTests: XCTestCase {
         }
     }
 
+    /// The default-folder scan at launch drops a missing note before its journal is replayed.
+    func testLaunchRecoversJournalOfOriginalDeletedWhileClosed() async throws {
+        for stage in [nil, StorageStage.promotion, .promotionCreated, .promotionCatalog] {
+            let fixture = try TestFixture()
+            let first = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)),
+                folderAccessHooks: externalHooks)
+            let folder = await first.defaultFolder()
+            let url = folder.appendingPathComponent("Existing.txt")
+            try Data("original".utf8).write(to: url)
+            let selection = try await first.openSelectedFolder()
+            let note = try XCTUnwrap(selection.notes.first)
+            _ = await first.submit(makeExternalEdit(note, collectionToken: selection.collectionToken, text: "unsaved draft"))
+            try FileManager.default.removeItem(at: url)
+
+            if let stage {
+                let interrupted = try NoteStore(support: fixture.root, fault: { if $0 == stage { throw NoteOperationError.cancelled } },
+                    folderAccessHooks: externalHooks)
+                _ = try await interrupted.openSelectedFolder()
+                let journals = await interrupted.recovery.load().records.map(\.text)
+                XCTAssertEqual(journals, ["unsaved draft"], "\(stage)")
+                // The text is journaled, so the failed promotion does not block Quit.
+                try await interrupted.flushForQuit()
+            }
+
+            for _ in 0..<2 {
+                let restarted = try NoteStore(support: fixture.root, folderAccessHooks: externalHooks)
+                let reopened = try await restarted.openSelectedFolder()
+                XCTAssertEqual(reopened.notes.map(\.text), ["unsaved draft"], "\(String(describing: stage))")
+                XCTAssertEqual(try promotedNotes(in: folder).count, 1)
+                XCTAssertFalse(StorageFiles.exists(url))
+                let journals = await restarted.recovery.load().records
+                XCTAssertTrue(journals.isEmpty)
+                let pending = await restarted.hasPendingEdits()
+                XCTAssertFalse(pending)
+                let registered = await restarted.registeredNoteIDs()
+                XCTAssertEqual(registered, Set(reopened.notes.map(\.id)))
+            }
+        }
+    }
+
     func testNewerRevisionAfterPromotionCatalogInterruptionGetsSeparateRecoveryIdentity() async throws {
         let prepared = try await makeExternalNote(fault: { if $0 == .promotionCatalog { throw NoteOperationError.cancelled } })
         let first = makeExternalEdit(prepared.note, collectionToken: prepared.collectionToken, text: "first preserved revision")

@@ -669,6 +669,36 @@ final class LocationTests: XCTestCase {
         XCTAssertTrue(retained.edits.contains { $0.noteID == note.id && $0.text == "retained draft" })
     }
 
+    func testMoveAndRelinkKeepUnreplayedDraftApartFromNewEdits() async throws {
+        for relinks in [false, true] {
+            let fixture = try TestFixture()
+            let (store, note, directory) = try await setup(fixture)
+            let recovery = await store.recovery
+            // Equal and higher revisions of the new session must not replace this draft.
+            try recovery.write(RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(),
+                originalURL: note.fileURL, folderIdentity: "another folder", baseRevision: note.fileRevision,
+                editRevision: .init(rawValue: 2), text: "earlier draft", createdAt: .distantPast, reason: .saveFailure))
+            let target = directory.appendingPathComponent("target.txt")
+            if relinks {
+                try FileManager.default.removeItem(at: note.fileURL)
+                try Data("target".utf8).write(to: target)
+                _ = try await store.relinkNote(note.id, file: try await store.acquireFile(target),
+                    collectionToken: note.collectionToken, locationRevision: note.locationRevision)
+                XCTAssertFalse(StorageFiles.exists(recovery.url(note.id)))
+            } else {
+                guard case .moved = await move(store, note, to: target).outcome else { return XCTFail("Move failed") }
+            }
+            let updated = await store.records[note.id]
+            let current = try XCTUnwrap(updated)
+            for revision: UInt64 in [2, 3] {
+                _ = await store.submit(EditSnapshot(id: note.id, collectionToken: note.collectionToken,
+                    revision: .init(rawValue: revision), baseRevision: current.fileRevision, text: "new edit \(revision)",
+                    locationRevision: current.locationRevision))
+                XCTAssertEqual(Set(recovery.load().records.map(\.text)), ["earlier draft", "new edit \(revision)"])
+            }
+        }
+    }
+
     func testRelinkDoesNotAutomaticallySaveExportedBuffer() async throws {
         let fixture = try TestFixture()
         let (store, _, directory) = try await setup(fixture)
@@ -2120,10 +2150,11 @@ final class CatalogForgettingTests: XCTestCase {
 
 extension LocationTests {
     /// Each forget path leaves no durable trace: after a restart and the app's window-state
-    /// pruning, the NoteID is in no file under the support directory.
+    /// pruning, the NoteID is in no file under the support directory. A rescan is not a user
+    /// decision to discard text, so it keeps the unsaved draft as a detached record.
     func testRemovedNoteLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.removeFromList) }
     func testTrashedNoteLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.trash) }
-    func testRescanDroppingGoneTrashedFileLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.rescan) }
+    func testRescanDroppingGoneTrashedFileLeavesOnlyDetachedDraftAfterRestart() async throws { try await assertNoDurableTrace(.rescan) }
 
     private enum ForgetPath { case removeFromList, trash, rescan }
 
@@ -2206,7 +2237,10 @@ extension LocationTests {
         XCTAssertNotNil(pruned.notes[keptID], file: file, line: line)
         try await metadata.saveCollection(pruned)
 
-        XCTAssertEqual(Self.filesContaining(needle, under: fixture.root), [], file: file, line: line)
+        let detached = await restarted.recovery.load().records.filter { $0.noteID == goneID }
+        XCTAssertEqual(detached.map(\.text), path == .rescan ? ["journaled"] : [], file: file, line: line)
+        XCTAssertTrue(detached.allSatisfy(\.trackingRemoved), file: file, line: line)
+        XCTAssertEqual(Self.filesContaining(needle, under: fixture.root), detached.map { $0.id.uuidString + ".json" }, file: file, line: line)
         XCTAssertEqual(Self.filesContaining(Data(goneID.rawValue.uuidString.lowercased().utf8), under: fixture.root), [], file: file, line: line)
     }
 

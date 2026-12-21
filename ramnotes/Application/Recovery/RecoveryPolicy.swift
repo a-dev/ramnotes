@@ -19,7 +19,7 @@ enum RecoveryPolicy {
     static func journal(for edit: EditSnapshot, url: URL, prior: RecoveryRecord?,
                         folderIdentity: String?, resourceIdentity: String?, now: Date,
                         verifiedRelocation: Bool = false) -> RecoveryRecord {
-        if let prior, prior.editRevision == edit.revision {
+        if let prior, prior.editRevision == edit.revision, prior.text == edit.text {
             guard verifiedRelocation, let folderIdentity, let resourceIdentity else { return prior }
             var rebound = RecoveryRecord(id: prior.id, noteID: prior.noteID, collectionToken: prior.collectionToken,
                 originalURL: url, folderIdentity: folderIdentity, originalResourceIdentity: resourceIdentity,
@@ -32,6 +32,8 @@ enum RecoveryPolicy {
             rebound.promotionResource = prior.promotionResource
             return rebound
         }
+        // Only a later edit continues the prior record. Anything else is separate text.
+        let prior = prior.flatMap { $0.editRevision < edit.revision ? $0 : nil }
         // A newer edit must not reuse the identity of a reserved/completed promotion.
         let id = prior?.promotionURL == nil ? (prior?.id ?? UUID()) : UUID()
         return RecoveryRecord(id: id, noteID: edit.id, collectionToken: edit.collectionToken,

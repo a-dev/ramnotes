@@ -736,7 +736,7 @@ extension StorageTests {
         XCTAssertEqual(preserved.operations[operation.id], decoded.operations[operation.id])
     }
 
-    func testLoadPrunesJournalsOfUnregisteredNotesAndKeepsRetainedRecovery() async throws {
+    func testLoadDetachesJournalsOfUnregisteredNotesAndKeepsRetainedRecovery() async throws {
         let fixture = try TestFixture()
         let first = try NoteStore(support: fixture.root, clock: fixture.clock)
         let folder = await first.defaultFolder()
@@ -764,7 +764,9 @@ extension StorageTests {
         _ = try await restarted.openSelectedFolder()
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: journals.url(stray).path))
-        XCTAssertEqual(journals.load().records.map(\.noteID), [retainedID])
+        let kept = journals.load().records
+        XCTAssertEqual(Set(kept.map(\.noteID)), [stray, retainedID])
+        XCTAssertTrue(kept.allSatisfy { $0.trackingRemoved && $0.text == "draft" })
     }
 
     func testRecoveryReplayPolicyRetainsRemovedUnavailableAndWrongFolderRecords() {

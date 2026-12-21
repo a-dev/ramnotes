@@ -24,12 +24,10 @@ extension NoteStore {
         guard let identity = identities.identity(edit.id), identity.revision == edit.locationRevision else {
             throw NoteOperationError.staleLocation
         }
-        var record = RecoveryPolicy.journal(for: edit, url: URL(fileURLWithPath: identity.path), prior: nil,
+        try detachJournal(RecoveryPolicy.journal(for: edit, url: URL(fileURLWithPath: identity.path), prior: nil,
             folderIdentity: identity.parentResource ?? activeFolderIdentity,
-            resourceIdentity: knownResourceIdentity(edit.id), now: clock.now())
-        record.trackingRemoved = true
-        try persistJournal(record)
-        try recovery.retain(record)
+            resourceIdentity: knownResourceIdentity(edit.id), now: clock.now()))
+        session.journalRecords[edit.id] = nil
     }
 
     /// The edit lives on in a recovery note. Its journal record goes even if journal removal fails.
@@ -127,7 +125,7 @@ extension NoteStore {
         } catch {
             let failure = NoteFailureMapping.operationError(error)
             Log.recovery.error("promote failed note=\(edit.id.rawValue, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
-            setStatus(edit.id, .failed(edit.revision, failure, journaled: StorageFiles.exists(recovery.url(edit.id))))
+            setStatus(edit.id, .failed(edit.revision, failure, journaled: recovery.holds(edit)))
             return .failed(failure)
         }
     }
@@ -177,6 +175,12 @@ extension NoteStore {
                 activeFolderIdentity: activeFolderIdentity, trackedParent: identities.identity(id)?.parentResource,
                 tracked: records[id] != nil)
             guard decision != .retain else { continue }
+            // This session already has later text of the note. The record waits for the next launch.
+            if let done = session.completions[id]?.revision, done >= record.editRevision { continue }
+            // Revisions of different records do not compare, so any other pending text is kept too.
+            if let edit = pending[id],
+               session.journalRecords[id]?.id != record.id || edit.revision > record.editRevision { continue }
+            let registered = identities.identity(id) != nil
             if records[id] == nil {
                 records[id] = snapshot(id: id, url: record.originalURL, collectionToken: collectionToken)
             }
@@ -185,7 +189,12 @@ extension NoteStore {
                                     baseRevision: record.baseRevision, text: record.text, locationRevision: identities.identity(id)?.revision ?? LocationRevision())
             session.journalRecords[id] = record
             pending[id] = edit
-            if decision == .promote {
+            if !registered {
+                // Discovery dropped the note, so no file is left to save to. After success only the
+                // recovery note remains. After a failure the text stays pending and journaled.
+                let missing = record.reason == .missingOriginal || StorageFiles.isMissing(record.originalURL)
+                if case .recovered = promote(edit, original: record.originalURL, missing: missing) { records[id] = nil }
+            } else if decision == .promote {
                 _ = promote(edit, original: record.originalURL, missing: record.reason == .missingOriginal)
             } else { _ = save(edit) }
         }

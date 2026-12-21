@@ -284,12 +284,13 @@ extension NoteStore {
         // The user can keep typing after an interrupted move unlocks the UI.
         // Move the journal and the latest pending edit to the new location.
         if let prior = recovery.load().records.first(where: { $0.noteID == location.id && !$0.trackingRemoved }) {
-            let rebound = RecoveryRecord(id: prior.id, noteID: prior.noteID, collectionToken: collectionToken,
+            let rebound = RecoveryRecord(id: prior.id, noteID: prior.noteID, collectionToken: prior.collectionToken,
                 originalURL: target, folderIdentity: location.parentResource, originalResourceIdentity: location.resource,
                 baseRevision: prior.baseRevision, editRevision: prior.editRevision, text: prior.text,
                 createdAt: prior.createdAt, reason: prior.reason, promotedNoteID: prior.promotedNoteID)
             try persistJournal(rebound)
-            session.journalRecords[location.id] = rebound
+            // An unreplayed draft from an earlier session is not the history of new edits.
+            if session.journalRecords[location.id]?.id == prior.id { session.journalRecords[location.id] = rebound }
         }
         if let edit = pending[location.id] {
             pending[location.id] = EditSnapshot(id: edit.id, collectionToken: collectionToken, revision: edit.revision,

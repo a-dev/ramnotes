@@ -172,6 +172,8 @@ actor NoteStore {
         let found = Set(mapping.map(\.id))
         var dropped: [(id: NoteID, path: String)] = []
         for location in identities.mapping where location.availability == .trashed && !found.contains(location.id) {
+            // Reconcile still has to move this text to a recovery note. Drop the note after that.
+            guard pending[location.id] == nil else { continue }
             if StorageFiles.isMissing(URL(fileURLWithPath: location.path)) {
                 updated.remove(location.id)
                 dropped.append((location.id, location.path))

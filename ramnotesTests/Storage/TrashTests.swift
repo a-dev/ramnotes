@@ -133,6 +133,118 @@ final class TrashTests: XCTestCase {
         XCTAssertNil(catalog.notes[note.id])
     }
 
+    func testEmptyTrashKeepsDetachedDraftAndPutBackEditsAreJournaled() async throws {
+        for putBack in [false, true] {
+            let fixture = try TestFixture()
+            let resolved = TrashResultBox()
+            let hooks = FolderAccessHooks(bookmark: { Data($0.path.utf8) }, resolve: { data in
+                (resolved.value ?? URL(fileURLWithPath: String(decoding: data, as: UTF8.self)), false)
+            }, start: { _ in true }, stop: { _ in })
+            var service = TrashService()
+            service.contains = { $0.deletingLastPathComponent().lastPathComponent == ".Trash" }
+            let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)),
+                trashService: service, folderAccessHooks: hooks)
+            let folder = await store.defaultFolder()
+            let source = folder.appendingPathComponent("Note.txt")
+            try Data("original".utf8).write(to: source)
+            let selection = try await store.openSelectedFolder()
+            let token = selection.collectionToken
+            let note = try XCTUnwrap(selection.notes.first)
+            let trash = fixture.root.appendingPathComponent(".Trash", isDirectory: true)
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            let destination = trash.appendingPathComponent("Note.txt")
+            try FileManager.default.moveItem(at: source, to: destination)
+            resolved.set(destination)
+            try await store.reconcile(collectionToken: token)
+            let trashed = await store.records[note.id]
+            let current = try XCTUnwrap(trashed)
+            XCTAssertEqual(current.availability, .trashed)
+            try await store.retainForExternalTrash(EditSnapshot(id: note.id, collectionToken: token,
+                revision: EditRevision(rawValue: 5), baseRevision: note.fileRevision, text: "detached draft",
+                locationRevision: current.locationRevision))
+            let recovery = await store.recovery
+            XCTAssertFalse(StorageFiles.exists(recovery.url(note.id)), "Detached text leaves the active slot.")
+            XCTAssertEqual(recovery.load().records.map(\.text), ["detached draft"])
+
+            if putBack {
+                try FileManager.default.moveItem(at: destination, to: source)
+                resolved.set(source)
+                try await store.reconcile(collectionToken: token)
+                let returned = await store.records[note.id]
+                let available = try XCTUnwrap(returned)
+                _ = await store.submit(EditSnapshot(id: note.id, collectionToken: token,
+                    revision: EditRevision(rawValue: 1), baseRevision: available.fileRevision, text: "later edit",
+                    locationRevision: available.locationRevision))
+                XCTAssertEqual(Set(recovery.load().records.map(\.text)), ["detached draft", "later edit"])
+                try await store.flush(note.id)
+                XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "later edit")
+            } else {
+                try FileManager.default.removeItem(at: destination)
+                try await store.reconcile(collectionToken: token)
+                let registered = await store.registeredNoteIDs()
+                XCTAssertFalse(registered.contains(note.id))
+            }
+            XCTAssertEqual(recovery.load().records.map(\.text), ["detached draft"])
+            let restarted = try NoteStore(support: fixture.root, trashService: service, folderAccessHooks: hooks)
+            _ = try await restarted.openSelectedFolder()
+            XCTAssertEqual(recovery.load().records.map(\.text), ["detached draft"])
+        }
+    }
+
+    func testEmptyTrashKeepsTextWhosePromotionFailed() async throws {
+        let fixture = try TestFixture()
+        let resolved = TrashResultBox()
+        let failing = TrashResultBox()
+        failing.set(fixture.root)
+        let hooks = FolderAccessHooks(bookmark: { Data($0.path.utf8) }, resolve: { data in
+            (resolved.value ?? URL(fileURLWithPath: String(decoding: data, as: UTF8.self)), false)
+        }, start: { _ in true }, stop: { _ in })
+        var service = TrashService()
+        service.contains = { $0.deletingLastPathComponent().lastPathComponent == ".Trash" }
+        let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)),
+            fault: { if $0 == .promotion, failing.value != nil { throw NoteOperationError.cancelled } },
+            trashService: service, folderAccessHooks: hooks)
+        let folder = await store.defaultFolder()
+        let source = folder.appendingPathComponent("Note.txt")
+        try Data("original".utf8).write(to: source)
+        let token = CollectionToken()
+        let notes = try await store.discover(in: folder, collectionToken: token)
+        let note = try XCTUnwrap(notes.first)
+        _ = await store.submit(makeTrashEdit(note, collectionToken: token, text: "unsaved text"))
+        let trash = fixture.root.appendingPathComponent(".Trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        let destination = trash.appendingPathComponent("Note.txt")
+        try FileManager.default.moveItem(at: source, to: destination)
+        resolved.set(destination)
+        try await store.reconcile(collectionToken: token)
+        try FileManager.default.removeItem(at: destination)
+        try await store.reconcile(collectionToken: token)
+        let recovery = await store.recovery
+        XCTAssertEqual(recovery.load().records.map(\.text), ["unsaved text"])
+
+        failing.clear()
+        try await store.reconcile(collectionToken: token)
+        try await store.reconcile(collectionToken: token)
+        XCTAssertTrue(recovery.load().records.isEmpty)
+        let records = await store.records
+        XCTAssertNil(records[note.id])
+        XCTAssertEqual(records.values.map(\.text), ["unsaved text"])
+        let registered = await store.registeredNoteIDs()
+        XCTAssertEqual(registered, Set(records.keys))
+    }
+
+    func testTrashingNoteKeepsItsDetachedDraft() async throws {
+        let prepared = try await makeTrashNote()
+        let recovery = await prepared.store.recovery
+        var detached = RecoveryRecord(id: UUID(), noteID: prepared.note.id, collectionToken: prepared.collectionToken,
+            originalURL: prepared.note.fileURL, baseRevision: nil, editRevision: .init(rawValue: 1),
+            text: "text of an earlier binding", createdAt: .distantPast, reason: .saveFailure)
+        detached.trackingRemoved = true
+        try recovery.retain(detached)
+        try await prepared.store.moveToTrash(prepared.note.id, collectionToken: prepared.collectionToken)
+        XCTAssertEqual(recovery.load().records, [detached])
+    }
+
     func testDirtyBufferIsSavedBeforeTrashAndRemovedFromCollection() async throws {
         let prepared = try await makeTrashNote()
         _ = await prepared.store.submit(makeTrashEdit(prepared.note, collectionToken: prepared.collectionToken,
@@ -502,4 +614,5 @@ private final class TrashResultBox: @unchecked Sendable {
     private var result: URL?
     var value: URL? { lock.lock(); defer { lock.unlock() }; return result }
     func set(_ url: URL) { lock.lock(); defer { lock.unlock() }; result = url }
+    func clear() { lock.lock(); defer { lock.unlock() }; result = nil }
 }

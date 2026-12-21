@@ -948,7 +948,7 @@ extension SavingTests {
         let newer = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
             originalURL: record.originalURL, baseRevision: record.baseRevision, editRevision: EditRevision(rawValue: 8),
             text: "migrated", createdAt: record.createdAt, reason: record.reason, promotedNoteID: nil)
-        XCTAssertTrue(try store.persist(newer))
+        try store.persist(newer)
         XCTAssertTrue(try Data(contentsOf: store.url(record.noteID)).starts(with: RecoveryStore.magic))
         XCTAssertEqual(store.load().records, [newer])
     }
@@ -1003,6 +1003,68 @@ extension SavingTests {
         try await store.flush(note.id)
         XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "abcde")
         XCTAssertEqual(journaled(), [])
+    }
+
+    func testQuitRejectsRevisionThatOnlyAnOlderOrDamagedJournalCovers() async throws {
+        for damaged in [false, true] {
+            for removesOriginal in [false, true] {
+                let fixture = try TestFixture()
+                let faults = FaultController()
+                let store = try NoteStore(support: fixture.root, clock: fixture.clock,
+                    timing: StoreTiming(saveDebounce: .seconds(3600)), fault: faults.handler)
+                let folder = await store.defaultFolder()
+                try Data("original".utf8).write(to: folder.appendingPathComponent("Existing.txt"))
+                let token = CollectionToken()
+                let discovered = try await store.discover(in: folder, collectionToken: token)
+                let note = try XCTUnwrap(discovered.first)
+                let recovery = await store.recovery
+                _ = await store.submit(makeEdit(note, collectionToken: token, revision: 1, text: "one"))
+                if damaged { try Data("damaged".utf8).write(to: recovery.url(note.id)) }
+
+                faults.failNext(.journal, with: .permissionDenied, count: 20)
+                _ = await store.submit(makeEdit(note, collectionToken: token, revision: 2, text: "two"))
+                if removesOriginal { try FileManager.default.removeItem(at: note.fileURL) }
+                else { try Data("external".utf8).write(to: note.fileURL) }
+
+                do {
+                    try await store.flushForQuit()
+                    XCTFail("Quit accepted text that is not on disk")
+                } catch {}
+                let status = await store.status(note.id)
+                guard case .failed(EditRevision(rawValue: 2), _, journaled: false)? = status else {
+                    return XCTFail("Unexpected status \(String(describing: status))")
+                }
+                let buffer = await store.retainedBuffer(note.id)
+                XCTAssertEqual(buffer?.text, "two")
+            }
+        }
+    }
+
+    func testLowerRevisionAfterUnreplayedDraftIsJournaledBeforeQuit() async throws {
+        let fixture = try TestFixture()
+        let faults = FaultController()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock,
+            timing: StoreTiming(saveDebounce: .seconds(3600)), fault: faults.handler)
+        let folder = await store.defaultFolder()
+        try Data("original".utf8).write(to: folder.appendingPathComponent("Existing.txt"))
+        let token = CollectionToken()
+        let discovered = try await store.discover(in: folder, collectionToken: token)
+        let note = try XCTUnwrap(discovered.first)
+        // A record written for another folder: replay leaves it alone.
+        let recovery = await store.recovery
+        try recovery.write(RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(),
+            originalURL: note.fileURL, folderIdentity: "another folder", baseRevision: note.fileRevision,
+            editRevision: EditRevision(rawValue: 10), text: "earlier draft", createdAt: .distantPast, reason: .saveFailure))
+
+        faults.failNext(.destination, with: .permissionDenied)
+        _ = await store.submit(makeEdit(note, collectionToken: token, revision: 1, text: "new edit"))
+        try await store.flushForQuit()
+        XCTAssertEqual(Set(recovery.load().records.map(\.text)), ["earlier draft", "new edit"])
+
+        // The finished save removes only its own journal.
+        try await store.flush(note.id)
+        XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "new edit")
+        XCTAssertEqual(recovery.load().records.map(\.text), ["earlier draft"])
     }
 
     func testFlushForQuitWritesDeferredJournalWhenSaveFails() async throws {

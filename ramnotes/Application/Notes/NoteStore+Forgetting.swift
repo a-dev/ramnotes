@@ -29,12 +29,17 @@ extension NoteStore {
         var updated = identities
         updated.remove(id)
         try writeIdentities(updated)
-        forget(id, path: location.path)
+        forget(id, path: location.path, discardingRetainedText: true)
     }
 
     /// Clear session state after catalog removal. Journal cleanup errors still permit the removal event.
-    func forget(_ id: NoteID, path: String? = nil) {
-        do { try journals.forget(id) } catch { emit(.failed(id, NoteFailureMapping.operationError(error))) }
+    /// Only Remove from List discards retained text. Other callers drop this session's finished journal
+    /// and keep detached records and unreplayed drafts.
+    func forget(_ id: NoteID, path: String? = nil, discardingRetainedText: Bool = false) {
+        do {
+            if discardingRetainedText { try journals.forget(id) }
+            else { try removeJournal(id, through: EditRevision(rawValue: .max)) }
+        } catch { emit(.failed(id, NoteFailureMapping.operationError(error))) }
         notices.removeAll { $0.recoveryNoteID == id || $0.sourceNoteID == id }
         if let path = path ?? records[id]?.fileURL.path ?? session.knownLocations[id]?.path { bodyCache[path] = nil }
         session.forget(id)
@@ -48,18 +53,15 @@ extension NoteStore {
         emit(.removed(id, collectionToken))
     }
 
-    /// Removes journals for notes the catalog no longer registers. A note with a retained
-    /// recovery record (`trackingRemoved`) keeps its journals: the user may still need them.
-    func pruneUnregisteredJournals() {
+    /// Detaches journals that replay can no longer place: the note is unregistered, and the record
+    /// names neither a folder nor a reserved promotion. Run it after `replayRecovery`, which handles
+    /// the other records.
+    func detachUnregisteredJournals() {
         let registered = registeredNoteIDs()
-        let records = recovery.load().records
-        let retained = Set(records.filter(\.trackingRemoved).map(\.noteID))
-        let stale = Set(records.map(\.noteID)).filter { !registered.contains($0) && !retained.contains($0) }
-        guard !stale.isEmpty else { return }
-        do {
-            for (id, error) in try journals.forget(stale) { emit(.failed(id, NoteFailureMapping.operationError(error))) }
-        } catch {
-            for id in stale { emit(.failed(id, NoteFailureMapping.operationError(error))) }
+        for record in recovery.load().records where !record.trackingRemoved && record.promotionURL == nil
+            && record.folderIdentity == nil && !registered.contains(record.noteID) {
+            do { try journals.detach(record) }
+            catch { emit(.failed(record.noteID, NoteFailureMapping.operationError(error))) }
         }
     }
 }

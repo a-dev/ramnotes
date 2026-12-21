@@ -45,6 +45,13 @@ extension NoteStore {
         session.journaledAt[id] = clock.now()
     }
 
+    /// Moves text out of the note's active slot, so replay cannot write it to the note again.
+    func detachJournal(_ record: RecoveryRecord) throws {
+        session.deferredJournals[record.noteID] = nil
+        session.journalTasks.removeValue(forKey: record.noteID)?.cancel()
+        try journals.detach(record)
+    }
+
     /// Coalesces typing: writes now if the last journal of the note is older than the
     /// debounce, else keeps only the newest record and writes it when the debounce ends.
     func persistTypingJournal(_ record: RecoveryRecord) throws {
@@ -82,7 +89,7 @@ extension NoteStore {
     func removeJournal(_ id: NoteID, through revision: EditRevision) throws {
         session.deferredJournals[id] = nil
         session.journalTasks.removeValue(forKey: id)?.cancel()
-        try journals.remove(id, through: revision)
+        try journals.remove(id, through: revision, session: collectionToken, recordID: session.journalRecords[id]?.id)
     }
 
     func schedule(_ edit: EditSnapshot, delay: Duration) {

@@ -81,21 +81,12 @@ extension NoteStore {
         _ = updated.remember(location)
         // Retain the old binding's text without authorizing replay onto the selected resource.
         if let edit = pending[id] ?? preservedBuffers[id] {
-            var retained = journal(for: edit, url: URL(fileURLWithPath: identities.identity(id)!.path))
-            retained.trackingRemoved = true
-            try persistJournal(retained)
-            try recovery.retain(retained)
-        }
-        for var retained in recovery.load().records where retained.noteID == id && !retained.trackingRemoved {
-            retained.trackingRemoved = true
-            try persistJournal(retained)
-            try recovery.retain(retained)
+            try detachJournal(journal(for: edit, url: URL(fileURLWithPath: identities.identity(id)!.path)))
+        } else if let unreplayed = recovery.active(id) {
+            try detachJournal(unreplayed)
         }
         guard try StorageFiles.fileResourceID(url) == resource else { throw NoteOperationError.conflict }
         try writeIdentities(updated)
-        if let prior = session.journalRecords[id] ?? recovery.load().records.first(where: { $0.noteID == id }) {
-            try? removeJournal(id, through: prior.editRevision)
-        }
         session.journalRecords[id] = nil
         session.saveTasks[id]?.cancel()
         accessFailures[id] = nil

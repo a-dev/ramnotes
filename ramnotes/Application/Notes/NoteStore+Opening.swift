@@ -74,7 +74,6 @@ extension NoteStore {
             return note
         }
         try commitIdentities(result.discovery)
-        pruneUnregisteredJournals()
         bodyCache = result.cache
         progress?(notes)
         try Task.checkCancellation()
@@ -88,6 +87,8 @@ extension NoteStore {
         records = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
         session.knownLocations = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0.fileURL) })
         let diagnostics = operationDiagnostics.map { String(localized: $0) } + replayRecovery() + resumeDefaultFolderChanges()
+        // Replay first: an unregistered note's journal can hold its only unsaved text.
+        detachUnregisteredJournals()
         startObserving()
         return FolderSelection(url: selectedURL, collectionToken: token, notes: Array(records.values), recoveryDiagnostics: diagnostics)
     }

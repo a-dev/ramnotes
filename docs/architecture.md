@@ -53,7 +53,19 @@ AppCoordinator requires a user-selected folder before exposing the collection. N
 
 Removal first commits `CollectionCatalog.forgetting(_:)`, which removes all catalog references to the note.
 Without suspending, `NoteStore.forget` clears session state and publishes removal. Journal cleanup failures trigger an error.
-At startup, the store retries cleanup for unregistered notes and keeps detached records marked `trackingRemoved`.
+Only Remove from List deletes a note's detached records. Trash, and cleanup after Trash is emptied, remove the session's finished journal and keep detached records and unreplayed drafts. A trashed note with pending text stays registered until that text reaches a recovery note.
+
+### Journal ownership
+
+`Recovery/<NoteID>.json` is the active slot. It holds unsaved text that startup replay may write back.
+`Recovery/Retained/<record ID>.json` holds detached text, marked `trackingRemoved`. Replay ignores it.
+Edit revisions restart in each session. They compare only within one session or one replayed record.
+Before a journal write replaces other text in the slot, such as an earlier session's draft or an old `trackingRemoved` record, `RecoveryStore` detaches that text. A finished save removes only its own journal.
+A revision counts as journaled only when the active slot holds that exact revision and text.
+Detaching writes the `Retained/` record before it empties the slot.
+
+Startup replays journals before it cleans up unregistered notes. Discovery can drop a missing note whose journal holds the only copy of its text. Replay promotes that text to a recovery note.
+Startup cleanup then detaches an unregistered note's journal that has no folder identity and no reserved promotion. It never deletes text. All other journals stay in their slots for a later replay.
 
 ### Catalog checkpoints
 
@@ -71,7 +83,7 @@ NoteStore reads, saves, and installs a catalog without suspension. A failed save
 
 Window metadata never determines collection membership. The coordinator prunes it against the store.
 Catalogs and window metadata contain no note bodies. Version-two journals store metadata, a SHA-256 checksum, and UTF-8 text.
-The store reads version-one journals and upgrades them on the next write. It preserves corrupt or unsupported journals.
+The store reads version-one journals and upgrades them on the next write. It preserves corrupt or unsupported journals found on disk. A damaged copy of a journal that the same session wrote does not block newer text.
 Invalid settings load defaults without overwriting the file. Catalog decoding checks IDs, path bindings, operations, and batch sources.
 Recovery presentation reads summaries. Only the store writes journals and recovery links.
 
