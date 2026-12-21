@@ -891,6 +891,19 @@ final class DisplayNameTests: XCTestCase {
         XCTAssertEqual(TypographyNumber.parse("١٨٫٥", locale: Locale(identifier: "ar")), 18.5)
         XCTAssertNil(TypographyNumber.parse("", locale: Locale(identifier: "en_US")))
         XCTAssertNil(TypographyNumber.parse("abc", locale: Locale(identifier: "ar")))
+        // Each separator works in every locale. A partly read value must not pass as a smaller number.
+        for identifier in ["en_US", "de_DE", "es_ES", "pt_BR", "ar", "ar_EG"] {
+            let locale = Locale(identifier: identifier)
+            for text in ["18.5", "18,5", "١٨٫٥"] {
+                XCTAssertEqual(TypographyNumber.parse(text, locale: locale), 18.5, "\(text) in \(identifier)")
+            }
+            for text in ["18.5abc", "18 5", "1.8.5", "1e2", "18pt"] {
+                XCTAssertNil(TypographyNumber.parse(text, locale: locale), "\(text) in \(identifier)")
+            }
+        }
+        // Grouped thousands are outside every field's range, so they must not become small fractions.
+        XCTAssertNil(TypographyNumber.parse("10,000", locale: Locale(identifier: "en_US")))
+        XCTAssertNil(TypographyNumber.parse("10.000", locale: Locale(identifier: "de_DE")))
     }
 
     func testOperationErrorsFormatAllRemainingTypedCases() {
@@ -911,7 +924,13 @@ final class DisplayNameTests: XCTestCase {
     }
 
     func testShortcutRecorderRejectsModifierlessKeyCancelsOnEscapeAndAcceptsChord() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         let recorder = ShortcutRecorder()
+        // Recording anchors a popover to the button, which needs a window as in Settings.
+        window.contentView?.addSubview(recorder)
+        window.orderFront(nil)
         var states: [Bool] = []
         var recorded: [ShortcutChord] = []
         recorder.recordingChanged = { states.append($0) }

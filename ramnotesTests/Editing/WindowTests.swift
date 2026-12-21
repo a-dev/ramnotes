@@ -596,7 +596,7 @@ final class WindowTests: XCTestCase {
 
         XCTAssertEqual(restored.editor.textView.selectedRange(), selection)
         XCTAssertGreaterThan(restored.editor.scrollView.contentView.bounds.origin.y, 0)
-        XCTAssertGreaterThan(restored.editor.textView.font?.pointSize ?? 0, 14)
+        XCTAssertGreaterThan(restored.editor.textView.font?.pointSize ?? 0, AppSettings().fontSize)
         let glyphs = layout.glyphRange(forCharacterRange: selection, actualCharacterRange: nil)
         let selectionRect = layout.boundingRect(forGlyphRange: glyphs, in: restoredContainer)
             .offsetBy(dx: restored.editor.textView.textContainerOrigin.x, dy: restored.editor.textView.textContainerOrigin.y)
@@ -852,7 +852,7 @@ final class WindowTests: XCTestCase {
         XCTAssertFalse(appMenu.validateMenuItem(trash), "A note window without an active storage context cannot delete")
         let view = try XCTUnwrap(menu.item(withTitle: "View")?.submenu)
         let increase = try XCTUnwrap(view.item(withTitle: "Increase Font Size"))
-        let before = note.editor.fontSizeOverride ?? 14
+        let before = note.editor.fontSizeOverride ?? AppSettings().fontSize
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(increase.action), to: increase.target, from: increase))
         XCTAssertEqual(note.editor.fontSizeOverride, before + 1)
         let tint = try XCTUnwrap(view.item(withTitle: "Background Tint")?.submenu?.item(withTitle: "Blue"))
@@ -1243,9 +1243,10 @@ final class WindowTests: XCTestCase {
         let selection = NSRange(location: 1, length: 2)
         first.editor.textView.setSelectedRange(selection)
         let revision = first.editor.state.currentRevision
+        XCTAssertEqual(first.editor.textView.font?.pointSize, 18, "The documented default size")
         first.editor.adjustFontSize(by: 1)
-        XCTAssertEqual(first.editor.textView.font?.pointSize, 15)
-        XCTAssertEqual(second.editor.textView.font?.pointSize, 14)
+        XCTAssertEqual(first.editor.textView.font?.pointSize, 19)
+        XCTAssertEqual(second.editor.textView.font?.pointSize, 18)
         XCTAssertEqual(first.editor.textView.selectedRange(), selection)
         XCTAssertEqual(first.editor.state.currentRevision, revision)
         XCTAssertEqual(first.editor.textView.string, "original")
@@ -1258,10 +1259,10 @@ final class WindowTests: XCTestCase {
         defer { restored.perform(.hide) }
         restored.metadata = loaded.value
         restored.open(prepared.notes[0], focus: false)
-        XCTAssertEqual(restored.windows[prepared.notes[0].id]?.editor.textView.font?.pointSize, 15)
+        XCTAssertEqual(restored.windows[prepared.notes[0].id]?.editor.textView.font?.pointSize, 19)
 
         coordinator.settings.fontSize = 20
-        XCTAssertEqual(first.editor.textView.font?.pointSize, 15)
+        XCTAssertEqual(first.editor.textView.font?.pointSize, 19)
         XCTAssertEqual(second.editor.textView.font?.pointSize, 20)
         first.editor.setFontSize(nil)
         XCTAssertEqual(first.editor.textView.font?.pointSize, 20)
@@ -1279,9 +1280,10 @@ final class WindowTests: XCTestCase {
         let editor = NoteEditorController(note: prepared.notes[0], store: prepared.store)
         let controller = NoteWindowController(editor: editor)
         let window = try XCTUnwrap(controller.window)
-        for (key, modifiers, expected) in [("=", NSEvent.ModifierFlags.command, 15.0),
-                                            ("+", [.command, .shift], 16.0),
-                                            ("-", .command, 15.0), ("0", .command, 14.0)] {
+        let base = AppSettings().fontSize
+        for (key, modifiers, expected) in [("=", NSEvent.ModifierFlags.command, base + 1),
+                                            ("+", [.command, .shift], base + 2),
+                                            ("-", .command, base + 1), ("0", .command, base)] {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
                 modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
                 context: nil, characters: key, charactersIgnoringModifiers: key,
