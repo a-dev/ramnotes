@@ -25,7 +25,7 @@ AFFICHER ET MASQUER
 • Vous pouvez aussi placer le pointeur sur la barre des menus et faire défiler.
 • Le raccourci se change dans les Réglages.
 • Vos notes se rouvrent là où vous en étiez.
-• Affichez RAMnotes dans le Dock, dans la barre des menus, ou dans les deux.
+• Affichez RAMnotes dans le Dock, dans la barre des menus ou dans les deux.
 
 DES NOTES DANS UN PROJET D’IA
 Exemple :

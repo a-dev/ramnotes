@@ -25,7 +25,7 @@ EINBLENDEN UND AUSBLENDEN
 • Oder Sie bewegen den Zeiger auf die Menüleiste und scrollen.
 • Den Kurzbefehl können Sie in den Einstellungen ändern.
 • Ihre Notizen öffnen sich an der Stelle, an der Sie aufgehört haben.
-• Zeige RAMnotes im Dock, in der Menüleiste oder an beiden Orten.
+• RAMnotes erscheint im Dock, in der Menüleiste oder an beiden Stellen.
 
 NOTIZEN IN EINEM KI-PROJEKT
 Ein Beispiel:

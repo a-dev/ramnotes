@@ -41,7 +41,7 @@ open build/DerivedData/Build/Products/Debug/RAMnotes.app
 ```
 
 In Xcode, open `RAMnotes.xcodeproj`. Select My Mac. Press Command-R to run or Command-U to test.
-The app has no Dock icon. Use Quit in Settings or stop it in Xcode.
+To quit, use Quit RAMnotes in Settings, the app menu, or the menu bar icon, or stop the app in Xcode.
 
 | Scheme | Purpose |
 | --- | --- |
