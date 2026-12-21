@@ -187,13 +187,26 @@ final class FolderAccess: Sendable {
         try CatalogPersistence.save(catalog, at: selectionURL)
     }
 
-    @MainActor static func chooseFolder() -> URL? {
+    @MainActor static func chooseFolder(startInDocuments: Bool = false) -> URL? {
         let picker = NSOpenPanel()
         picker.canChooseFiles = false
         picker.canChooseDirectories = true
         picker.allowsMultipleSelection = false
         picker.canCreateDirectories = true
+        if startInDocuments, let account = getpwuid(getuid()) {
+            // The sandbox's Documents URL points inside the app container.
+            picker.directoryURL = URL(fileURLWithPath: String(cString: account.pointee.pw_dir))
+                .appendingPathComponent("Documents", isDirectory: true)
+        }
         picker.prompt = String(localized: "Choose Notes Folder", comment: "Button of the folder panel that selects the default notes folder")
-        return picker.runModal() == .OK ? picker.url : nil
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath()
+        while picker.runModal() == .OK, let url = picker.url {
+            let path = url.resolvingSymlinksInPath().pathComponents
+            if !path.starts(with: home.pathComponents) || !home.pathComponents.contains("Containers") {
+                return url
+            }
+            NSAlert(error: NoteOperationError.permissionDenied).runModal()
+        }
+        return nil
     }
 }

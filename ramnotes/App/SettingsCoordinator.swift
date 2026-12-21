@@ -10,6 +10,7 @@ protocol SettingsHost: AnyObject {
     var defaultFolderBusy: Bool { get }
     var folderStatus: String { get }
     var defaultFolderMissing: Bool { get }
+    func showNotesFolder()
     func chooseFolder()
     func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion?
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult
@@ -245,6 +246,7 @@ final class SettingsCoordinator {
         controller.recorder.recorded = { [weak self] in self?.registerShortcut($0, persist: true) }
         controller.listGlobalRecorder.recorded = { [weak self] in self?.registerListShortcut($0, persist: true) }
         controller.fileFormatChanged = { [weak self] in self?.changeFileFormat($0) }
+        controller.showNotesFolder = { [weak self] in self?.host?.showNotesFolder() }
         controller.chooseFolder = { [weak self] in self?.host?.chooseFolder() }
         controller.loginChanged = { [weak self] enabled in
             guard let self else { return }

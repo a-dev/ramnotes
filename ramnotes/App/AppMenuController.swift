@@ -10,6 +10,7 @@ struct AppMenuCommands {
     var quit: () -> Void
     var searchNotes: () -> Void
     var newNote: () -> Void
+    var showNotesFolder: () -> Void
     var addExistingFiles: () -> Void
     var trashActiveNote: () -> Void
     var toggleList: () -> Void
@@ -96,6 +97,7 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         let fileMenu = NSMenu(title: String(localized: "File", comment: "Top-level menu title"))
         fileMenu.addItem(withTitle: String(localized: "New Note", comment: "File menu item that creates a note"), action: #selector(newNote(_:)), keyEquivalent: "n").target = self
         fileMenu.addItem(withTitle: String(localized: "Add Existing Files…", comment: "File menu item that adds existing text files from disk to the note collection"), action: #selector(addExistingFiles(_:)), keyEquivalent: "").target = self
+        fileMenu.addItem(withTitle: String(localized: "Show Notes Folder in Finder", comment: "Opens the default notes folder in Finder"), action: #selector(showNotesFolder), keyEquivalent: "").target = self
         fileMenu.addItem(withTitle: String(localized: "Close", comment: "File menu item that closes the front window (verb)"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         commandItems[.moveToTrash] = fileMenu.addItem(withTitle: String(localized: "Move to Trash…", comment: "File menu item that moves the active note's file to the Trash. Use the system term for Trash."), action: #selector(trashActiveNote(_:)), keyEquivalent: "")
         commandItems[.moveToTrash]?.target = self
@@ -225,6 +227,7 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
     @objc private func quit(_ sender: Any?) { commands.quit() }
     @objc private func searchNotes(_ sender: Any?) { commands.searchNotes() }
     @objc private func newNote(_ sender: Any?) { commands.newNote() }
+    @objc private func showNotesFolder() { commands.showNotesFolder() }
     @objc private func addExistingFiles(_ sender: Any?) { commands.addExistingFiles() }
     @objc private func trashActiveNote(_ sender: Any?) { commands.trashActiveNote() }
     @objc private func changeFont(_ sender: NSMenuItem) { commands.changeFontSize(sender.tag) }
@@ -247,7 +250,7 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let state = state()
         switch item.action {
-        case #selector(newNote(_:)), #selector(addExistingFiles(_:)): return state.canAddNotes
+        case #selector(showNotesFolder), #selector(newNote(_:)), #selector(addExistingFiles(_:)): return state.canAddNotes
         case #selector(trashActiveNote(_:)):
             item.title = state.selectedListNotes > 1
                 ? String(localized: "Move \(state.selectedListNotes) Notes to Trash…", comment: "File menu: move several selected notes to the Trash") : "Move to Trash…"

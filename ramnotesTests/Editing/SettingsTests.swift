@@ -851,6 +851,7 @@ private final class FormatSettingsHost: SettingsHost {
     var defaultFolderMissing: Bool { false }
     func settingsDidChange(_ settings: AppSettings) {}
     func shortcutMessageChanged(_ message: String) {}
+    func showNotesFolder() {}
     func chooseFolder() {}
     func prepareFormatConversion(to format: NoteFileExtension) async throws -> PreparedFormatConversion? {
         if suspendFirstDiscovery {

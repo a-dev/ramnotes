@@ -64,6 +64,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
     /// Shows Refresh only while macOS waits for the user to approve the login item.
     func showLoginRefresh(_ visible: Bool) { general.showLoginRefresh(visible) }
     var changed: ((AppSettings) -> Void)?
+    var showNotesFolder: (() -> Void)?
     var chooseFolder: (() -> Void)?
     var becameKey: (() -> Void)?
     var loginChanged: ((Bool) -> Void)?
@@ -105,6 +106,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
         }
         general.showFileFormat(settings.defaultNewFileFormat)
         general.fileFormatChanged = { [weak self] in self?.changeFileFormat($0) }
+        general.showNotesFolder = { [weak self] in self?.showNotesFolder?() }
         general.chooseFolder = { [weak self] in self?.chooseFolder?() }
         general.loginChanged = { [weak self] in self?.loginChanged?($0) }
         general.openLoginSettings = { [weak self] in self?.openLoginSettings?() }

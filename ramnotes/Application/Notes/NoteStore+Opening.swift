@@ -9,6 +9,39 @@ struct FolderSelection: Sendable {
 }
 
 extension NoteStore {
+    var needsFolderSetup: Bool {
+        identities.catalog.defaultFolder?.bookmark == nil
+    }
+
+    func hasLegacyNotes() throws -> Bool {
+        try !FolderScanner.candidates(in: folderAccess.defaultURL, check: {}).isEmpty
+    }
+
+    /// Runs before any editors or collection observers are attached.
+    func setUpNotesFolder(_ destination: URL?) throws -> FolderSelection {
+        guard let destination else { throw NoteOperationError.cancelled }
+        guard needsFolderSetup, folder == nil else { throw NoteOperationError.staleLocation }
+        let grant = try folderAccess.acquire(destination)
+        let descriptor = try folderAccess.descriptor(for: grant)
+        guard descriptor.bookmark != nil else { throw NoteOperationError.permissionDenied }
+        let legacy = folderAccess.defaultURL
+        if identities.mapping.isEmpty, try FolderScanner.candidates(in: legacy, check: {}).isEmpty {
+            try checkpointDiskCatalog { $0.defaultFolder = descriptor }
+            return try openSelectedFolder()
+        }
+
+        // Restore pending edits before moving originals through the durable batch workflow.
+        let previous = try openSelectedFolder()
+        let result = try changeDefaultFolder(to: destination, moveExisting: true, from: previous.collectionToken)
+        var diagnostics = previous.recoveryDiagnostics
+        if let error = result.error { diagnostics.append(error.localizedDescription) }
+        for entry in result.batch?.entries ?? [] where entry.state != .moved {
+            diagnostics.append(entry.message ?? entry.sourceURL.path)
+        }
+        return FolderSelection(url: result.folder, collectionToken: result.collectionToken,
+                               notes: Array(records.values), recoveryDiagnostics: diagnostics)
+    }
+
     func currentFolder() -> (url: URL?, collectionToken: CollectionToken) { (folder, collectionToken) }
 
     func openSelectedFolder(progress: (@Sendable ([NoteSnapshot]) -> Void)? = nil) throws -> FolderSelection {

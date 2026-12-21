@@ -18,6 +18,8 @@ The Commands button in the note list opens the app menus. Shift-Command-? opens 
 
 ## Note window
 
+Choose Notes Folderâ€¦ or Return opens the macOS picker in Documents. Select an existing folder or click New Folder to create one. Escape or closing the welcome window quits RAMnotes. The setup prompt mentions moving notes only when the original folder contains notes. Cancelling the picker returns to setup. File > Show Notes Folder in Finder and Settings > General open the current folder.
+
 The header contains New Note, Note list, Trash, Background tint, and font size. A blue folder marks a custom-path note. The edited marker indicates unsaved revisions. Tints and font settings stay outside the text file.
 
 Command-click opens a detected link. Open Link and Option-Command-Return also work when the caret is inside a link. A selection can lie inside one link or contain exactly one whole link. A selection that crosses a link boundary partway does not qualify. Composition and Writing Tools disable activation.
@@ -48,7 +50,7 @@ Move To opens a Save panel with the current filename and folder. Keep the noteâ€
 
 | Page | Controls |
 | --- | --- |
-| General | Default notes folder, default new file format (Markdown or Text), launch at login, and the Debug language selector. |
+| General | Default notes folder, Show Notes Folder in Finder, default new file format (Markdown or Text), launch at login, and the Debug language selector. |
 | Windows | Keep windows on top, hide notes after inactivity, reveal from another active app, global shortcuts, and menu-bar scroll gestures. |
 | Appearance | Note typography. The defaults are 18 pt type and 27 pt line height. |
 | Shortcuts | In-app command shortcuts. A conflict with another command or global shortcut prevents registration. |

@@ -5,6 +5,41 @@ import Darwin
 @testable import ramnotes
 
 final class LocationTests: XCTestCase {
+    func testFolderSetupCancellationAndRelaunch() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        do {
+            _ = try await store.setUpNotesFolder(nil)
+            XCTFail("Cancelled setup opened a folder")
+        } catch NoteOperationError.cancelled {}
+        let pending = await store.needsFolderSetup
+        XCTAssertTrue(pending)
+        let destination = fixture.root.appendingPathComponent("Chosen", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let selection = try await store.setUpNotesFolder(destination)
+        let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+        XCTAssertEqual(note.fileURL.deletingLastPathComponent().path, destination.path)
+        let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let needsSetup = await restarted.needsFolderSetup
+        XCTAssertFalse(needsSetup)
+        let reopened = try await restarted.openSelectedFolder()
+        XCTAssertEqual(reopened.notes.first?.id, note.id)
+    }
+
+    func testFolderSetupMigratesLegacyNotesWithoutOverwritingFiles() async throws {
+        let fixture = try TestFixture()
+        let (_, note, destination) = try await setup(fixture)
+        let existing = destination.appendingPathComponent(note.fileURL.lastPathComponent)
+        try Data("existing".utf8).write(to: existing)
+        let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selected = try await restarted.setUpNotesFolder(destination)
+        let moved = try XCTUnwrap(selected.notes.first { $0.id == note.id })
+        XCTAssertEqual(moved.fileURL.deletingLastPathComponent().path, destination.path)
+        XCTAssertEqual(try Data(contentsOf: moved.fileURL), Data("retained content".utf8))
+        XCTAssertEqual(try Data(contentsOf: existing), Data("existing".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.fileURL.path))
+    }
+
     func testRegisterFilePreservesOriginalAndIdentityAcrossRestart() async throws {
         let fixture = try TestFixture()
         let external = fixture.root.appendingPathComponent("external.txt")

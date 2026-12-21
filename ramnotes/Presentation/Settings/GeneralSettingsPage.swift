@@ -22,6 +22,7 @@ final class GeneralSettingsPage {
     private var folderBusy = false
     private(set) var view: NSView!
 
+    var showNotesFolder: (() -> Void)?
     var chooseFolder: (() -> Void)?
     var loginChanged: ((Bool) -> Void)?
     var openLoginSettings: (() -> Void)?
@@ -37,6 +38,7 @@ final class GeneralSettingsPage {
         login.target = self; login.action = #selector(changeLogin)
         layout.wraps(login)
         let folderButtons = NSStackView(views: [ActionButton(String(localized: "Choose Default Folder…", comment: "Settings button that opens a folder chooser")) { [weak self] in self?.chooseFolder?() }])
+        folderButtons.addArrangedSubview(ActionButton(String(localized: "Show Notes Folder in Finder", comment: "Opens the default notes folder in Finder")) { [weak self] in self?.showNotesFolder?() })
         folderActions = folderButtons.arrangedSubviews.compactMap { $0 as? NSButton }
         layout.adaptive(folderButtons)
         folderProgress.style = .spinning
