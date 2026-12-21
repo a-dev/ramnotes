@@ -23,6 +23,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     /// Sends `outbox` to the store one call at a time. Await it to wait for a flush.
     private var delivery: Task<Void, Never>?
     private var outbox: [Delivery] = []
+    /// The last delivery started or continued a composition, so the store still waits for its end.
+    private var composing = false
     /// Store calls not sent yet. Holds at most one edit between writing-state changes.
     var queuedDeliveryCount: Int { outbox.count }
     private var lastCapturedText: String
@@ -211,6 +213,9 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     }
 
     private func enqueue(_ item: Delivery) {
+        switch item {
+        case let .edit(_, active), let .writing(active): composing = active
+        }
         if case .edit = item, case .edit = outbox.last {
             outbox[outbox.count - 1] = item
         }
@@ -250,7 +255,12 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         // Read once. Each NSTextView.string read copies all the text.
         let text = textView.string
         let changed = text != lastCapturedText
-        guard changed || state.hasUnsavedEdits else { return }
+        let active = textView.hasMarkedText() || textView.isWritingToolsActive
+        guard changed || state.hasUnsavedEdits else {
+            // Autosave can store the marked text. Accepting it then changes nothing, but still ends the composition.
+            if composing, !active { enqueue(.writing(false)) }
+            return
+        }
         let revision = changed ? state.edited() : state.currentRevision
         lastCapturedText = text
         if changed {
@@ -265,7 +275,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         }
         let edit = EditSnapshot(id: note.id, collectionToken: note.collectionToken,
             revision: revision, baseRevision: note.fileRevision, text: text, locationRevision: note.locationRevision)
-        enqueue(.edit(edit, composing: textView.hasMarkedText() || textView.isWritingToolsActive))
+        enqueue(.edit(edit, composing: active))
     }
 
     func receive(_ status: StorageSaveStatus) {
@@ -299,7 +309,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
               updated.locationRevision.rawValue > note.locationRevision.rawValue else { return false }
         let revision = max(state.currentRevision, updated.editRevision)
         state = NoteSaveState(savedRevision: revision)
-        outbox.removeAll()
+        // A dropped delivery can hold the end of a composition.
+        if !outbox.isEmpty { outbox = [.writing(false)] }
         deferredReload = nil
         textView.unmarkText()
         textView.string = updated.text
@@ -480,10 +491,11 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     func retainForExternalTrash() async throws {
         let lock = beginEditingLock()
         defer { endEditingLock(lock) }
-        await delivery?.value
         // Composition can own text that has never produced a delivery. Capture it
         // directly; neither saving nor ending composition is required for retention.
         repeat {
+            // Retention ends the composition in the store, so no earlier delivery may land after it.
+            while let delivery { await delivery.value }
             let text = textView.string
             if text != lastCapturedText {
                 _ = state.edited()
@@ -493,7 +505,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
                 revision: state.currentRevision, baseRevision: note.fileRevision,
                 text: text, locationRevision: note.locationRevision)
             try await store.retainForExternalTrash(edit)
-            if textView.string == text { return }
+            if textView.string == text, delivery == nil { return }
         } while true
     }
 

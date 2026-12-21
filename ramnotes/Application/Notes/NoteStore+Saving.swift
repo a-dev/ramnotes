@@ -58,10 +58,11 @@ extension NoteStore {
         let id = record.noteID
         let gap = timing.journalDebounce.timeInterval
         let elapsed = session.journaledAt[id].map { clock.now().timeIntervalSince($0) } ?? .infinity
-        guard gap > 0, elapsed < gap else { return try persistJournal(record) }
+        // A clock that moved back gives a negative time and would defer the journal without limit.
+        guard gap > 0, (0..<gap).contains(elapsed) else { return try persistJournal(record) }
         session.deferredJournals[id] = record
         guard session.journalTasks[id] == nil else { return }
-        let delay = Duration.seconds(max(gap - elapsed, 0))
+        let delay = Duration.seconds(gap - elapsed)
         session.journalTasks[id] = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
             await self?.flushDeferredJournal(id, timerFired: true)
@@ -70,7 +71,11 @@ extension NoteStore {
 
     /// Writes the deferred journal of the note, if any. A failure shows as an unjournaled save failure.
     func flushDeferredJournal(_ id: NoteID, timerFired: Bool = false) {
-        if timerFired { session.journalTasks[id] = nil }
+        if timerFired {
+            // A direct write can cancel this timer after its sleep ends. The entry then belongs to a newer timer.
+            guard !Task.isCancelled else { return }
+            session.journalTasks[id] = nil
+        }
         guard let record = session.deferredJournals[id] else { return }
         do { try persistJournal(record) }
         catch { setStatus(id, .failed(record.editRevision, NoteFailureMapping.operationError(error), journaled: false)) }
@@ -134,7 +139,7 @@ extension NoteStore {
             session.journalRecords[edit.id] = record
             do { try persistJournal(record); journaled = true }
             catch { setStatus(edit.id, .failed(edit.revision, NoteFailureMapping.operationError(error), journaled: false)) }
-            guard let folder else { throw NoteOperationError.unavailable }
+            guard let folder, identities.identity(edit.id)?.availability != .trashed else { throw NoteOperationError.unavailable }
             if note.fileURL.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
                 _ = try customLocations(defaultURL: folder, only: edit.id)
                 guard identities.identity(edit.id)?.availability != .trashed else { throw NoteOperationError.unavailable }
@@ -143,6 +148,10 @@ extension NoteStore {
             // Autosave checks only its own file. If that file is missing or replaced, reconcile
             // to tell a rename from a replacement.
             let expected = identities.identity(edit.id)
+            if expected == nil, !session.writing.contains(edit.id) {
+                // The scan dropped this note, so a file at its old path is not its file.
+                return promote(edit, original: note.fileURL, missing: true)
+            }
             guard (try? StorageFiles.linkCount(note.fileURL)) ?? 1 <= 1 else { throw NoteOperationError.unavailable }
             let resource = try? StorageFiles.fileResourceID(note.fileURL)
             if expected?.resource != resource,
@@ -150,7 +159,13 @@ extension NoteStore {
                 let discovery = try discoverIdentities(in: folder)
                 guard discovery.folderIdentity == activeFolderIdentity else { throw NoteOperationError.unavailable }
                 guard let target = discovery.mapping.first(where: { $0.id == edit.id }) else {
-                    guard StorageFiles.isMissing(note.fileURL) else { throw NoteOperationError.unavailable }
+                    guard StorageFiles.isMissing(note.fileURL), !session.writing.contains(edit.id) else { throw NoteOperationError.unavailable }
+                    // The bookmark can find the file in Trash or another folder. Reconcile then keeps the note and its text.
+                    _ = try customLocations(defaultURL: folder, only: edit.id)
+                    if let followed = identities.identity(edit.id), followed.path != note.fileURL.path {
+                        externalEvent(collectionToken: collectionToken)
+                        throw NoteOperationError.unavailable
+                    }
                     return promote(edit, original: note.fileURL, missing: true)
                 }
                 // Accept an external rename only through a newly published location.
@@ -161,7 +176,7 @@ extension NoteStore {
                     var updated = identities
                     _ = updated.remember(target)
                     try writeIdentities(updated)
-                    emit(.changed(note))
+                    publishLocation(note)
                 }
             }
             if expected?.resource != resource,
@@ -173,13 +188,9 @@ extension NoteStore {
                 note = NoteSnapshot(id: edit.id, collectionToken: collectionToken, fileURL: URL(fileURLWithPath: current.path),
                     fileRevision: note.fileRevision, text: note.text, availability: .available,
                     editRevision: note.editRevision, locationRevision: current.revision, createdAt: note.createdAt)
-                if note.fileURL.path != expected?.path { emit(.changed(note)) }
+                if note.fileURL.path != expected?.path { publishLocation(note) }
             }
-            if StorageFiles.isMissing(note.fileURL) {
-                if expected?.access != nil { throw NoteOperationError.unavailable }
-                return promote(edit, original: note.fileURL, missing: true)
-            }
-            guard note.availability == .available else { throw (accessFailures[edit.id] ?? note.accessFailure).map(NoteOperationError.accessFailure) ?? .unavailable }
+            // The record has the new location, so reconcile sees no move and cannot rebind this edit later.
             let currentEdit = EditSnapshot(id: edit.id, collectionToken: edit.collectionToken, revision: edit.revision,
                 baseRevision: edit.baseRevision, text: edit.text, locationRevision: note.locationRevision)
             if currentEdit.locationRevision != edit.locationRevision {
@@ -188,6 +199,11 @@ extension NoteStore {
                 session.journalRecords[edit.id] = relocatedJournal
                 try persistJournal(relocatedJournal)
             }
+            if StorageFiles.isMissing(note.fileURL) {
+                if expected?.access != nil || session.writing.contains(edit.id) { throw NoteOperationError.unavailable }
+                return promote(edit, original: note.fileURL, missing: true)
+            }
+            guard note.availability == .available else { throw (accessFailures[edit.id] ?? note.accessFailure).map(NoteOperationError.accessFailure) ?? .unavailable }
             try fault(.beforeReplacement)
             if note.fileURL.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
                 try rememberIdentity(note)
@@ -210,16 +226,7 @@ extension NoteStore {
             }
             // Use the bytes verified inside our write. A later read could already hold
             // another app's version.
-            var snapshot = NoteSnapshot(id: edit.id, collectionToken: collectionToken, fileURL: note.fileURL,
-                                        fileRevision: saved.revision, text: saved.text, availability: .available, editRevision: edit.revision, locationRevision: note.locationRevision,
-                                        createdAt: saved.stamp?.created ?? StorageFiles.creationDate(note.fileURL))
-            snapshot.fileObservation = .ownWrite
-            records[edit.id] = snapshot
-            if note.fileURL.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
-                try? rememberIdentity(snapshot, deferred: true)
-            }
-            // Cache our own write, so the next reconcile doesn't re-read it.
-            bodyCache[note.fileURL.path] = saved.stamp.map { CachedBody(stamp: $0, text: saved.text, revision: saved.revision) }
+            let snapshot = adoptWrite(saved, of: note, editRevision: edit.revision)
             edits.completeSaved(edit, fileRevision: saved.revision, session: &session)
             setStatus(edit.id, .saved(edit.revision))
             emit(.saved(snapshot))
@@ -245,6 +252,29 @@ extension NoteStore {
         }
     }
 
+    /// Installs a location found during a save. Without the record, a failed save would leave the old path in use.
+    private func publishLocation(_ note: NoteSnapshot) {
+        records[note.id] = note
+        session.knownLocations[note.id] = note.fileURL
+        emit(.changed(note))
+    }
+
+    /// Installs the bytes that `replace` wrote and verified for `note`.
+    func adoptWrite(_ written: (text: String, revision: FileRevision, stamp: StorageFiles.Stamp?), of note: NoteSnapshot,
+                    editRevision: EditRevision) -> NoteSnapshot {
+        var snapshot = NoteSnapshot(id: note.id, collectionToken: collectionToken, fileURL: note.fileURL,
+            fileRevision: written.revision, text: written.text, availability: .available, editRevision: editRevision,
+            locationRevision: note.locationRevision, createdAt: written.stamp?.created ?? StorageFiles.creationDate(note.fileURL))
+        snapshot.fileObservation = .ownWrite
+        records[note.id] = snapshot
+        if note.fileURL.deletingLastPathComponent().standardizedFileURL == folder?.standardizedFileURL {
+            try? rememberIdentity(snapshot, deferred: true)
+        }
+        // Cache our own write, so the next reconcile doesn't re-read it.
+        bodyCache[note.fileURL.path] = written.stamp.map { CachedBody(stamp: $0, text: written.text, revision: written.revision) }
+        return snapshot
+    }
+
     /// Limit retry delays. Permission failures wait for user action.
     private func retryOrStop(_ edit: EditSnapshot, failure: NoteOperationError) {
         if failure.shouldRetrySave {
@@ -258,7 +288,7 @@ extension NoteStore {
         }
     }
 
-    private func replace(_ edit: EditSnapshot, at url: URL) throws -> (text: String, revision: FileRevision, stamp: StorageFiles.Stamp?) {
+    func replace(_ edit: EditSnapshot, at url: URL) throws -> (text: String, revision: FileRevision, stamp: StorageFiles.Stamp?) {
         // Naming our presenter stops coordination messages for our own write. FSEvents still
         // reports it, and externalEvent filters it out by stamp.
         let expectedResource = identities.identity(edit.id)?.resource
@@ -302,7 +332,7 @@ extension NoteStore {
                 let revision = FileRevision(fingerprint: StorageFiles.digest(data), modifiedAt: values.contentModificationDate ?? .distantPast)
                 let text = String(decoding: body, as: UTF8.self)
                 if isCustom {
-                    session.lastWritten[edit.id] = revision
+                    session.recordWrite(edit, fileRevision: revision)
                     try checkpointSavedIdentity(NoteSnapshot(id: edit.id, collectionToken: edit.collectionToken,
                         fileURL: safeURL, fileRevision: revision, text: text, availability: .available,
                         editRevision: edit.revision, locationRevision: edit.locationRevision))
@@ -316,11 +346,14 @@ extension NoteStore {
     }
 
     func validateLocation(_ edit: EditSnapshot) throws {
-        guard identities.identity(edit.id)?.availability != .trashed else { throw NoteOperationError.unavailable }
+        // Composed text stays pending and journaled until the composition ends, even if its file
+        // was trashed or deleted. `save` never writes a trashed file.
+        let writing = session.writing.contains(edit.id)
+        guard writing || identities.identity(edit.id)?.availability != .trashed else { throw NoteOperationError.unavailable }
         let recovered = (session.completions[edit.id]?.result).map { if case .recovered = $0 { true } else { false } } ?? false
         guard RetainedEditPolicy.acceptsLocation(current: identities.identity(edit.id)?.revision,
             requested: edit.locationRevision, hasKnownLocation: session.knownLocations[edit.id] != nil,
-            recovered: recovered) else { throw NoteOperationError.staleLocation }
+            retained: recovered || writing || pending[edit.id] != nil) else { throw NoteOperationError.staleLocation }
     }
 
     func retry(_ id: NoteID) -> SaveResult {

@@ -326,6 +326,124 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: prepared.note.fileURL, encoding: .utf8), "external")
     }
 
+    /// One conflict on `Existing.txt`. Returns the recovery note that holds "local 1".
+    private func makeConflict() async throws -> (PreparedNote, NoteSnapshot) {
+        let prepared = try await makeNote(timing: StoreTiming(saveDebounce: .seconds(3600)))
+        try Data("external".utf8).write(to: prepared.note.fileURL)
+        guard case .recovered = await prepared.store.save(sourceEdit(prepared, 1)) else { throw CancellationError() }
+        let notices = await prepared.store.recoveryNotices()
+        let recovery = await prepared.store.records[try XCTUnwrap(notices.first).recoveryNoteID]
+        return (prepared, try XCTUnwrap(recovery))
+    }
+
+    private func sourceEdit(_ prepared: PreparedNote, _ revision: UInt64) -> EditSnapshot {
+        makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: revision, text: "local \(revision)")
+    }
+
+    private func recoveryTexts(_ prepared: PreparedNote) throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(at: prepared.folder, includingPropertiesForKeys: nil)
+            .filter { $0 != prepared.note.fileURL && $0.lastPathComponent != "Existing.txt" }
+            .map { try String(contentsOf: $0, encoding: .utf8) })
+    }
+
+    func testOpenRecoveryNoteReloadsSourceUpdatesAndKeepsItsOwnFirstEdits() async throws {
+        let (prepared, recovery) = try await makeConflict()
+        let store = prepared.store
+        var events = await store.events().makeAsyncIterator()
+        for revision in 2...3 as ClosedRange<UInt64> { _ = await store.save(sourceEdit(prepared, revision)) }
+        let event = try await nextEvent(from: &events) {
+            if case let .changed(note) = $0 { return note.id == recovery.id && note.text == "local 3" }
+            return false
+        }
+        guard case let .changed(reloaded) = event else { return XCTFail("Expected a reload") }
+        XCTAssertEqual(reloaded.editRevision, recovery.editRevision, "An open editor numbers its edits from here.")
+
+        let own = makeEdit(reloaded, collectionToken: prepared.collectionToken, revision: 1, text: "local 3 and mine")
+        _ = await store.submit(own)
+        try await store.flush(recovery.id)
+        XCTAssertEqual(try String(contentsOf: recovery.fileURL, encoding: .utf8), "local 3 and mine")
+
+        _ = await store.save(sourceEdit(prepared, 4))
+        XCTAssertEqual(try recoveryTexts(prepared), ["local 3 and mine", "local 4"])
+    }
+
+    func testRecoveryEditorWithEarlierTextConflictsInsteadOfReplacingSourceUpdate() async throws {
+        let (prepared, recovery) = try await makeConflict()
+        _ = await prepared.store.save(sourceEdit(prepared, 2))
+        let own = makeEdit(recovery, collectionToken: prepared.collectionToken, revision: 1, text: "local 1 and mine")
+        guard case .recovered = await prepared.store.save(own) else { return XCTFail("Expected a separate recovery note") }
+        XCTAssertEqual(try recoveryTexts(prepared), ["local 2", "local 1 and mine"])
+    }
+
+    func testChangedOrComposingRecoveryNoteIsNotReused() async throws {
+        enum Change: CaseIterable { case external, composing, renamed }
+        for change in Change.allCases {
+            let (prepared, recovery) = try await makeConflict()
+            let store = prepared.store
+            var kept = "local 1"
+            switch change {
+            case .external:
+                kept = "edited elsewhere"
+                try Data(kept.utf8).write(to: recovery.fileURL)
+                try await store.reconcile(collectionToken: prepared.collectionToken)
+            case .composing:
+                try await store.setWriting(true, for: recovery.id)
+            case .renamed:
+                try FileManager.default.moveItem(at: recovery.fileURL, to: prepared.folder.appendingPathComponent("Renamed.txt"))
+                try await store.reconcile(collectionToken: prepared.collectionToken)
+            }
+            guard case .recovered = await store.save(sourceEdit(prepared, 2)) else { return XCTFail("\(change)") }
+            XCTAssertEqual(try recoveryTexts(prepared), [kept, "local 2"], "\(change)")
+        }
+    }
+
+    func testFailedSaveAfterExternalRenameKeepsNewLocation() async throws {
+        let faults = FaultController()
+        let prepared = try await makeNote(timing: StoreTiming(saveDebounce: .seconds(3600)), fault: faults.handler)
+        let store = prepared.store, id = prepared.note.id
+        let renamed = prepared.folder.appendingPathComponent("Renamed.txt")
+        try FileManager.default.moveItem(at: prepared.note.fileURL, to: renamed)
+        faults.failNext(.beforeReplacement, with: .permissionDenied)
+        guard case .failed(.permissionDenied) = await store.save(makeEdit(prepared.note, collectionToken: prepared.collectionToken,
+            revision: 1, text: "edited")) else { return XCTFail("Expected the injected failure") }
+        let record = await store.records[id]
+        XCTAssertEqual(record?.fileURL.lastPathComponent, "Renamed.txt")
+        let revision = await store.identities.identity(id)?.revision
+        XCTAssertEqual(record?.locationRevision, revision)
+
+        try await store.reconcile(collectionToken: prepared.collectionToken)
+        try await store.flush(id)
+        XCTAssertEqual(try String(contentsOf: renamed, encoding: .utf8), "edited")
+    }
+
+    func testEditAfterFailedCustomCheckpointIsNotAConflict() async throws {
+        let fixture = try TestFixture()
+        let failing = BodyReads()
+        let hooks = FolderAccessHooks(bookmark: { url in
+            if failing.fails, url.lastPathComponent == "Custom.txt" { throw NoteOperationError.permissionDenied }
+            return Data(url.path.utf8)
+        }, resolve: { (URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)), false) }, start: { _ in true }, stop: { _ in })
+        let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)), folderAccessHooks: hooks)
+        let folder = await store.defaultFolder()
+        let token = CollectionToken()
+        _ = try await store.discover(in: folder, collectionToken: token)
+        let outside = fixture.root.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let url = outside.appendingPathComponent("Custom.txt")
+        try Data("original".utf8).write(to: url)
+        let note = try await store.registerFile(url, collectionToken: token)
+        failing.fail(with: .permissionDenied)
+        guard case .failed = await store.save(makeEdit(note, collectionToken: token, revision: 1, text: "one")) else {
+            return XCTFail("The checkpoint must fail")
+        }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "one", "The bytes were written before the checkpoint.")
+        failing.succeed()
+        guard case .saved = await store.save(makeEdit(note, collectionToken: token, revision: 2, text: "two")) else {
+            return XCTFail("Our own earlier bytes are not a conflict")
+        }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "two")
+    }
+
     func testTargetReadFailureRetainsJournalAndNeverOverwrites() async throws {
         for failure in [NoteOperationError.permissionDenied, .unavailable] {
             let fixture = try TestFixture()
@@ -866,6 +984,8 @@ final class BodyReads: @unchecked Sendable {
     private var values: [URL] = []
     private var failure: NoteOperationError?
     func fail(with error: NoteOperationError) { lock.withLock { failure = error } }
+    func succeed() { lock.withLock { failure = nil } }
+    var fails: Bool { lock.withLock { failure != nil } }
     var urls: [URL] { lock.withLock { values } }
     func reset() { lock.withLock { values.removeAll() } }
     @Sendable func read(_ url: URL) throws -> Data {
@@ -1003,6 +1123,34 @@ extension SavingTests {
         try await store.flush(note.id)
         XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "abcde")
         XCTAssertEqual(journaled(), [])
+    }
+
+    func testTypingJournalSurvivesBackwardClockAndCancelledTimer() async throws {
+        let fixture = try TestFixture()
+        let clock = ManualClock()
+        let store = try NoteStore(support: fixture.root, clock: clock,
+            timing: StoreTiming(saveDebounce: .seconds(3600), journalDebounce: .seconds(3600)))
+        let folder = await store.defaultFolder()
+        try Data("original".utf8).write(to: folder.appendingPathComponent("Existing.txt"))
+        let token = CollectionToken()
+        let discovered = try await store.discover(in: folder, collectionToken: token)
+        let note = try XCTUnwrap(discovered.first)
+        let recovery = await store.recovery
+        _ = await store.submit(makeEdit(note, collectionToken: token, revision: 1, text: "a"))
+        clock.advance(-86_400)
+        _ = await store.submit(makeEdit(note, collectionToken: token, revision: 2, text: "ab"))
+        XCTAssertEqual(recovery.load().records.map(\.text), ["ab"], "A clock that moved back must not defer the journal.")
+
+        _ = await store.submit(makeEdit(note, collectionToken: token, revision: 3, text: "abc"))
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await store.flushDeferredJournal(note.id, timerFired: true)
+        }.value
+        let timer = await store.session.journalTasks[note.id]
+        XCTAssertNotNil(timer, "A cancelled timer must not drop the timer that replaced it.")
+        XCTAssertEqual(recovery.load().records.map(\.text), ["ab"])
+        try await store.flush(note.id)
+        XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "abc")
     }
 
     func testQuitRejectsRevisionThatOnlyAnOlderOrDamagedJournalCovers() async throws {

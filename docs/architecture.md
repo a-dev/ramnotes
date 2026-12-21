@@ -73,7 +73,7 @@ NoteStore reads, saves, and installs a catalog without suspension. A failed save
 
 | Path | Starts from | Failure semantics |
 | --- | --- | --- |
-| `writeIdentities` | `collection.json`, with the given map's notes. Dropped notes go through `forgetting` | Installs and clears `identitiesDirty` only after the save. |
+| `writeIdentities` | `collection.json`, with the given map's notes. Dropped notes go through `forgetting`. A note that vanished from disk keeps the notice of its registered recovery note. Remove from List and Trash in RAMnotes drop the notice too, also when the first catalog write fails | Installs and clears `identitiesDirty` only after the save. |
 | `checkpointSavedIdentity` | In-memory map | Keeps the verified identity in memory and marks it dirty before bookmarking, then calls `writeIdentities`. A later failure keeps the newer identity for the next checkpoint. |
 | `checkpointDiskCatalog` (`persistLocationOperation`, `forgetRecoveryNotices`) | `collection.json`, with the in-memory notes, so deferred identities are written | Installs only after the save. `identitiesDirty` is unchanged. |
 | `checkpointMemoryCatalog` (`persistDefaultBatch`, promotion links, fixture links) | In-memory map | Installs only after the save. |
@@ -143,7 +143,13 @@ A failed catalog checkpoint retains the pending edit and journal. Default-folder
 Recovery promotion records its destination and identity before creation.
 It verifies the file, records adoption, and commits the catalog link before journal cleanup.
 Retries reuse completed work only for the same revision and text. Newer text receives a new promotion identity.
-Later edits on the same conflicting base can update the recovery note. Verify that save before clearing the source journal. A changed base, missing original, or independent recovery edit ends reuse. Restart also clears this session state.
+Later edits on the same conflicting base can update the recovery note. Verify that write before clearing the source journal.
+The update acts like an external change of the recovery note: it takes no edit revision, and an open clean editor reloads. An editor that still holds the previous text conflicts and gets its own recovery note.
+A changed base, a missing original, or a recovery note that was edited, moved, or changed on disk ends reuse. So does pending text or composition in the recovery note. Restart also clears this session state.
+A retry that finds a finished catalog link publishes the same events as the first attempt.
+Composed text stays pending and journaled until the composition ends, even if its file was deleted or trashed. Promotion waits for that end. The end always clears the store's composition entry, so it cannot block a later flush.
+If a scan drops the registration of a note with pending text, for example after a symlink or a second hard link in the folder replaces it, the text moves to a recovery note.
+A note with a hard link outside its folder stays registered, but saves fail as unavailable because an atomic replacement would split the link. Its text stays journaled and exportable.
 Verified relocation updates the journal's original URL and identity without changing an existing recovery reservation.
 
 See [Editing and saving](SPEC.md#editing-and-saving) for recovery options and the limits of crash recovery.
@@ -193,8 +199,9 @@ Storage checks pending edits, collection identity, location operations, file ide
 A failed catalog write after successful Trash leaves a dirty catalog for retry.
 
 External Trash publishes a tracked `.trashed` state without reading the file body.
+Pending text moves to a recovery note first. A note in Trash stays registered, so this publishes no `.removed` event. Startup does the same for the journal of a note already in Trash.
 Before disposal, a dirty or composing editor drains deliveries and submits its latest buffer through `retainForExternalTrash`.
-Recovery durably detaches that buffer without writing to Trash. Changed composition requires another acknowledgement.
+Recovery durably detaches that buffer without writing to Trash, then releases the pending edit and composition. It makes no second copy of text that a recovery note already holds. Changed composition requires another acknowledgement.
 The editor closes only after it releases the retained buffer safely. Closing clears open state and preserves window metadata.
 
 Drag export uses `NSFilePromiseProvider` with current editor text.

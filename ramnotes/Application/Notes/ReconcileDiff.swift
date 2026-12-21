@@ -61,7 +61,8 @@ struct ReconcileDiff {
         for (id, old) in previous {
             let disk = found[id]
             if let disk, disk.availability == .trashed {
-                if let edit = edits.pending[id] { effects.append(.retainTrashed(edit, old: old, disk: disk)) }
+                // A composition still owns its text. The editor retains it, or `finishWriting` returns here.
+                if let edit = edits.pending[id], !session.writing.contains(id) { effects.append(.retainTrashed(edit, old: old, disk: disk)) }
                 else { effects.append(.publish(disk)) }
             } else if session.writing.contains(id) {
                 if let disk, Self.moved(disk, from: old) {

@@ -75,6 +75,8 @@ actor NoteStore {
     /// The map in memory is newer than collection.json. A deferred write is pending or failed.
     private(set) var identitiesDirty = false
     private var identityWrite: Task<Void, Never>?
+    /// Notes the user removed while the catalog could not be written. The next write forgets them completely.
+    var unwrittenRemovals: Set<NoteID> = []
 
     init(support: URL, clock: any Clock = SystemClock(), timing: StoreTiming = StoreTiming(), fault: @escaping StorageFault = { _ in }, trashService: TrashService = TrashService(), folderAccessHooks: FolderAccessHooks = FolderAccessHooks(), readBody: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }, filenameGenerator: NoteFilenameGenerator? = nil, writeBody: @escaping @Sendable (Data, URL) throws -> Void = { try StorageFiles.atomic($0, at: $1) }) throws {
         self.writeBody = writeBody
@@ -173,7 +175,7 @@ actor NoteStore {
         var dropped: [(id: NoteID, path: String)] = []
         for location in identities.mapping where location.availability == .trashed && !found.contains(location.id) {
             // Reconcile still has to move this text to a recovery note. Drop the note after that.
-            guard pending[location.id] == nil else { continue }
+            guard pending[location.id] == nil, !session.writing.contains(location.id) else { continue }
             if StorageFiles.isMissing(URL(fileURLWithPath: location.path)) {
                 updated.remove(location.id)
                 dropped.append((location.id, location.path))
@@ -195,7 +197,7 @@ actor NoteStore {
         _ = updated.set(mapping, parentResource: discovery.folderIdentity)
         guard updated.catalog.notes != identities.catalog.notes || identitiesDirty else { return }
         try writeIdentities(updated)
-        for note in dropped { forget(note.id, path: note.path) }
+        for note in dropped { forget(note.id, path: note.path, keepingNotice: true) }
     }
 
     func scan(in folder: URL, collectionToken: CollectionToken, commit: Bool = true,
@@ -264,16 +266,19 @@ actor NoteStore {
     }
 
     /// Installs `updated` only after it is on disk. A failed write keeps the old map.
-    func writeIdentities(_ updated: IdentityMap) throws {
+    /// A note that only vanished from disk keeps the notice of its recovery note. `removedByUser` keeps nothing.
+    func writeIdentities(_ updated: IdentityMap, removedByUser: Set<NoteID> = []) throws {
         let url = support.appendingPathComponent("collection.json")
         let disk = try CatalogPersistence.load(at: url)
         // A note dropped from the map is forgotten everywhere in the catalog, not only in `notes`.
         let dropped = Set(disk.notes.keys).subtracting(updated.catalog.notes.keys)
-        var catalog = disk.forgetting(dropped)
+        let removed = removedByUser.union(unwrittenRemovals)
+        var catalog = disk.forgetting(dropped.union(removed), keepingNoticesOf: dropped.subtracting(removed))
         catalog.notes = updated.catalog.notes
         try CatalogPersistence.save(catalog, at: url)
         identities = IdentityMap(catalog: catalog)
         identitiesDirty = false
+        unwrittenRemovals.removeAll()
     }
 
     func installCatalog(_ catalog: CollectionCatalog) {
@@ -328,17 +333,19 @@ actor NoteStore {
         guard let record = records[id] else { throw NoteOperationError.unavailable }
         var url = record.fileURL
         var failure = defaultAccessFailure
+        var trashed = false
         if let folder, url.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
             _ = try customLocations(defaultURL: folder, only: id)
             if let location = identities.identity(id) {
                 url = URL(fileURLWithPath: location.path)
                 failure = location.availability == .available ? nil : accessFailures[id].map(NoteOperationError.accessFailure) ?? .unavailable
+                trashed = location.availability == .trashed
             }
         }
         var current: NoteSnapshot
         if let failure {
             current = NoteSnapshot(id: id, collectionToken: collectionToken, fileURL: url, fileRevision: nil, text: "",
-                availability: StorageFiles.isMissing(url) ? .missingOriginal : .unavailable(reason: failure.localizedDescription), locationRevision: identities.identity(id)?.revision ?? LocationRevision())
+                availability: StorageFiles.isMissing(url) ? .missingOriginal : trashed ? .trashed : .unavailable(reason: failure.localizedDescription), locationRevision: identities.identity(id)?.revision ?? LocationRevision())
         } else { current = snapshot(id: id, url: url, collectionToken: collectionToken) }
         requestDownloadIfEvicted(current)
         current.accessFailure = accessFailures[id] ?? current.accessFailure

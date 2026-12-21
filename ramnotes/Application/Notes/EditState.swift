@@ -11,8 +11,7 @@ struct EditState {
     /// The edit is written and verified at `fileRevision`.
     mutating func completeSaved(_ edit: EditSnapshot, fileRevision: FileRevision, session: inout CollectionSession) {
         session.complete(edit.id, revision: edit.revision, result: .saved(revision: edit.revision, fileRevision: fileRevision))
-        session.lastWritten[edit.id] = fileRevision
-        if let base = edit.baseRevision { session.ownBases[edit.id, default: []].insert(base.fingerprint) }
+        session.recordWrite(edit, fileRevision: fileRevision)
         session.retryCounts[edit.id] = nil
         clear(edit.id)
     }

@@ -94,7 +94,9 @@ struct CollectionCatalog: Codable, Equatable, Sendable {
     /// The one place that knows every catalog field holding a NoteID. Forgetting a note
     /// drops its registration, unfinished move, default-folder batch entry, and recovery
     /// links. Add any new NoteID-keyed field here.
-    func forgetting(_ ids: Set<NoteID>) -> CollectionCatalog {
+    /// A link whose source is in `keepingNoticesOf` stays while its recovery note stays: it
+    /// explains where the text of a vanished file went.
+    func forgetting(_ ids: Set<NoteID>, keepingNoticesOf vanished: Set<NoteID> = []) -> CollectionCatalog {
         guard !ids.isEmpty else { return self }
         var copy = self
         for id in ids { copy.notes[id] = nil }
@@ -104,8 +106,9 @@ struct CollectionCatalog: Codable, Equatable, Sendable {
             batch.entries.removeAll { ids.contains($0.source.id) }
             return batch.entries.isEmpty ? nil : batch
         }
+        let removed = ids.subtracting(vanished)
         copy.recoveryLinks = recoveryLinks.filter { _, link in
-            !ids.contains(link.recoveryNoteID) && !(link.sourceNoteID.map(ids.contains) ?? false)
+            !ids.contains(link.recoveryNoteID) && !(link.sourceNoteID.map(removed.contains) ?? false)
         }
         return copy
     }

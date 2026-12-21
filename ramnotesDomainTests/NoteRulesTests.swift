@@ -100,23 +100,23 @@ final class NoteRulesTests: XCTestCase {
         let requested = LocationRevision()
         var different = requested
         different.advance()
-        let rows: [(label: String, current: LocationRevision?, known: Bool, recovered: Bool, expected: Bool)] = [
-            ("nil, unknown, not recovered", nil, false, false, false),
-            ("nil, unknown, recovered", nil, false, true, false),
-            ("nil, known, not recovered", nil, true, false, false),
-            ("nil, known, recovered", nil, true, true, true),
-            ("match, unknown, not recovered", requested, false, false, true),
-            ("match, unknown, recovered", requested, false, true, true),
-            ("match, known, not recovered", requested, true, false, true),
-            ("match, known, recovered", requested, true, true, true),
-            ("mismatch, unknown, not recovered", different, false, false, false),
-            ("mismatch, unknown, recovered", different, false, true, false),
-            ("mismatch, known, not recovered", different, true, false, false),
-            ("mismatch, known, recovered", different, true, true, false),
+        let rows: [(label: String, current: LocationRevision?, known: Bool, retained: Bool, expected: Bool)] = [
+            ("nil, unknown, not retained", nil, false, false, false),
+            ("nil, unknown, retained", nil, false, true, false),
+            ("nil, known, not retained", nil, true, false, false),
+            ("nil, known, retained", nil, true, true, true),
+            ("match, unknown, not retained", requested, false, false, true),
+            ("match, unknown, retained", requested, false, true, true),
+            ("match, known, not retained", requested, true, false, true),
+            ("match, known, retained", requested, true, true, true),
+            ("mismatch, unknown, not retained", different, false, false, false),
+            ("mismatch, unknown, retained", different, false, true, false),
+            ("mismatch, known, not retained", different, true, false, false),
+            ("mismatch, known, retained", different, true, true, false),
         ]
         for row in rows {
             XCTAssertEqual(RetainedEditPolicy.acceptsLocation(current: row.current, requested: requested,
-                hasKnownLocation: row.known, recovered: row.recovered), row.expected, row.label)
+                hasKnownLocation: row.known, retained: row.retained), row.expected, row.label)
         }
     }
 

@@ -556,6 +556,19 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("composition".utf8))
     }
 
+    func testAcceptingAutosavedMarkedTextReleasesCloseBarrier() async throws {
+        let prepared = try await makeEditorNote()
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        controller.textView.setMarkedText("composition", selectedRange: NSRange(location: 11, length: 0), replacementRange: NSRange(location: 0, length: 8))
+        controller.capture()
+        try await waitUntil { await prepared.store.status(prepared.note.id) == .saved(EditRevision(rawValue: 1)) }
+        controller.receive(.saved(EditRevision(rawValue: 1)))
+        controller.textView.unmarkText()
+        try await controller.flush()
+        try await prepared.store.flush()
+        XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("composition".utf8))
+    }
+
     func testWritingToolsSessionWithoutEditsReleasesCloseBarrier() async throws {
         let prepared = try await makeEditorNote()
         let controller = NoteEditorController(note: prepared.note, store: prepared.store)

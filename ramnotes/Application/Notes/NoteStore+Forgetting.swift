@@ -28,19 +28,20 @@ extension NoteStore {
         guard !needsMissingCheck || originalIsMissing() else { throw NoteOperationError.conflict }
         var updated = identities
         updated.remove(id)
-        try writeIdentities(updated)
+        try writeIdentities(updated, removedByUser: [id])
         forget(id, path: location.path, discardingRetainedText: true)
     }
 
     /// Clear session state after catalog removal. Journal cleanup errors still permit the removal event.
     /// Only Remove from List discards retained text. Other callers drop this session's finished journal
-    /// and keep detached records and unreplayed drafts.
-    func forget(_ id: NoteID, path: String? = nil, discardingRetainedText: Bool = false) {
+    /// and keep detached records and unreplayed drafts. `keepingNotice` is for a source that vanished
+    /// from disk: its recovery note stays, so the notice stays too.
+    func forget(_ id: NoteID, path: String? = nil, discardingRetainedText: Bool = false, keepingNotice: Bool = false) {
         do {
             if discardingRetainedText { try journals.forget(id) }
             else { try removeJournal(id, through: EditRevision(rawValue: .max)) }
         } catch { emit(.failed(id, NoteFailureMapping.operationError(error))) }
-        notices.removeAll { $0.recoveryNoteID == id || $0.sourceNoteID == id }
+        notices.removeAll { $0.recoveryNoteID == id || (!keepingNotice && $0.sourceNoteID == id) }
         if let path = path ?? records[id]?.fileURL.path ?? session.knownLocations[id]?.path { bodyCache[path] = nil }
         session.forget(id)
         clearStatus(id)

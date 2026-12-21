@@ -429,6 +429,126 @@ final class ExternalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("external version".utf8))
     }
 
+    func testDeletionDuringCompositionKeepsFinalTextAndReleasesFlush() async throws {
+        for (saves, hadPending) in [(false, false), (false, true), (true, true)] {
+            let prepared = try await makeExternalNote()
+            let store = prepared.store, id = prepared.note.id, token = prepared.collectionToken
+            func edit(_ revision: UInt64, _ text: String) -> EditSnapshot {
+                EditSnapshot(id: id, collectionToken: token, revision: EditRevision(rawValue: revision),
+                             baseRevision: prepared.note.fileRevision, text: text)
+            }
+            try await store.setWriting(true, for: id)
+            if hadPending { _ = await store.submit(edit(1, "partial")) }
+            try FileManager.default.removeItem(at: prepared.note.fileURL)
+            if saves { _ = await store.save(edit(1, "partial")) }
+            try await store.reconcile(collectionToken: token)
+            XCTAssertTrue(try promotedNotes(in: prepared.folder).isEmpty, "Recovery waits for the composition.")
+
+            _ = await store.submit(edit(2, "still composing"))
+            let journals = await store.recovery.load().records.map(\.text)
+            XCTAssertEqual(journals, ["still composing"])
+            try await store.finishWriting(edit(3, "final text"))
+            XCTAssertEqual(try promotedNotes(in: prepared.folder).map { try String(contentsOf: $0, encoding: .utf8) }, ["final text"])
+            let writing = await store.writing
+            XCTAssertTrue(writing.isEmpty)
+            try await store.flush()
+            try await store.flushForQuit()
+        }
+    }
+
+    func testMissingOriginalNoticeSurvivesReconcileAndRestart() async throws {
+        let prepared = try await makeExternalNote()
+        try FileManager.default.removeItem(at: prepared.note.fileURL)
+        // The save finds the deletion first, while the catalog still registers the original.
+        guard case .recovered = await prepared.store.save(makeExternalEdit(prepared.note,
+            collectionToken: prepared.collectionToken, text: "unsaved")) else { return XCTFail("Expected recovery") }
+        let expected = await prepared.store.recoveryNotices()
+        XCTAssertEqual(expected.count, 1)
+        try await prepared.store.reconcile(collectionToken: prepared.collectionToken)
+        let registered = await prepared.store.registeredNoteIDs()
+        XCTAssertFalse(registered.contains(prepared.note.id))
+        let restarted = try NoteStore(support: prepared.fixture.root, folderAccessHooks: externalHooks)
+        let notices = await restarted.recoveryNotices()
+        XCTAssertEqual(notices, expected)
+    }
+
+    func testSymlinkOrHardLinkOfPendingNoteMovesTextToRecovery() async throws {
+        for hardLink in [false, true] {
+            let prepared = try await makeExternalNote()
+            let store = prepared.store, url = prepared.note.fileURL
+            _ = await store.submit(makeExternalEdit(prepared.note, collectionToken: prepared.collectionToken, text: "unsaved"))
+            if hardLink {
+                try FileManager.default.linkItem(at: url, to: prepared.folder.appendingPathComponent("Second.txt"))
+            } else {
+                let target = prepared.fixture.root.appendingPathComponent("Elsewhere.txt")
+                try FileManager.default.moveItem(at: url, to: target)
+                try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+            }
+            try await store.reconcile(collectionToken: prepared.collectionToken)
+            XCTAssertEqual(try promotedNotes(in: prepared.folder).map { try String(contentsOf: $0, encoding: .utf8) }, ["unsaved"])
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "original")
+            let pending = await store.hasPendingEdits()
+            XCTAssertFalse(pending)
+            try await store.flush()
+
+            // The editor window is still open, so typing continues.
+            _ = await store.submit(EditSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+                revision: .init(rawValue: 9), baseRevision: prepared.note.fileRevision, text: "typed later",
+                locationRevision: prepared.note.locationRevision))
+            try await store.flush()
+            XCTAssertTrue(try promotedNotes(in: prepared.folder).contains { try String(contentsOf: $0, encoding: .utf8) == "typed later" })
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "original")
+        }
+    }
+
+    func testEventForSymlinkInPlaceOfNoteIsNotIgnored() async throws {
+        let prepared = try await makeExternalNote()
+        let url = prepared.note.fileURL, id = prepared.note.id
+        let target = prepared.fixture.root.appendingPathComponent("Elsewhere.txt")
+        try FileManager.default.moveItem(at: url, to: target)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+        await prepared.store.externalEvent(collectionToken: prepared.collectionToken, at: url)
+        try await waitUntil { await prepared.store.records[id] == nil }
+    }
+
+    func testUnavailableFileIsPublishedWhileEditIsPending() async throws {
+        let prepared = try await makeExternalNote(timing: StoreTiming(saveDebounce: .seconds(3600)))
+        let store = prepared.store, url = prepared.note.fileURL
+        _ = await store.submit(makeExternalEdit(prepared.note, collectionToken: prepared.collectionToken, text: "unsaved"))
+        var events = await store.events().makeAsyncIterator()
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+        try await store.reconcile(collectionToken: prepared.collectionToken)
+        let event = try await nextEvent(from: &events) { if case .changed = $0 { true } else { false } }
+        guard case let .changed(note) = event, case .unavailable = note.availability else {
+            return XCTFail("Expected an unavailable note, got \(event)")
+        }
+        guard case .failed(_, _, journaled: true)? = await store.status(note.id) else { return XCTFail("Expected a journaled failure") }
+        let pending = await store.hasPendingEdits()
+        XCTAssertTrue(pending)
+    }
+
+    func testRetryOfLinkedPromotionPublishesIt() async throws {
+        let attempts = BodyReads()
+        attempts.fail(with: .cancelled)
+        let prepared = try await makeExternalNote(fault: {
+            if $0 == .promotionCatalog, attempts.fails { throw NoteOperationError.cancelled }
+        })
+        let store = prepared.store
+        let edit = makeExternalEdit(prepared.note, collectionToken: prepared.collectionToken, text: "unsaved")
+        try FileManager.default.removeItem(at: prepared.note.fileURL)
+        guard case .failed = await store.save(edit) else { return XCTFail("Expected an interrupted promotion") }
+        attempts.succeed()
+        var events = await store.events().makeAsyncIterator()
+        guard case .recovered = await store.save(edit) else { return XCTFail("Expected the finished promotion") }
+        _ = try await nextEvent(from: &events) { if case .notice = $0 { true } else { false } }
+        _ = try await nextEvent(from: &events) { if case let .removed(id, _) = $0 { id == edit.id } else { false } }
+        _ = try await nextEvent(from: &events) { if case let .discovered(note) = $0 { note.text == "unsaved" } else { false } }
+        let notices = await store.recoveryNotices()
+        XCTAssertEqual(notices.count, 1)
+        XCTAssertEqual(try promotedNotes(in: prepared.folder).count, 1)
+    }
+
     func testExternalEventSchedulesReconcile() async throws {
         let prepared = try await makeExternalNote()
         await prepared.store.startObserving()
@@ -637,9 +757,9 @@ private struct ExternalPreparedNote {
     let note: NoteSnapshot
 }
 
-private func makeExternalNote(fault: @escaping StorageFault = { _ in }) async throws -> ExternalPreparedNote {
+private func makeExternalNote(timing: StoreTiming = StoreTiming(), fault: @escaping StorageFault = { _ in }) async throws -> ExternalPreparedNote {
     let fixture = try TestFixture()
-    let store = try NoteStore(support: fixture.root, clock: fixture.clock, fault: fault, folderAccessHooks: externalHooks)
+    let store = try NoteStore(support: fixture.root, clock: fixture.clock, timing: timing, fault: fault, folderAccessHooks: externalHooks)
     let folder = await store.defaultFolder()
     let url = folder.appendingPathComponent("Existing.txt")
     try Data("original".utf8).write(to: url)

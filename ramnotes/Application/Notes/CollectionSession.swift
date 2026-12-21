@@ -17,6 +17,12 @@ struct CollectionSession {
     mutating func complete(_ id: NoteID, revision: EditRevision, result: SaveResult) {
         completions[id] = Completion(revision: revision, result: result)
     }
+    /// Our bytes for `edit` are in the file. A later edit from the same base is then our own
+    /// advance, even if the save failed after the write.
+    mutating func recordWrite(_ edit: EditSnapshot, fileRevision: FileRevision) {
+        lastWritten[edit.id] = fileRevision
+        if let base = edit.baseRevision { ownBases[edit.id, default: []].insert(base.fingerprint) }
+    }
     var retryCounts: [NoteID: Int] = [:]
     var journalRecords: [NoteID: RecoveryRecord] = [:]
     /// Typing journals not yet on disk (see `StoreTiming.journalDebounce`), with their timers.

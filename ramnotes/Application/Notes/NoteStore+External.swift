@@ -125,7 +125,11 @@ extension NoteStore {
     }
 
     func setWriting(_ active: Bool, for id: NoteID) async throws {
-        if active { session.writing.insert(id) }
+        if active {
+            // A forgotten note never ends its session, and a leftover entry would block every flush.
+            guard records[id] != nil || session.knownLocations[id] != nil else { throw NoteOperationError.unavailable }
+            session.writing.insert(id)
+        }
         else {
             session.writing.remove(id)
             try await reconcile(collectionToken: collectionToken)
@@ -138,12 +142,15 @@ extension NoteStore {
         var edit = capturedEdit
         // This capture has the latest text. Point it at the note's verified location.
         // Ordinary saves to the old location still fail.
-        if session.writing.contains(edit.id), let location = identities.identity(edit.id),
+        let composing = session.writing.contains(edit.id)
+        if composing, let location = identities.identity(edit.id),
            location.revision != edit.locationRevision {
             edit = EditSnapshot(id: edit.id, collectionToken: edit.collectionToken, revision: edit.revision,
                 baseRevision: edit.baseRevision, text: edit.text, locationRevision: location.revision)
         }
         let result = submit(edit)
+        // The composition is over whatever `submit` decided. A leftover entry would block every flush.
+        session.writing.remove(edit.id)
         let captured = pending[edit.id]?.revision == edit.revision
         let alreadySaved = (session.completions[edit.id]?.revision).map { $0 >= edit.revision } == true
         guard captured || alreadySaved else {
@@ -152,7 +159,7 @@ extension NoteStore {
         }
         // Every keystroke arrives here. Reconcile only when a composition ends.
         // A scan per keystroke would delay the next recovery journal.
-        if session.writing.remove(edit.id) != nil {
+        if composing {
             try await reconcile(collectionToken: collectionToken)
         }
     }
@@ -234,7 +241,9 @@ extension NoteStore {
         let previous = records
         let found = Set(scanned.map(\.id))
         let missing = Set(previous.compactMap { id, old in
-            pending[id] != nil && !found.contains(id) && StorageFiles.isMissing(old.fileURL) ? id : nil
+            // An unregistered note has no file to save to, even if a symlink or hard link has its old path.
+            pending[id] != nil && !found.contains(id)
+                && (StorageFiles.isMissing(old.fileURL) || identities.identity(id) == nil) ? id : nil
         })
         let diff = ReconcileDiff(previous: previous, scanned: scanned, edits: edits, session: session,
                                  missingFiles: missing, token: token)
@@ -308,6 +317,10 @@ extension NoteStore {
             } catch {
                 setStatus(id, .failed(plan.edit.revision, NoteFailureMapping.operationError(error), journaled: false))
             }
+        } else if plan.rebound == nil, let disk = plan.disk, disk.availability != .available, disk.availability != plan.old.availability {
+            emit(.changed(disk))
+            setStatus(id, .failed(plan.edit.revision, disk.accessFailure.map(NoteOperationError.accessFailure) ?? .unavailable,
+                                  journaled: recovery.holds(plan.edit)))
         }
     }
 

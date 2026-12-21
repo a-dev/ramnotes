@@ -47,8 +47,9 @@ extension NoteStore: NoteTrashing {
         // entry as well so a later activation cannot rediscover the trashed custom note.
         var updated = identities
         updated.remove(id)
-        do { try writeIdentities(updated) }
+        do { try writeIdentities(updated, removedByUser: [id]) }
         catch {
+            unwrittenRemovals.insert(id)
             installCatalog(updated.catalog)
             deferIdentityWrite(updated)
             emit(.failed(id, NoteFailureMapping.operationError(error)))

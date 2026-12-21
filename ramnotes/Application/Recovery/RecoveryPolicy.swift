@@ -69,8 +69,8 @@ enum RecoveryPolicy {
     /// note that still starts from the conflicted base, and arrives while the recovery note
     /// holds only text this window wrote, updates that recovery note.
     static func reusesConflictRecovery(_ window: ConflictRecovery?, for edit: EditSnapshot, missing: Bool,
-                                       recoveryEditRevision: EditRevision?, recoveryPending: Bool) -> Bool {
-        guard let window, !missing, !recoveryPending,
+                                       recoveryEditRevision: EditRevision?, recoveryBusy: Bool) -> Bool {
+        guard let window, !missing, !recoveryBusy,
               edit.baseRevision == window.baseRevision, edit.revision > window.sourceRevision else { return false }
         return recoveryEditRevision == window.recoveryRevision
     }
@@ -82,5 +82,8 @@ struct ConflictRecovery: Sendable {
     let baseRevision: FileRevision?
     var sourceRevision: EditRevision
     let recoveryNoteID: NoteID
-    var recoveryRevision: EditRevision
+    /// The edit revision of the recovery note when the window opened. A higher one is a user edit.
+    let recoveryRevision: EditRevision
+    /// The bytes this window last wrote. Other bytes on disk are an external edit.
+    var written: FileRevision
 }

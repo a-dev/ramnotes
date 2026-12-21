@@ -2122,6 +2122,9 @@ final class CatalogForgettingTests: XCTestCase {
         XCTAssertNil(forgotten.defaultBatches[onlyGone.id])
         XCTAssertEqual(forgotten.defaultBatches[mixed.id]?.entries.map(\.source.id), [kept])
         XCTAssertTrue(forgotten.recoveryLinks.isEmpty)
+
+        XCTAssertNotNil(catalog.forgetting([gone], keepingNoticesOf: [gone]).recoveryLinks[link])
+        XCTAssertTrue(catalog.forgetting([gone, kept], keepingNoticesOf: [gone, kept]).recoveryLinks.isEmpty)
     }
 
     /// A catalog saved before batches were pruned can keep entries for notes it no longer
@@ -2151,10 +2154,11 @@ final class CatalogForgettingTests: XCTestCase {
 extension LocationTests {
     /// Each forget path leaves no durable trace: after a restart and the app's window-state
     /// pruning, the NoteID is in no file under the support directory. A rescan is not a user
-    /// decision to discard text, so it keeps the unsaved draft as a detached record.
+    /// decision to discard text, so it keeps the unsaved draft as a detached record, and the
+    /// notice that names the remaining recovery note.
     func testRemovedNoteLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.removeFromList) }
     func testTrashedNoteLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.trash) }
-    func testRescanDroppingGoneTrashedFileLeavesOnlyDetachedDraftAfterRestart() async throws { try await assertNoDurableTrace(.rescan) }
+    func testRescanDroppingGoneTrashedFileLeavesOnlyDetachedDraftAndNoticeAfterRestart() async throws { try await assertNoDurableTrace(.rescan) }
 
     private enum ForgetPath { case removeFromList, trash, rescan }
 
@@ -2240,7 +2244,12 @@ extension LocationTests {
         let detached = await restarted.recovery.load().records.filter { $0.noteID == goneID }
         XCTAssertEqual(detached.map(\.text), path == .rescan ? ["journaled"] : [], file: file, line: line)
         XCTAssertTrue(detached.allSatisfy(\.trackingRemoved), file: file, line: line)
-        XCTAssertEqual(Self.filesContaining(needle, under: fixture.root), detached.map { $0.id.uuidString + ".json" }, file: file, line: line)
+        let final = try CatalogPersistence.load(at: catalogURL)
+        XCTAssertNil(final.notes[goneID], file: file, line: line)
+        XCTAssertFalse(final.defaultBatches.values.contains { $0.entries.contains { $0.source.id == goneID } }, file: file, line: line)
+        XCTAssertEqual(final.recoveryLinks.values.map(\.recoveryNoteID), path == .rescan ? [keptID] : [], file: file, line: line)
+        XCTAssertEqual(Set(Self.filesContaining(needle, under: fixture.root)),
+            Set(detached.map { $0.id.uuidString + ".json" } + (path == .rescan ? ["collection.json"] : [])), file: file, line: line)
         XCTAssertEqual(Self.filesContaining(Data(goneID.rawValue.uuidString.lowercased().utf8), under: fixture.root), [], file: file, line: line)
     }
 
