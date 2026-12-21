@@ -23,7 +23,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private(set) var menu: AppMenuController?
     private var launchOrigin = LaunchOrigin()
     private let lifecycle = LifecycleController()
-    private var storageReady: Bool { lifecycle.state == .ready || lifecycle.state == .failed }
+    private var storageReady: Bool { !setupDeferred && (lifecycle.state == .ready || lifecycle.state == .failed) }
     private(set) var metadataStore: MetadataStore?
     private var locations: LocationWorkflow?
     #if DEBUG
@@ -118,11 +118,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // is normally already recorded. The short grace period covers a late delivery without delaying normal launches.
         Task {
             try? await Task.sleep(for: .milliseconds(150))
-            guard !launchOrigin.finished else { return }
-            launchOrigin.finish()
-            if !launchOrigin.hidden { revealNotesWhenReady() }
+            if !launchOrigin.finished {
+                launchOrigin.finish()
+                if !launchOrigin.hidden { revealNotesWhenReady() }
+            }
+            await startStorage()
         }
-        Task { await startStorage() }
         observeResumeTriggers()
     }
     private var resumeObservers: [NSObjectProtocol] = []
@@ -147,10 +148,20 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
     private func resumeInterruptedWork() {
         guard !terminating, !lifecycle.busy, lifecycle.state != .loading else { return }
+        guard launchOrigin.finished, !setupDeferred else { return }
         if folder == nil || lifecycle.state == .failed { reconnectFolder() }
         else if retryBatchID != nil { resumeDefaultMove() }
     }
     private func revealNotesWhenReady(withList: Bool = false) {
+        if setupDeferred {
+            setupDeferred = false
+            launchOrigin.manualReopen()
+            Task {
+                await startStorage()
+                revealNotesWhenReady(withList: withList)
+            }
+            return
+        }
         lifecycle.reveal = { [weak self] in
             guard let self else { return }
             guard let windows = self.windows else { self.showList(nil); return }
@@ -161,6 +172,17 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         lifecycle.requestReveal()
     }
+    private var setupDeferred = false
+
+    private func chooseInitialFolder(migrating: Bool) -> URL? {
+        NSApp.activate()
+        let welcome = WelcomeWindow(migrating: migrating)
+        while welcome.run() {
+            if let url = FolderAccess.chooseFolder(startInDocuments: true) { return url }
+        }
+        return nil
+    }
+
     private func startStorage() async {
         await lifecycle.initialize { [weak self] token in
             guard let self else { return false }
@@ -206,7 +228,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 storageFault = StoragePauseFixture.fault(stage: ProcessInfo.processInfo.arguments[index + 1], support: support)
             }
             #endif
-            let store = try await NoteStore.make(support: support, fault: storageFault)
+            var store = try await NoteStore.make(support: support, fault: storageFault)
             #if DEBUG
             if support.lastPathComponent.hasPrefix("ramnotes-ui-"),
                ProcessInfo.processInfo.arguments.contains("--test-folder-access-fixture") {
@@ -217,6 +239,37 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 try await store.damageFileBookmarksFixture()
             }
             #endif
+            var needsSetup = await store.needsFolderSetup
+            #if DEBUG
+            if support.lastPathComponent.hasPrefix("ramnotes-ui-"),
+               !ProcessInfo.processInfo.arguments.contains("--test-folder-setup") { needsSetup = false }
+            #endif
+            var initialSelection: FolderSelection?
+            if needsSetup {
+                if launchOrigin.hidden {
+                    setupDeferred = true
+                    return false
+                }
+                while await store.needsFolderSetup {
+                    guard !terminating else { return false }
+                    guard let destination = chooseInitialFolder(migrating: try await store.hasLegacyNotes()) else {
+                        // No editors or pending writes exist before first setup.
+                        // Avoid waiting for the initialization that owns this prompt.
+                        if self.store == nil && windows == nil { readyToQuit = true }
+                        lifecycle.reveal = {}
+                        DispatchQueue.main.async { self.quit(nil) }
+                        return false
+                    }
+                    do {
+                        initialSelection = try await store.setUpNotesFolder(destination)
+                        break
+                    } catch {
+                        NSAlert(error: error).runModal()
+                        // A failed migration may already have opened the legacy collection.
+                        store = try await NoteStore.make(support: support, fault: storageFault)
+                    }
+                }
+            }
             self.store = store
             await lifecycle.observe(store) { [weak self] event in self?.receive(event) }
             let coordinator = WindowCoordinator(store: store, folderState: folderState)
@@ -235,11 +288,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             coordinator.openStateChanged = { [weak self] in self?.discovery.refreshTones() }
             coordinator.changed = { [weak self] in self?.persistMetadata() }
-            let selection = try await store.openSelectedFolder { [weak self] partial in
-                Task { @MainActor in
-                    guard let self, self.loadingToken == load, self.lifecycle.isCurrent(load), self.folder == nil else { return }
-                    self.discovery.indexing = true
-                    self.discovery.update(partial)
+            let selection: FolderSelection
+            if let initialSelection {
+                selection = initialSelection
+            } else {
+                selection = try await store.openSelectedFolder { [weak self] partial in
+                    Task { @MainActor in
+                        guard let self, self.loadingToken == load, self.lifecycle.isCurrent(load), self.folder == nil else { return }
+                        self.discovery.indexing = true
+                        self.discovery.update(partial)
+                    }
                 }
             }
             loadingToken = UUID()
@@ -375,6 +433,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             quit: { [weak self] in self?.quit(nil) },
             searchNotes: { [weak self] in self?.searchNotes(nil) },
             newNote: { [weak self] in self?.newNote(nil) },
+            showNotesFolder: { [weak self] in self?.showNotesFolder() },
             addExistingFiles: { [weak self] in self?.addExistingFiles(nil) },
             trashActiveNote: { [weak self] in self?.trashActiveNote(nil) },
             toggleList: { [weak self] in self?.toggleList() },
@@ -454,7 +513,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     private func showList(_ sender: Any?) {
-        if lifecycle.state == .idle || lifecycle.state == .loading {
+        if setupDeferred || lifecycle.state == .idle || lifecycle.state == .loading {
             revealNotesWhenReady()
             return
         }
@@ -575,6 +634,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         refreshList()
     }
+    func showNotesFolder() {
+        guard !switchingFolder, let folder else { return }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.url.path)
+    }
+
     func chooseFolder() {
         guard !terminating, !switchingFolder, fileActions.locationController == nil, let store, let url = FolderAccess.chooseFolder() else { return }
         guard !lifecycle.busy else { return }

@@ -26,6 +26,7 @@ Common tasks use the [just](https://just.systems/man/en/) command runner (`brew 
 | Command | Result |
 | --- | --- |
 | `just run` | Builds `build/DerivedData/Build/Products/Debug/RAMnotes.app`, quits a running Debug instance, and opens the new app. |
+| `just run clean` | Quits RAMnotes Dev and erases its local data, including sandboxed notes, plus data for the Dev login helper and UI test runner. Then performs a clean Debug build and opens the app. |
 | `just build dev` | Builds Debug and writes `RAMnotes-dev.zip` to `~/Downloads`. |
 | `just build release` | Builds Release and writes `RAMnotes-release.zip` to `~/Downloads`. Uses production Sparkle settings. |
 | `just build mas-release` | Builds the App Store configuration and writes `RAMnotes-mas-release.zip` to `~/Downloads`. |

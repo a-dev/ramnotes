@@ -8,10 +8,12 @@ dev_proc := "Debug/RAMnotes[.]app/Contents/MacOS/RAMnotes"
 default:
     @just --list
 
-# Build build/DerivedData/Build/Products/Debug/RAMnotes.app, quit a running Debug instance, and open the new one.
-run:
+# Build and open RAMnotes Dev. Pass clean to erase local development data and rebuild.
+run mode='':
+    @case {{quote(mode)}} in ''|clean) ;; *) printf 'Unknown run option: %s\n' {{quote(mode)}} >&2; exit 1 ;; esac
+    @if [ {{quote(mode)}} = clean ]; then bash scripts/reset-test-state.sh --yes; fi
     xcodebuild -project RAMnotes.xcodeproj -scheme ramnotes -configuration Debug -derivedDataPath "{{derived_data}}" \
-        -destination '{{destination}}' -skipPackageUpdates -disableAutomaticPackageResolution -quiet build
+        -destination '{{destination}}' -skipPackageUpdates -disableAutomaticPackageResolution -quiet {{if mode == 'clean' { 'clean build' } else { 'build' }}}
     @if pkill -f '{{dev_proc}}'; then while pgrep -f '{{dev_proc}}' >/dev/null; do sleep 0.1; done; fi
     open -n -a "{{justfile_directory()}}/{{derived_data}}/Build/Products/Debug/RAMnotes.app" "{{justfile_directory()}}"
 

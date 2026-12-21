@@ -4,6 +4,27 @@ import XCTest
 let englishLocaleArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
 
 @MainActor final class LaunchTests: XCTestCase {
+    func testFolderSetupCancelReturnsToPromptAndQuitExits() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = isolatedSessionArguments() + ["--test-folder-setup"]
+        defer { app.terminate() }
+        app.launch()
+        let choose = app.buttons["Choose Notes Folder…"].firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        app.typeKey(.return, modifierFlags: [])
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["New Folder"].firstMatch.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        let quit = app.buttons["Quit RAMnotes"].firstMatch
+        XCTAssertTrue(quit.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.windows["Note list"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+    }
+
     func testRevealWithListKeepsSearchFocusedAfterNotesFinishRevealing() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -41,6 +62,7 @@ let englishLocaleArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"
             XCTAssertTrue(list.menuItems[title].exists, title)
         }
         list.menuItems["File"].click()
+        XCTAssertTrue(list.menuItems["Show Notes Folder in Finder"].isEnabled)
         XCTAssertFalse(list.menuItems["Move to Trash…"].isEnabled)
         list.menuItems["New Note"].click()
         let editor = app.textViews["Note text"]

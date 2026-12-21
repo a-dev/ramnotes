@@ -4155,6 +4155,7 @@
         }
       }
     },
+
     "Choose a name and location for this note. The original file will be moved, and the note will stay open." : {
       "comment" : "Explanation shown in the Move To panel",
       "localizations" : {
@@ -4249,6 +4250,101 @@
         }
       }
     },
+    "Choose Notes Folder…" : {
+      "comment" : "Open the macOS folder picker",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختيار مجلد الملاحظات…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizordner wählen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir carpeta de notas…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir le dossier de notes…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモフォルダを選択…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher Pasta de Notas…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择笔记文件夹…"
+          }
+        }
+      }
+    },
+    "Choose a new or existing folder for your notes. RAMnotes saves each note as a separate file in this folder." : {
+      "comment" : "Welcome window folder instructions. Keep RAMnotes unchanged.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر مجلدًا جديدًا أو موجودًا لحفظ ملاحظاتك. سيحفظ RAMnotes كل ملاحظة في ملف مستقل داخل هذا المجلد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wählen Sie einen neuen oder vorhandenen Ordner für Ihre Notizen. RAMnotes speichert darin jede Notiz als eigene Datei."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige una carpeta nueva o existente para tus notas. RAMnotes guardará en ella cada nota como un archivo independiente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un nouveau dossier ou un dossier existant pour vos notes. RAMnotes y enregistre chaque note dans un fichier distinct."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモの保存先として、新しいフォルダか既存のフォルダを選択してください。RAMnotesはメモを1件ずつ個別のファイルとしてこのフォルダに保存します。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma pasta nova ou existente para suas notas. O RAMnotes salva cada nota nela como um arquivo separado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择一个新的或现有的文件夹来存放笔记。RAMnotes 会将每条笔记分别存储为该文件夹中的一个文件。"
+          }
+        }
+      }
+    },
+
     "Choose Notes Folder" : {
       "comment" : "Button of the folder panel that selects the default notes folder",
       "localizations" : {
@@ -4296,6 +4392,8 @@
         }
       }
     },
+
+
     "Clear" : {
       "comment" : "Name of the Clear key on the numeric keypad",
       "localizations" : {
@@ -4955,6 +5053,7 @@
         }
       }
     },
+
     "Control–Backslash" : {
       "comment" : "Name of the default global shortcut Control plus the backslash key. Keep the en dash as the separator",
       "localizations" : {
@@ -5143,6 +5242,7 @@
         }
       }
     },
+
     "Create plain-text notes with New Note (⌘N). Notes save automatically. Use the note list to search and reopen notes, and Settings to choose a folder, appearance, and shortcuts. Move to Trash asks for confirmation; restore files from Finder. Use View to change the active note’s font size or background tint. Open Commands (⇧⌘?) from any window to browse all menus without a Dock or status icon. If saving fails, keep the note open and use its recovery actions to export the text." : {
       "comment" : "Body of the Help dialog. Keep the shortcut symbols ⌘N and ⇧⌘? unchanged. Menu names (New Note, Settings, Move to Trash, View, Commands) must match the translated menu titles. Use the system terms for Trash, Finder and Dock",
       "extractionState" : "stale",
@@ -5850,6 +5950,7 @@
         }
       }
     },
+
     "Download required" : {
       "comment" : "Row title for a note stored in iCloud that has not been downloaded",
       "localizations" : {
@@ -6320,6 +6421,151 @@
         }
       }
     },
+
+    "RAMnotes will move your existing notes there." : {
+      "comment" : "Shown only when migrating notes. Keep RAMnotes unchanged.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سينقل RAMnotes ملاحظاتك الحالية إلى المجلد الذي تختاره."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotes verschiebt Ihre bisherigen Notizen in diesen Ordner."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotes moverá tus notas actuales a esa carpeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotes y déplacera vos notes existantes."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotesは既存のメモを選択したフォルダに移動します。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O RAMnotes moverá suas notas atuais para essa pasta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotes 会将现有笔记移到该文件夹。"
+          }
+        }
+      }
+    },
+
+
+    "Show Notes Folder in Finder" : {
+      "comment" : "Opens the default notes folder in Finder",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار مجلد الملاحظات في Finder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizordner im Finder zeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar carpeta de notas en Finder"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher le dossier de notes dans le Finder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモフォルダをFinderで表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar Pasta de Notas no Finder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在访达中显示笔记文件夹"
+          }
+        }
+      }
+    },
+    "Welcome to RAMnotes" : {
+      "comment" : "First launch heading. Keep RAMnotes unchanged.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مرحبًا بك في RAMnotes"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Willkommen bei RAMnotes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te damos la bienvenida a RAMnotes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bienvenue dans RAMnotes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotesへようこそ"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao RAMnotes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎使用 RAMnotes"
+          }
+        }
+      }
+    },
+
     "esc" : {
       "comment" : "Label of the Escape key in the recording popover. Use the keyboard term, lowercase if keyboards in your language print it that way",
       "localizations" : {
@@ -20619,6 +20865,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "黄色"
+          }
+        }
+      }
+    },
+    "You can change the folder later in Settings." : {
+      "comment" : "First launch settings hint",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكنك تغيير المجلد لاحقًا في الإعدادات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie können den Ordner später in den Einstellungen ändern."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puedes cambiar la carpeta más tarde en Ajustes."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pourrez changer de dossier plus tard dans les Réglages."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダは後から設定で変更できます。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você pode alterar a pasta depois nos Ajustes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你可以稍后在设置中更改文件夹。"
           }
         }
       }

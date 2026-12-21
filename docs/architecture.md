@@ -41,7 +41,7 @@ The format conversion confirmation runs on the main actor after candidate discov
 ## Stored files
 
 These paths are inside the app container's Application Support directory.
-The selected default notes folder can be elsewhere.
+AppCoordinator requires a user-selected folder before exposing the collection. NoteStore persists the initial grant or restores legacy notes and moves them through the default-folder batch workflow before editors open.
 
 | Path                       | Contents                                                                                                        |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -49,7 +49,7 @@ The selected default notes folder can be elsewhere.
 | `collection.json`          | The source of truth for which notes exist: bookmarks, locations, pending operations, recovery notices, and folder-change batches. |
 | `collection-metadata.json` | Frames, displays, open state, focus order, font sizes, tints, editor positions, and external-change timestamps. |
 | `Recovery/`                | Checksummed journals with retained edits, including detached records in `Retained/`.                            |
-| `Notes/`                   | Initial default notes folder.                                                                                   |
+| `Notes/`                   | Legacy migration source only.                                                                                   |
 
 Removal first commits `CollectionCatalog.forgetting(_:)`, which removes all catalog references to the note.
 Without suspending, `NoteStore.forget` clears session state and publishes removal. Journal cleanup failures trigger an error.
