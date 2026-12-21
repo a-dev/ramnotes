@@ -4262,7 +4262,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notizenordner wählen …"
+            "value" : "Notizordner wählen …"
           }
         },
         "es" : {
@@ -4274,7 +4274,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisir le dossier des notes…"
+            "value" : "Choisir le dossier de notes…"
           }
         },
         "ja" : {
@@ -4292,7 +4292,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选取笔记文件夹…"
+            "value" : "选择笔记文件夹…"
           }
         }
       }
@@ -4303,43 +4303,43 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اختر مجلدًا جديدًا أو موجودًا لملاحظاتك. يحفظ RAMnotes كل ملاحظة في ملف منفصل في هذا المجلد."
+            "value" : "اختر مجلدًا جديدًا أو موجودًا لحفظ ملاحظاتك. سيحفظ RAMnotes كل ملاحظة في ملف مستقل داخل هذا المجلد."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle einen neuen oder vorhandenen Ordner für deine Notizen. RAMnotes speichert jede Notiz als eigene Datei in diesem Ordner."
+            "value" : "Wählen Sie einen neuen oder vorhandenen Ordner für Ihre Notizen. RAMnotes speichert darin jede Notiz als eigene Datei."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elige una carpeta nueva o existente para tus notas. RAMnotes guarda cada nota en un archivo independiente en esta carpeta."
+            "value" : "Elige una carpeta nueva o existente para tus notas. RAMnotes guardará en ella cada nota como un archivo independiente."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez un dossier nouveau ou existant pour vos notes. RAMnotes enregistre chaque note dans un fichier distinct dans ce dossier."
+            "value" : "Choisissez un nouveau dossier ou un dossier existant pour vos notes. RAMnotes y enregistre chaque note dans un fichier distinct."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メモ用のフォルダを新規作成するか、既存のフォルダを選択してください。RAMnotesはこのフォルダにメモを1件ずつ別々のファイルとして保存します。"
+            "value" : "メモの保存先として、新しいフォルダか既存のフォルダを選択してください。RAMnotesはメモを1件ずつ個別のファイルとしてこのフォルダに保存します。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha uma pasta nova ou existente para suas notas. O RAMnotes salva cada nota em um arquivo separado nesta pasta."
+            "value" : "Escolha uma pasta nova ou existente para suas notas. O RAMnotes salva cada nota nela como um arquivo separado."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "为笔记新建文件夹或选取现有文件夹。RAMnotes 会将每条笔记作为单独的文件存储在此文件夹中。"
+            "value" : "选择一个新的或现有的文件夹来存放笔记。RAMnotes 会将每条笔记分别存储为该文件夹中的一个文件。"
           }
         }
       }
@@ -6428,19 +6428,19 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "سينقل RAMnotes ملاحظاتك الحالية إلى هناك."
+            "value" : "سينقل RAMnotes ملاحظاتك الحالية إلى المجلد الذي تختاره."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RAMnotes verschiebt deine bisherigen Notizen dorthin."
+            "value" : "RAMnotes verschiebt Ihre bisherigen Notizen in diesen Ordner."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RAMnotes moverá allí tus notas actuales."
+            "value" : "RAMnotes moverá tus notas actuales a esa carpeta."
           }
         },
         "fr" : {
@@ -6452,19 +6452,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RAMnotesは既存のメモをそこに移動します。"
+            "value" : "RAMnotesは既存のメモを選択したフォルダに移動します。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O RAMnotes moverá suas notas existentes para lá."
+            "value" : "O RAMnotes moverá suas notas atuais para essa pasta."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RAMnotes 会将现有笔记移到此处。"
+            "value" : "RAMnotes 会将现有笔记移到该文件夹。"
           }
         }
       }
@@ -6483,7 +6483,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notizenordner im Finder anzeigen"
+            "value" : "Notizordner im Finder zeigen"
           }
         },
         "es" : {
@@ -6495,7 +6495,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afficher le dossier des notes dans le Finder"
+            "value" : "Afficher le dossier de notes dans le Finder"
           }
         },
         "ja" : {
@@ -20881,7 +20881,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du kannst den Ordner später in den Einstellungen ändern."
+            "value" : "Sie können den Ordner später in den Einstellungen ändern."
           }
         },
         "es" : {
@@ -20893,7 +20893,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous pouvez changer de dossier plus tard dans Réglages."
+            "value" : "Vous pourrez changer de dossier plus tard dans les Réglages."
           }
         },
         "ja" : {
