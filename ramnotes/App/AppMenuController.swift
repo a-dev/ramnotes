@@ -17,6 +17,8 @@ struct AppMenuCommands {
     var nextNote: () -> Void
     var previousNote: () -> Void
     var toggleNotes: () -> Void
+    var revealNotes: () -> Void
+    var showList: () -> Void
     var showCommands: () -> Void
     /// Steps the active note's font size by the value; zero restores the default.
     var changeFontSize: (Int) -> Void
@@ -195,6 +197,21 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         }
     }
 
+    /// The menu of the menu bar extra. With the Dock icon off, macOS shows no main menu,
+    /// so this menu must still reach Settings and Quit.
+    func makeStatusMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: String(localized: "New Note", comment: "File menu item that creates a note"), action: #selector(newNote(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "Show Notes", comment: "Menu bar extra item that shows the open notes"), action: #selector(revealNotes(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "Show Note List", comment: "Menu bar extra item that shows the note list window"), action: #selector(showList(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: String(localized: "Settings…", comment: "App menu item that opens the Settings window. Use the system term for Settings."), action: #selector(showSettings(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "About RAMnotes", comment: "App menu item that shows the About panel. Keep the product name RAMnotes unchanged."), action: #selector(showAbout(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: String(localized: "Quit RAMnotes", comment: "App menu item that quits the app. Keep the product name RAMnotes unchanged."), action: #selector(quit(_:)), keyEquivalent: "").target = self
+        return menu
+    }
+
     /// Keep menu equivalents synchronized with configured chords and their conflicts.
     func syncShortcuts() {
         let settings = settings()
@@ -221,7 +238,12 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         case .resetFont: String(localized: "Reset Font Size", comment: "View menu item that restores the default font size")
         }
     }
-    @objc private func showAbout(_ sender: Any?) { NSApp.orderFrontStandardAboutPanel(sender) }
+    @objc private func showAbout(_ sender: Any?) {
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(sender)
+    }
+    @objc private func revealNotes(_ sender: Any?) { commands.revealNotes() }
+    @objc private func showList(_ sender: Any?) { commands.showList() }
     @objc private func showHelp(_ sender: Any?) { NSWorkspace.shared.open(URL(string: "https://ramnotes.com/help")!) }
     @objc private func showSettings(_ sender: Any?) { commands.showSettings() }
     @objc private func quit(_ sender: Any?) { commands.quit() }

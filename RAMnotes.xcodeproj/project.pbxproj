@@ -235,6 +235,7 @@
 		DF55A6348C314C0E85A89351 /* ramnotes/Application/Contracts/NoteAccessFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBC8DF4D769A42CC87191F95 /* ramnotes/Application/Contracts/NoteAccessFailure.swift */; };
 		E00000000000000000000140 /* ExternalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000240 /* ExternalTests.swift */; };
 		E0F16A2307977F4815B1A9B9 /* ramnotes/App/Debug/DebugFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 617BEE8720A0E9AE20D8C24E /* ramnotes/App/Debug/DebugFixtures.swift */; };
+		A1D0C3E5F7A9B1C3D5E7F902 /* ramnotes/App/AppPresenceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C3E5F7A9B1C3D5E7F901 /* ramnotes/App/AppPresenceController.swift */; };
 		E37F1D628539A6399420CDC3 /* ramnotes/App/AppMenuController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B35E9AB70C56AACC443725F1 /* ramnotes/App/AppMenuController.swift */; };
 		ED17A0000000000000000001 /* ramnotes/Application/Notes/EditState.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED17A0000000000000000002 /* ramnotes/Application/Notes/EditState.swift */; };
 		ED17A0000000000000000003 /* ramnotes/Application/Notes/EditState.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED17A0000000000000000002 /* ramnotes/Application/Notes/EditState.swift */; };
@@ -250,6 +251,7 @@
 		F17000000000000000000001 /* ramnotesTests/Editing/DeletionWorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17000000000000000000002 /* ramnotesTests/Editing/DeletionWorkflowTests.swift */; };
 		F17000000000000000000003 /* ramnotesTests/Support/RecoveryTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17000000000000000000004 /* ramnotesTests/Support/RecoveryTestSupport.swift */; };
 		F449733306F8B86271173810 /* ramnotes/Presentation/NoteList/NoteListController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCBFBEFD6721BAF40562F5B /* ramnotes/Presentation/NoteList/NoteListController.swift */; };
+		A1D0C3E5F7A9B1C3D5E7F903 /* ramnotes/App/AppPresenceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C3E5F7A9B1C3D5E7F901 /* ramnotes/App/AppPresenceController.swift */; };
 		F9687CBE4C8BF68458DDA116 /* ramnotes/App/AppMenuController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B35E9AB70C56AACC443725F1 /* ramnotes/App/AppMenuController.swift */; };
 		FE1000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = FE1000000000000000000002 /* Sparkle */; };
 		FFDC1BBFFDB44E2E8CDAD345 /* ramnotes/Application/NoteText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662C57670645412EACE9B083 /* ramnotes/Application/NoteText.swift */; };
@@ -421,6 +423,7 @@
 		B00000000000000000000210 /* ramnotes/Infrastructure/Files/StorageFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Infrastructure/Files/StorageFiles.swift; sourceTree = SOURCE_ROOT; };
 		B00000000000000000000211 /* ramnotes/Application/Notes/NoteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Application/Notes/NoteStore.swift; sourceTree = SOURCE_ROOT; };
 		B00000000000000000000212 /* StorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageTests.swift; sourceTree = "<group>"; };
+		A1D0C3E5F7A9B1C3D5E7F901 /* ramnotes/App/AppPresenceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/App/AppPresenceController.swift; sourceTree = SOURCE_ROOT; };
 		B35E9AB70C56AACC443725F1 /* ramnotes/App/AppMenuController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/App/AppMenuController.swift; sourceTree = SOURCE_ROOT; };
 		BB2200000000000000000001 /* ramnotesLoginHelper/main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotesLoginHelper/main.swift; sourceTree = SOURCE_ROOT; };
 		BB2200000000000000000003 /* ramnotesLoginHelper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = ramnotesLoginHelper.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -538,6 +541,7 @@
 				4BE0082376A4C3CDE2B237AE /* ramnotes/Application/Notes/CollectionReadSnapshot.swift */,
 				617BEE8720A0E9AE20D8C24E /* ramnotes/App/Debug/DebugFixtures.swift */,
 				B35E9AB70C56AACC443725F1 /* ramnotes/App/AppMenuController.swift */,
+				A1D0C3E5F7A9B1C3D5E7F901 /* ramnotes/App/AppPresenceController.swift */,
 				D465C8389A57B6D0ED81ADC3 /* ramnotes/App/AppCoordinator.swift */,
 				18495534CCC73BB51BBF52FA /* ramnotes/Presentation/Settings/AboutSettingsPage.swift */,
 				27ACC838F909CE34F7ECB405 /* ramnotes/Presentation/Settings/ShortcutSettingsPage.swift */,
@@ -1012,6 +1016,7 @@
 				25F96F0C8B6BA31BF6CE2AC5 /* ramnotes/Application/Notes/CollectionReadSnapshot.swift in Sources */,
 				41179382D433D6D3204034CB /* ramnotes/App/Debug/DebugFixtures.swift in Sources */,
 				E37F1D628539A6399420CDC3 /* ramnotes/App/AppMenuController.swift in Sources */,
+				A1D0C3E5F7A9B1C3D5E7F902 /* ramnotes/App/AppPresenceController.swift in Sources */,
 				2C385C8F9B822C4510497FAF /* ramnotes/App/AppCoordinator.swift in Sources */,
 				35D6825F8366DD62FA008D0B /* ramnotes/Presentation/Settings/AboutSettingsPage.swift in Sources */,
 				146B20352B802647C25F08C0 /* ramnotes/Presentation/Settings/ShortcutSettingsPage.swift in Sources */,
@@ -1188,6 +1193,7 @@
 				507F00EFB4D3A49C9FD2970E /* ramnotes/Application/Notes/CollectionReadSnapshot.swift in Sources */,
 				E0F16A2307977F4815B1A9B9 /* ramnotes/App/Debug/DebugFixtures.swift in Sources */,
 				F9687CBE4C8BF68458DDA116 /* ramnotes/App/AppMenuController.swift in Sources */,
+				A1D0C3E5F7A9B1C3D5E7F903 /* ramnotes/App/AppPresenceController.swift in Sources */,
 				049CD3EA5D926D5369D673B6 /* ramnotes/App/AppCoordinator.swift in Sources */,
 				10C3A0A141BD79C8BA4AFB27 /* ramnotes/Presentation/Settings/AboutSettingsPage.swift in Sources */,
 				6467CE40B9961DB6AE26FBD0 /* ramnotes/Presentation/Settings/ShortcutSettingsPage.swift in Sources */,
@@ -1345,7 +1351,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "RAMnotes Dev";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 a-dev";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1393,7 +1398,6 @@
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 a-dev";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1545,7 +1549,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = RAMnotes;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 a-dev";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1759,7 +1762,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = RAMnotes;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Andrei Dementev";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 1.2.0;
@@ -1803,7 +1805,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = RAMnotes;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Andrei Dementev";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 1.2.0;
@@ -1847,7 +1848,6 @@
 				INFOPLIST_KEY_CFBundleDisplayName = RAMnotes;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Andrei Dementev";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 1.2.0;

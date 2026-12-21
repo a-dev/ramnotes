@@ -44,6 +44,9 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
     var missingFolderStatus: NSTextField { general.missingFolderStatus }
     var loginStatus: NSTextField { general.loginStatus }
     var login: NSButton { general.login }
+    var dockIcon: NSButton { general.dockIcon }
+    var menuBarIcon: NSButton { general.menuBarIcon }
+    var hiddenIconsWarning: NSView { general.hiddenIconsWarning }
     var folderProgress: NSProgressIndicator { general.folderProgress }
     var folderActivityLabel: NSTextField { general.folderActivityLabel }
     var error: NSTextField { editor.error }
@@ -105,6 +108,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
             MainActor.assumeIsolated { self?.revealFocusedControl(in: window) }
         }
         general.showFileFormat(settings.defaultNewFileFormat)
+        general.showPresence(settings.presence)
+        general.presenceChanged = { [weak self] in self?.edit { $0.presence = $1 }($0) }
         general.fileFormatChanged = { [weak self] in self?.changeFileFormat($0) }
         general.showNotesFolder = { [weak self] in self?.showNotesFolder?() }
         general.chooseFolder = { [weak self] in self?.chooseFolder?() }
@@ -334,6 +339,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
         settings = EditorTypography.normalized(value)
         applyInterfaceScale()
         general.showFileFormat(settings.defaultNewFileFormat)
+        general.showPresence(settings.presence)
         editor.show(settings)
         windows.show(settings)
         shortcuts.show(settings)

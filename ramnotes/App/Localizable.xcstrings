@@ -2933,53 +2933,6 @@
         }
       }
     },
-    "At login, RAMnotes runs in the background without opening windows. Use the global shortcut to reveal active notes." : {
-      "comment" : "Settings explanation under Launch at login. Keep the product name RAMnotes unchanged.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عند تسجيل الدخول، يعمل RAMnotes في الخلفية دون فتح نوافذ. استخدم الاختصار العام لإظهار الملاحظات النشطة."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nach der Anmeldung läuft RAMnotes im Hintergrund und öffnet keine Fenster. Mit dem globalen Kurzbefehl blenden Sie aktive Notizen ein."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Al iniciar sesión, RAMnotes se abre en segundo plano, sin ventanas. Usa la función rápida global para ver las notas activas."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "À l’ouverture de session, RAMnotes démarre en arrière-plan, sans fenêtre. Le raccourci global affiche les notes actives."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ログイン時、RAMnotesはウインドウを開かずにバックグラウンドで起動します。開いているメモはグローバルショートカットで表示できます。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ao iniciar a sessão, o RAMnotes abre em segundo plano, sem janelas. Use o atalho global para mostrar as notas ativas."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录时，RAMnotes在后台运行，不打开窗口。按全局快捷键即可显示当前的笔记。"
-          }
-        }
-      }
-    },
     "Automatically check for updates" : {
       "comment" : "Settings checkbox for automatic update checks",
       "localizations" : {
@@ -3258,6 +3211,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "粗体"
+          }
+        }
+      }
+    },
+    "To show RAMnotes, use the global shortcut or open the app again." : {
+      "comment" : "Settings warning shown when both the Dock and menu bar icons are off. Keep the product name RAMnotes unchanged.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لإظهار RAMnotes، استخدم الاختصار العام أو افتح التطبيق مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um RAMnotes anzuzeigen, verwenden Sie den globalen Kurzbefehl oder öffnen Sie die App erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para mostrar RAMnotes, usa la función rápida global o abre la app de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour afficher RAMnotes, utilisez le raccourci global ou rouvrez l’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RAMnotesを表示するには、グローバルショートカットを使うか、アプリをもう一度開いてください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para mostrar o RAMnotes, use o atalho global ou abra o app novamente."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要显示 RAMnotes，请使用全局快捷键或再次打开 App。"
           }
         }
       }
@@ -5951,6 +5951,53 @@
       }
     },
 
+    "Dock and menu bar" : {
+      "comment" : "Settings section title for the Dock and menu bar icons",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock وشريط القائمة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock und Menüleiste"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock y barra de menús"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock et barre des menus"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dockとメニューバー"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock e barra de menus"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程序坞与菜单栏"
+          }
+        }
+      }
+    },
     "Download required" : {
       "comment" : "Row title for a note stored in iCloud that has not been downloaded",
       "localizations" : {
@@ -6471,6 +6518,194 @@
     },
 
 
+    "Show icon in Dock" : {
+      "comment" : "Settings checkbox that shows the app icon in the Dock",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الأيقونة في Dock"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Symbol im Dock anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar icono en el Dock"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher l’icône dans le Dock"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dockにアイコンを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar ícone no Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在程序坞中显示图标"
+          }
+        }
+      }
+    },
+    "Show icon in menu bar" : {
+      "comment" : "Settings checkbox that shows the app icon and its menu in the menu bar",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الأيقونة في شريط القائمة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Symbol in der Menüleiste anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar icono en la barra de menús"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher l’icône dans la barre des menus"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メニューバーにアイコンを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar ícone na barra de menus"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在菜单栏中显示图标"
+          }
+        }
+      }
+    },
+    "Show Note List" : {
+      "comment" : "Menu bar extra item that shows the note list window",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار قائمة الملاحظات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizliste anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar lista de notas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher la liste des notes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリストを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar Lista de Notas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示笔记列表"
+          }
+        }
+      }
+    },
+    "Show Notes" : {
+      "comment" : "Menu bar extra item that shows the open notes",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الملاحظات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizen anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar notas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les notes"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモを表示"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar Notas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示笔记"
+          }
+        }
+      }
+    },
     "Show Notes Folder in Finder" : {
       "comment" : "Opens the default notes folder in Finder",
       "localizations" : {
@@ -6514,6 +6749,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在访达中显示笔记文件夹"
+          }
+        }
+      }
+    },
+    "Warning" : {
+      "comment" : "Accessibility description of the yellow warning icon in Settings",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحذير"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warnung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advertencia"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avertissement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aviso"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告"
           }
         }
       }
@@ -21105,7 +21387,7 @@
       }
     },
     "Default new file format" : {
-      "comment" : "Settings section title below default notes folder",
+      "comment" : "Settings section title for the format of new notes",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

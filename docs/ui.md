@@ -16,6 +16,10 @@ The Commands button in the note list opens the app menus. Shift-Command-? opens 
 | Command-Comma | Open Settings |
 | Escape | Dismiss the current control, then hide the group on the next press |
 
+## Dock and menu bar
+
+RAMnotes shows a Dock icon and a menu bar icon by default. The menu bar icon's menu has New Note, Show Notes, Show Note List, Settings…, About RAMnotes, and Quit RAMnotes. Settings > General can turn off either icon or both. Turning off the Dock icon while RAMnotes is active removes it when another app becomes active, so Settings keeps focus. Without the Dock icon, macOS shows no app menu, so the menu bar icon's menu reaches Settings and Quit. With both icons off, a yellow warning in Settings, aligned with the checkbox titles, says to use the global shortcut or open the app again to show RAMnotes. The global shortcuts, menu-bar gestures, and opening RAMnotes again still show the notes, and the note list's Commands button reaches Settings and Quit.
+
 ## Note window
 
 Choose Notes Folder… or Return opens the macOS picker in Documents. Select an existing folder or click New Folder to create one. Escape or closing the welcome window quits RAMnotes. The setup prompt mentions moving notes only when the original folder contains notes. Cancelling the picker returns to setup. File > Show Notes Folder in Finder and Settings > General open the current folder.
@@ -50,7 +54,7 @@ Move To opens a Save panel with the current filename and folder. Keep the note�
 
 | Page | Controls |
 | --- | --- |
-| General | Default notes folder, Show Notes Folder in Finder, default new file format (Markdown or Text), launch at login, and the Debug language selector. |
+| General | Default notes folder, Show Notes Folder in Finder, Dock and menu bar icons, launch at login, default new file format (Markdown or Text), and the Debug language selector. |
 | Windows | Keep windows on top, hide notes after inactivity, reveal from another active app, global shortcuts, and menu-bar scroll gestures. |
 | Appearance | Note typography. The defaults are 18 pt type and 27 pt line height. |
 | Shortcuts | In-app command shortcuts. A conflict with another command or global shortcut prevents registration. |

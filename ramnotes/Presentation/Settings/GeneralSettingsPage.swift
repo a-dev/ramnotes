@@ -1,7 +1,7 @@
 import ramnotesDomain
 import AppKit
 
-/// General settings: default folder, launch at login, and debug-only controls.
+/// General settings: default folder, app icons, launch at login, and debug-only controls.
 /// It displays values and emits edits. `SettingsCoordinator` owns the accepted settings.
 @MainActor
 final class GeneralSettingsPage {
@@ -15,6 +15,10 @@ final class GeneralSettingsPage {
     var fileFormatChanged: ((NoteFileExtension) -> Void)?
     let loginStatus = NSTextField(wrappingLabelWithString: String(localized: "Launch at login is not configured yet.", comment: "Settings status before the login item state is known"))
     let login = NSButton(checkboxWithTitle: String(localized: "Launch at login", comment: "Settings checkbox that starts the app when the user logs in"), target: nil, action: nil)
+    let dockIcon = NSButton(checkboxWithTitle: String(localized: "Show icon in Dock", comment: "Settings checkbox that shows the app icon in the Dock"), target: nil, action: nil)
+    let menuBarIcon = NSButton(checkboxWithTitle: String(localized: "Show icon in menu bar", comment: "Settings checkbox that shows the app icon and its menu in the menu bar"), target: nil, action: nil)
+    var presenceChanged: ((AppPresence) -> Void)?
+    private(set) var hiddenIconsWarning: NSView!
     let folderProgress = NSProgressIndicator()
     let folderActivityLabel = NSTextField(labelWithString: String(localized: "Changing default notes folder…", comment: "Settings status while the default folder is being moved"))
     private var folderActions: [NSButton] = []
@@ -36,7 +40,9 @@ final class GeneralSettingsPage {
         fileFormat.setAccessibilityIdentifier("Default new file format")
         fileFormat.target = self; fileFormat.action = #selector(changeFileFormat)
         login.target = self; login.action = #selector(changeLogin)
-        layout.wraps(login)
+        for icon in [dockIcon, menuBarIcon] { icon.target = self; icon.action = #selector(changePresence) }
+        layout.wraps(login, dockIcon, menuBarIcon)
+        hiddenIconsWarning = Self.warning(alignedWith: menuBarIcon)
         let folderButtons = NSStackView(views: [ActionButton(String(localized: "Choose Default Folder…", comment: "Settings button that opens a folder chooser")) { [weak self] in self?.chooseFolder?() }])
         folderButtons.addArrangedSubview(ActionButton(String(localized: "Show Notes Folder in Finder", comment: "Opens the default notes folder in Finder")) { [weak self] in self?.showNotesFolder?() })
         folderActions = folderButtons.arrangedSubviews.compactMap { $0 as? NSButton }
@@ -54,8 +60,9 @@ final class GeneralSettingsPage {
         layout.adaptive(loginButtons)
         view = layout.page(String(localized: "General", comment: "Settings category and page title"), sections: [
             layout.section(String(localized: "Default notes folder", comment: "Settings section title"), [folderStatus, missingFolderStatus, folderProgress, folderActivityLabel, folderButtons]),
-            layout.section(String(localized: "Default new file format", comment: "Settings section title below default notes folder"), [fileFormat]),
-            layout.section(String(localized: "Startup", comment: "Settings section title for launch at login"), [login, layout.caption(String(localized: "At login, RAMnotes runs in the background without opening windows. Use the global shortcut to reveal active notes.", comment: "Settings explanation under Launch at login. Keep the product name RAMnotes unchanged.")), loginStatus, loginButtons])
+            layout.section(String(localized: "Dock and menu bar", comment: "Settings section title for the Dock and menu bar icons"), [dockIcon, menuBarIcon, hiddenIconsWarning]),
+            layout.section(String(localized: "Startup", comment: "Settings section title for launch at login"), [login, loginStatus, loginButtons]),
+            layout.section(String(localized: "Default new file format", comment: "Settings section title for the format of new notes"), [fileFormat])
         ] + Self.debugSections(layout))
     }
 
@@ -74,6 +81,47 @@ final class GeneralSettingsPage {
         folderActivityLabel.isHidden = !folderBusy || !reduceMotion
         if folderBusy && !reduceMotion { folderProgress.startAnimation(nil) }
         else { folderProgress.stopAnimation(nil) }
+    }
+
+    func showPresence(_ presence: AppPresence) {
+        dockIcon.state = presence.showsDockIcon ? .on : .off
+        menuBarIcon.state = presence.showsMenuBarIcon ? .on : .off
+        hiddenIconsWarning.isHidden = presence != .hidden
+    }
+    @objc private func changePresence() {
+        let presence = AppPresence(dockIcon: dockIcon.state == .on, menuBarIcon: menuBarIcon.state == .on)
+        showPresence(presence)
+        presenceChanged?(presence)
+    }
+
+    /// A warning row laid out like `checkbox`: the icon is centered on the check box, the text
+    /// starts where the checkbox title starts, and the icon is centered on the first text line.
+    private static func warning(alignedWith checkbox: NSButton) -> NSView {
+        let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: String(localized: "Warning", comment: "Accessibility description of the yellow warning icon in Settings"))!)
+        icon.contentTintColor = .systemYellow
+        let text = NSTextField(wrappingLabelWithString: String(localized: "To show RAMnotes, use the global shortcut or open the app again.", comment: "Settings warning shown when both the Dock and menu bar icons are off. Keep the product name RAMnotes unchanged."))
+        let font = checkbox.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+        text.font = font
+        let row = NSView()
+        for view in [icon, text] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(view)
+        }
+        // Cell rects are in the checkbox's frame; the stack lines rows up by alignment rect.
+        let bounds = NSRect(origin: .zero, size: checkbox.cell?.cellSize ?? checkbox.fittingSize)
+        let inset = checkbox.alignmentRectInsets.left
+        let box = checkbox.cell?.imageRect(forBounds: bounds) ?? .zero
+        let titleX = checkbox.cell?.titleRect(forBounds: bounds).minX ?? box.maxX + 6
+        NSLayoutConstraint.activate([
+            icon.centerXAnchor.constraint(equalTo: row.leadingAnchor, constant: box.midX - inset),
+            icon.centerYAnchor.constraint(equalTo: text.firstBaselineAnchor, constant: -font.capHeight / 2),
+            text.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: titleX - inset),
+            text.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            text.topAnchor.constraint(equalTo: row.topAnchor),
+            text.bottomAnchor.constraint(equalTo: row.bottomAnchor)
+        ])
+        row.isHidden = true
+        return row
     }
 
     func showFileFormat(_ format: NoteFileExtension) { fileFormat.selectRawValue(format.rawValue) }

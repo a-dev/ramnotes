@@ -25,7 +25,7 @@ SHOW AND HIDE
 • Or put the pointer on the menu bar and scroll.
 • You can change the shortcut in Settings.
 • Your notes open at the place where you stopped.
-• RAMnotes has no Dock icon and no menu bar icon.
+• Show RAMnotes in the Dock, the menu bar, or both.
 
 NOTES IN AN AI PROJECT
 Example:
