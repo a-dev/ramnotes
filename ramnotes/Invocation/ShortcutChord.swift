@@ -4,7 +4,15 @@ import Carbon
 struct ShortcutChord: Equatable, Sendable {
     var keyCode: UInt32
     var modifiers: UInt32
-    static let nextNote = ShortcutChord(keyCode: UInt32(kVK_ANSI_RightBracket), modifiers: UInt32(cmdKey))
+    static var nextNote: ShortcutChord { nextNote { KeyLayoutTranslator.current($0, shift: $1, command: !$1) } }
+    /// German and similar layouts type "+" with the US "]" key, and Command-Plus must zoom.
+    /// Next Note then adds Shift to Previous Note, unless that chord is reserved on the layout.
+    static func nextNote(translator: (UInt32, _ shift: Bool) -> String?) -> ShortcutChord {
+        let bracket = ShortcutChord(keyCode: UInt32(kVK_ANSI_RightBracket), modifiers: UInt32(cmdKey))
+        guard translator(bracket.keyCode, false) == "+" else { return bracket }
+        let shifted = ShortcutChord(keyCode: previousNote.keyCode, modifiers: previousNote.modifiers | UInt32(shiftKey))
+        return shifted.isReservedAppCommand(translator: translator) ? bracket : shifted
+    }
     static let previousNote = ShortcutChord(keyCode: UInt32(kVK_ANSI_LeftBracket), modifiers: UInt32(cmdKey))
     static let noteList = ShortcutChord(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(cmdKey))
     static let openLink = ShortcutChord(keyCode: UInt32(kVK_Return), modifiers: UInt32(cmdKey | optionKey))

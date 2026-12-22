@@ -63,6 +63,18 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(minusKey.menuKeyEquivalent(translator: { _ in nil }), "-")
     }
 
+    func testNextNoteLeavesThePlusKeyToZoom() {
+        func nextNote(_ key30: String, _ key33: String, shifted: String) -> String {
+            ShortcutChord.nextNote { code, shift in code == 30 ? key30 : shift ? shifted : key33 }.storedValue
+        }
+        let usual = "30:\(cmdKey)", withShift = "33:\(cmdKey | shiftKey)"
+        XCTAssertEqual(nextNote("]", "[", shifted: "{"), usual, "US")
+        XCTAssertEqual(nextNote("+", "ü", shifted: "Ü"), withShift, "German")
+        XCTAssertEqual(nextNote("+", "`", shifted: "^"), usual, "Spanish ISO: Shift-Command-` cycles windows")
+        XCTAssertEqual(nextNote("=", "/", shifted: "?"), usual, "Dvorak: Shift-Command-? opens Commands")
+        XCTAssertEqual(ShortcutChord.nextNote { _, _ in nil }.storedValue, usual, "No layout")
+    }
+
     func testPressAfterADroppedReleaseStillToggles() throws {
         let service = ShortcutService(signature: 0x4E325452)
         defer { service.stop() }

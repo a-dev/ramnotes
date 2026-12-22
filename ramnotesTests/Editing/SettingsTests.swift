@@ -499,8 +499,11 @@ final class SettingsTests: XCTestCase {
             settings: { settings }, showCommands: { commandsShown += 1 }, changeFontSize: { steps.append($0) })
 
         // German layout: the default physical key types an accent, and Plus is on the Next Note key.
+        // The test Mac may use a US layout, so set the German default for Next Note.
+        settings.setChord(ShortcutChord.nextNote { code, _ in code == 30 ? "+" : "ü" }, for: .nextNote)
         XCTAssertTrue(menu.handle(try keyDown("´", code: 24, modifiers: .command)))
-        XCTAssertEqual(steps, [1])
+        XCTAssertTrue(menu.handle(try keyDown("+", code: 30, modifiers: .command)))
+        XCTAssertEqual(steps, [1, 1])
 
         // Swedish types Plus on the US minus key, and French types minus on the US equal key.
         steps = []

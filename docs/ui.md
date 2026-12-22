@@ -18,7 +18,11 @@ Settings…, About RAMnotes, Help, Quit RAMnotes, New Note, and the menu bar ico
 | Command-Comma | Open Settings |
 | Escape | Dismiss the current control or the Find bar, then hide the group on the next press |
 
-The font size shortcuts follow Settings > Shortcuts. While a font command keeps its default, Command with a key that types `+` or `=`, `-`, or `0` also works, including Shift-Command-Plus and the numeric keypad. A configured command on the same physical key wins. A menu title shows its shortcut in parentheses when the menu cannot show it as a key equivalent.
+The font size shortcuts follow Settings > Shortcuts. While a font command keeps its default, Command with a key that types `+` or `=`, `-`, or `0` also works, including Shift-Command-Plus and the numeric keypad. A configured command on the same physical key wins.
+
+On layouts where the US `]` key types `+`, such as German, the default for Next Note is the Previous Note key with Shift (Shift-Command-Ü), so Command-Plus increases the font size. If that combination is reserved on the layout, as on Spanish ISO, Next Note keeps the `+` key. A shortcut set in Settings always wins.
+
+A menu title shows its shortcut in parentheses when the menu cannot show it as a key equivalent.
 
 ## Dock and menu bar
 
