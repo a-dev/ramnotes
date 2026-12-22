@@ -79,6 +79,37 @@ class FeedTests(unittest.TestCase):
                 self.check(**kwargs)
 
 
+# Signed by Sparkle 2.10.0 sign_update with a discarded test key.
+SIGNED_FEED_KEY = 'sYA4WpqV8EdGaJa2CxsgSC4a0EZz5ArSTJZ44ri4eOI='
+SIGNED_FEED = b'''<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Fixture</title></channel></rss>
+<!-- sparkle-signatures:
+edSignature: yroegR06JRDegl+Cv/Zu1RTHt5kOB0CvEFFVa48AxaZ/YH9HGEqlf5eQ3coiUD9cLPaRHgqXKYOKUDqqpmY8Ag==
+length: 89
+-->
+'''
+
+
+class SignedFeedTests(unittest.TestCase):
+    def check(self, data, key=SIGNED_FEED_KEY):
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.verify_signed_feed(data, key)
+
+    def test_accepts_feed_signed_by_sparkle(self):
+        self.check(SIGNED_FEED)
+
+    def test_refuses_unsigned_or_edited_structure(self):
+        content = SIGNED_FEED[:SIGNED_FEED.index(b'<!-- sparkle-signatures')]
+        for data, message in ((content, 'not signed'), (SIGNED_FEED + b'\n', 'malformed'), (b' ' + SIGNED_FEED, 'length differs')):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                self.check(data)
+
+    def test_refuses_same_length_edit_and_other_key(self):
+        for data, key in ((SIGNED_FEED.replace(b'Fixture', b'Changed'), SIGNED_FEED_KEY), (SIGNED_FEED, release.PUBLIC_KEY)):
+            with self.subTest(key=key), self.assertRaises(release.subprocess.CalledProcessError):
+                self.check(data, key)
+
+
 class DryRunTests(unittest.TestCase):
     def test_dry_run_writes_nothing_and_orders_steps(self):
         with tempfile.TemporaryDirectory() as d:

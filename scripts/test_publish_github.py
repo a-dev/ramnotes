@@ -17,6 +17,13 @@ FEED = b'''<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/spark
 <item><sparkle:version>%d</sparkle:version></item></channel></rss>'''
 
 
+def setUpModule():
+    # test_release.py covers the signature check. These candidates use an unsigned feed.
+    patcher = patch.object(pub._RELEASE, 'verify_signed_feed')
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def make_candidate(root, build=2, prefix=None):
     c = Path(root)
     (c / 'updates').mkdir()
@@ -38,6 +45,13 @@ class CandidateTests(unittest.TestCase):
             meta, tag, _, _, assets = pub.candidate(make_candidate(d))
             self.assertEqual(tag, '1.1.0-2')
             self.assertEqual(sorted(a.name for a in assets), ['RAMnotes-1.1.0-2.dmg', 'RAMnotes-1.1.0-2.zip', 'SHA256.json'])
+
+    def test_checks_exact_feed_against_the_production_key(self):
+        with tempfile.TemporaryDirectory() as d, \
+             patch.object(pub._RELEASE, 'verify_signed_feed', side_effect=ValueError('feed is not signed')) as verify:
+            with self.assertRaisesRegex(ValueError, 'not signed'):
+                pub.candidate(make_candidate(d))
+            verify.assert_called_once_with(FEED % 2, pub._RELEASE.PUBLIC_KEY)
 
     def test_refuses_changed_bytes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -77,12 +91,21 @@ class CandidateTests(unittest.TestCase):
 
 
 class PublishOrderTests(unittest.TestCase):
-    def run_publish(self, d, live):
+    def run_publish(self, d, live, release=None):
         calls = []
+
+        def gh(*args):
+            if args[:2] == ('release', 'view'):
+                if release is None:
+                    raise pub.subprocess.CalledProcessError(1, 'gh', stderr='release not found')
+                return json.dumps(release)
+            calls.append(('gh',) + args[:2])
+            return ''
+
         with patch.object(pub, 'live_feed', return_value=('blob', live)), \
-             patch.object(pub, 'gh', side_effect=lambda *a: calls.append(('gh',) + a[:2]) or ''), \
+             patch.object(pub, 'gh', side_effect=gh), \
              patch.object(pub, 'verify_public', side_effect=lambda *a: calls.append(('verify',))), \
-             patch.object(pub.subprocess, 'run', side_effect=lambda *a, **k: calls.append(('feed',))), \
+             patch.object(pub.subprocess, 'run', side_effect=lambda *a, **k: calls.append(('feed', json.loads(k['input'])['content']))), \
              patch('sys.argv', ['publish-github.py', '--candidate', str(make_candidate(d)), '--publish']):
             return pub.main(), calls
 
@@ -91,6 +114,17 @@ class PublishOrderTests(unittest.TestCase):
             code, calls = self.run_publish(d, FEED % 1)
             self.assertEqual(code, 0)
             self.assertEqual([c[0] for c in calls], ['gh', 'verify', 'feed'])
+            self.assertEqual(pub.base64.b64decode(calls[-1][1]), FEED % 2)
+
+    def test_continues_from_published_release_without_changing_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, calls = self.run_publish(d, FEED % 1, {'isDraft': False})
+            self.assertEqual(code, 0)
+            self.assertEqual([c[0] for c in calls], ['verify', 'feed'])
+
+    def test_refuses_leftover_draft(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_publish(d, FEED % 1, {'isDraft': True}), (1, []))
 
     def test_refuses_build_not_above_live_feed(self):
         with tempfile.TemporaryDirectory() as d:

@@ -106,7 +106,8 @@ class ValidateDirectUpdateConfigTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
     def test_generated_plists_keep_base_keys_and_set_mode_metadata(self):
-        base = {"CFBundleDocumentTypes": [{"CFBundleTypeName": "Image"}], "SUFeedURL": "stale", "SUPublicEDKey": "stale"}
+        base = {"CFBundleDocumentTypes": [{"CFBundleTypeName": "Image"}], "SUFeedURL": "stale", "SUPublicEDKey": "stale",
+                "SURequireSignedFeed": False, "SUVerifyUpdateBeforeExtraction": False}
         with tempfile.TemporaryDirectory() as directory:
             base_path = Path(directory) / "Info.plist"
             base_path.write_bytes(plistlib.dumps(base))
@@ -123,6 +124,8 @@ class ValidateDirectUpdateConfigTests(unittest.TestCase):
                     self.assertEqual(info["CFBundleDocumentTypes"], base["CFBundleDocumentTypes"])
                     self.assertEqual(info["RNUpdateMode"], mode)
                     self.assertIs(info["SUAllowsAutomaticUpdates"], False)
+                    for name in ("SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
+                        self.assertIs(info.get(name), True if mode == "release" else None)
                     if mode == "release":
                         self.assertNotIn("SUEnableAutomaticChecks", info)
                         self.assertEqual(info["SUFeedURL"], extra["SPARKLE_FEED_URL"])

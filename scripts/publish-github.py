@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Publish a release candidate to GitHub Releases and the GitHub Pages feed.
 
-Plans offline by default; --publish runs `gh`. Order: check the live feed,
-upload assets to a release tagged <VERSION>-<BUILD>, download them without
-credentials and compare bytes, then replace appcast.xml on the gh-pages branch.
+Plans offline by default; --publish runs `gh`. Order: verify the feed signature
+against the production key, check the live feed, create a release tagged
+<VERSION>-<BUILD> (`gh` uploads the assets to a draft, then publishes it),
+download the assets without credentials and compare bytes, then replace
+appcast.xml on the gh-pages branch with the exact signed bytes.
+A published release never changes, so immutable releases work. A new run
+continues from an existing published release.
 The feed changes last, so a failure keeps the old feed. The feed update is a
 compare-and-swap on the branch file's blob SHA.
 """
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import shlex
@@ -23,6 +28,9 @@ REPO = 'a-dev/ramnotes'
 PAGES_BRANCH = 'gh-pages'
 FEED_PATH = 'appcast.xml'
 SPARKLE = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+_RELEASE_SPEC = importlib.util.spec_from_file_location('release', Path(__file__).with_name('release.py'))
+_RELEASE = importlib.util.module_from_spec(_RELEASE_SPEC)
+_RELEASE_SPEC.loader.exec_module(_RELEASE)
 
 
 def require(condition, message):
@@ -61,6 +69,8 @@ def candidate(path):
                 and file.resolve().is_relative_to(path.resolve()), f'{name} in SHA256.json leaves the candidate')
         require(digest(file.read_bytes()) == expected, f'{name} does not match SHA256.json')
     feed = (path / 'updates/appcast.xml').read_bytes()
+    # Installed apps trust only the production key, whatever key publication.json names.
+    _RELEASE.verify_signed_feed(feed, _RELEASE.PUBLIC_KEY)
     require(feed_builds(feed) == [build], 'candidate feed must contain exactly its own build')
     assets = [path / name for name in hashes if not name.endswith('appcast.xml')] + [path / 'SHA256.json']
     return meta, tag, hashes, feed, assets
@@ -77,6 +87,16 @@ def live_feed():
         require('Not Found' in e.stderr, e.stderr.strip())
         return None, b''
     return out['sha'], base64.b64decode(out['content'])
+
+
+def release_exists(tag):
+    try:
+        out = json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'isDraft'))
+    except subprocess.CalledProcessError as e:
+        require('release not found' in e.stderr, e.stderr.strip())
+        return False
+    require(not out['isDraft'], f'release {tag} is an unpublished draft; delete the draft and run again')
+    return True
 
 
 def verify_public(meta, hashes):
@@ -104,6 +124,7 @@ def main():
         if not a.publish:
             print(f'PLAN: {tag}; no network requests.')
             print('check live feed: gh api repos/%s/contents/%s?ref=%s' % (REPO, FEED_PATH, PAGES_BRANCH))
+            print(f'if release {tag} is not published yet:')
             print(shlex.join(['gh', *create]))
             print('verify unauthenticated downloads against SHA256.json')
             print(f'replace {FEED_PATH} on {PAGES_BRANCH}')
@@ -111,7 +132,9 @@ def main():
         sha, current = live_feed()
         if current:
             require(all(b < meta['build'] for b in feed_builds(current)), 'live feed already has this build or a later one')
-        gh(*create)
+        # A tag of a deleted immutable release cannot be used again, so continue from a published release.
+        if not release_exists(tag):
+            gh(*create)
         verify_public(meta, hashes)
         body = {'message': f'appcast: {tag}', 'branch': PAGES_BRANCH, 'content': base64.b64encode(feed).decode()}
         if sha:

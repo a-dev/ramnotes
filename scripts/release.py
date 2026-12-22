@@ -127,6 +127,20 @@ def verify_feed(path, archive, version, build, prefix):
     return signature
 
 
+def verify_signed_feed(data, key):
+    """Check the signature block that Sparkle appends to a signed feed. It covers every byte before the block."""
+    start = data.rfind(b'<!-- sparkle-signatures:\n')
+    require(start >= 0, 'feed is not signed; the app must set SURequireSignedFeed')
+    content = data[:start]
+    block = re.fullmatch(rb'<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/=]+)\nlength: (\d+)\n-->\n', data[start:])
+    require(block, 'feed signature block is malformed or has bytes after it')
+    require(int(block[2]) == len(content), 'feed changed after signing: signed length differs')
+    with tempfile.TemporaryDirectory(prefix='ramnotes-feed-') as d:
+        signed = Path(d) / 'appcast-content'
+        signed.write_bytes(content)
+        verify_public(key, signed, block[1].decode())
+
+
 def prerequisites(a, build):
     history(a.history, build)
     https(a.feed_url)
@@ -222,8 +236,12 @@ def execute(a, version, build, plan):
     signature = verify_feed(a.output / 'updates/appcast.xml', p['zip'], version, build, a.download_url_prefix)
     run([a.sparkle_bin / 'sign_update', '--account', KEY_ACCOUNT, '--verify', p['zip'], signature])
     verify_public(a.public_key, p['zip'], signature)
+    # Sign the feed only in generate_appcast. Nothing below may write appcast.xml.
+    feed = a.output / 'updates/appcast.xml'
+    run([a.sparkle_bin / 'sign_update', '--account', KEY_ACCOUNT, '--verify', feed])
+    verify_signed_feed(feed.read_bytes(), a.public_key)
     (a.output / 'publication.json').write_text(json.dumps({'version': version, 'build': int(build), 'feed_url': a.feed_url, 'download_url_prefix': a.download_url_prefix.rstrip('/'), 'public_key': a.public_key}, indent=2) + '\n')
-    hashes = {str(f.relative_to(a.output)): hashlib.sha256(f.read_bytes()).hexdigest() for f in (p['zip'], p['dmg'], a.output / 'updates/appcast.xml')}
+    hashes = {str(f.relative_to(a.output)): hashlib.sha256(f.read_bytes()).hexdigest() for f in (p['zip'], p['dmg'], feed)}
     (a.output / 'SHA256.json').write_text(json.dumps(hashes, indent=2) + '\n')
     print('Local candidate verified. Nothing published. Preserve exact bytes for later publication.')
 
