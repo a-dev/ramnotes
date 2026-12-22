@@ -620,6 +620,48 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(view.string, "a-b")
     }
 
+    /// Reads the text as each type that paste or drop can ask for. Returns nil if the view refuses it.
+    private func readings(html: String, plain: String?) -> [String?] {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString(html, forType: .html)
+        if let plain { pasteboard.setString(plain, forType: .string) }
+        let types: [NSPasteboard.PasteboardType] = plain == nil ? [.html] : [.string, .html]
+        return types.map { type in
+            let view = PlainTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            view.isRichText = false
+            return view.readSelection(from: pasteboard, type: type) ? view.string : nil
+        }
+    }
+
+    private func linkList(_ count: Int) -> (html: String, plain: String, linked: String) {
+        let numbers = 1...count
+        return (numbers.map { "<p>\($0 % 7) <a href=\"https://example.com/\($0)\">item \($0)</a> here <a href=\"https://example.com/h\($0)\">here</a></p>" }.joined(),
+                numbers.map { "- \($0 % 7)  item \($0) here here" }.joined(separator: "\n"),
+                numbers.map { "- \($0 % 7)  [item \($0)](https://example.com/\($0)) here [here](https://example.com/h\($0))" }.joined(separator: "\n"))
+    }
+
+    func testPasteOfTooMuchFormattedDataUsesThePlainText() {
+        let html = #"<a href="https://example.com/a">docs</a><!--"# + String(repeating: "x", count: PastedLinks.maximumDataSize) + "-->"
+        XCTAssertEqual(readings(html: html, plain: "docs"), ["docs", "docs"])
+        XCTAssertEqual(readings(html: html, plain: nil), [nil])
+    }
+
+    func testPasteOfTooManyLinksUsesThePlainText() throws {
+        let list = linkList(PastedLinks.maximumLinks / 2)
+        let html = list.html + #"<p><a href="https://example.com/last">last</a></p>"#, plain = list.plain + "\nlast"
+        XCTAssertEqual(readings(html: html, plain: plain), [plain, plain])
+        let withoutPlain = try XCTUnwrap(readings(html: html, plain: nil)[0])
+        XCTAssertTrue(withoutPlain.contains("item 1000 here here"))
+        XCTAssertFalse(withoutPlain.contains("https://"))
+    }
+
+    func testPastePlacesTheMaximumNumberOfLinks() {
+        let list = linkList(PastedLinks.maximumLinks / 2)
+        XCTAssertEqual(readings(html: list.html, plain: list.plain), [list.linked, list.linked])
+    }
+
     func testPasteKeepsLinksFromRTF() throws {
         let text = NSMutableAttributedString(string: "See docs now")
         text.addAttribute(.link, value: URL(string: "https://example.com/a")!, range: NSRange(location: 4, length: 4))

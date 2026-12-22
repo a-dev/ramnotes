@@ -73,9 +73,19 @@ final class PlainTextView: NSTextView {
     private static let legacyString = NSPasteboard.PasteboardType("NSStringPboardType")
     /// Paste, drop, and Services all read text here.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard [.string, Self.legacyString, .rtf, .html].contains(type), let text = PastedLinks.text(from: pboard) else {
+        guard [.string, Self.legacyString, .rtf, .html].contains(type) else {
             return super.readSelection(from: pboard, type: type)
         }
+        var replacement = PastedLinks.text(from: pboard)
+        if replacement == nil, PastedLinks.isTooLarge(type, on: pboard) {
+            // AppKit would import this data without a limit.
+            replacement = pboard.string(forType: .string)
+            if replacement == nil {
+                NSSound.beep()
+                return false
+            }
+        }
+        guard let text = replacement else { return super.readSelection(from: pboard, type: type) }
         let linked = NSPasteboard.withUniqueName()
         defer { linked.releaseGlobally() }
         linked.clearContents()
