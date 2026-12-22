@@ -8,25 +8,26 @@ struct MenuBarScrollFilter {
     var threshold = 24.0
     var cooldown = 0.4
     private var toggledInGesture = false
-    private var accumulated = 0.0
+    private var travel: [(point: CGPoint, delta: Double)] = []
     private var lastEvent = -Double.infinity
     private var lastAction = -Double.infinity
+    private var distance: Double { travel.reduce(0) { $0 + $1.delta } }
 
-    mutating func receive(point: CGPoint, menuBars: [CGRect], deltaX: Double, deltaY: Double, inverted: Bool,
-                          precise: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase, time: Double) -> Action? {
+    /// `menuBars` is costly to read, so it is read only when a scroll would otherwise trigger.
+    mutating func receive(point: CGPoint, nearTop: Bool = true, menuBars: @autoclosure () -> [CGRect],
+                          deltaX: Double, deltaY: Double, inverted: Bool, precise: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase, time: Double) -> Action? {
         // Some precise mice report no phases. For them, a pause starts a new scroll.
         let phaseless = phase.isEmpty && momentum.isEmpty
         let paused = time - lastEvent >= cooldown
         lastEvent = time
         if phase.contains(.began) || !phase.intersection([.ended, .cancelled]).isEmpty || (phaseless && paused) {
             toggledInGesture = false
-            accumulated = 0
+            travel = []
             axis = nil
         }
-        let inside = menuBars.contains { point.x >= $0.minX && point.x <= $0.maxX && point.y >= $0.minY && point.y <= $0.maxY }
-        guard inside, precise, momentum.isEmpty,
-              phaseless || !phase.intersection([.began, .changed, .stationary]).isEmpty else { accumulated = 0; return nil }
-        guard !toggledInGesture, time - lastAction >= cooldown else { accumulated = 0; return nil }
+        guard nearTop, precise, momentum.isEmpty,
+              phaseless || !phase.intersection([.began, .changed, .stationary]).isEmpty else { travel = []; return nil }
+        guard !toggledInGesture, time - lastAction >= cooldown else { travel = []; return nil }
         if axis == nil {
             let x = abs(deltaX), y = abs(deltaY)
             if x == 0 && y == 0 { return nil }
@@ -37,11 +38,19 @@ struct MenuBarScrollFilter {
         guard let axis, axis != .horizontal || horizontalEnabled else { return nil }
         let delta = axis == .horizontal ? deltaX : deltaY
         let down = inverted ? delta : -delta
-        if phase.contains(.began) || down * accumulated < 0 { accumulated = 0 }
-        accumulated += down
-        guard abs(accumulated) >= threshold else { return nil }
+        if phase.contains(.began) || down * distance < 0 { travel = [] }
+        travel.append((point, down))
+        guard abs(distance) >= threshold else { return nil }
+        // Only the travel since the pointer was last outside a menu bar counts.
+        let bars = menuBars()
+        if let outside = travel.lastIndex(where: { step in
+            !bars.contains { step.point.x >= $0.minX && step.point.x <= $0.maxX && step.point.y >= $0.minY && step.point.y <= $0.maxY }
+        }) {
+            travel.removeFirst(outside + 1)
+            guard abs(distance) >= threshold else { return nil }
+        }
         toggledInGesture = true
-        accumulated = 0
+        travel = []
         lastAction = time
         return axis == .vertical ? .toggle : .toggleWithList
     }
@@ -101,13 +110,12 @@ final class GestureService {
     var isListening: Bool { global != nil && local != nil }
     private func receive(_ event: NSEvent) {
         // A global monitor misses this app's own events. The local monitor catches those.
-        // Track all gesture phases. Compute menu bar rectangles only near the top of a screen.
+        // Track all gesture phases.
         let pointer = NSEvent.mouseLocation
         func barHeight(_ screen: NSScreen) -> CGFloat { max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) }
         // A cheap check before the window lookup. A menu bar can be some points taller than the status bar.
         let nearTop = NSScreen.screens.contains { pointer.y >= $0.frame.maxY - barHeight($0) - 16 }
-        let bars = nearTop ? Self.visibleMenuBars() : []
-        if let action = filter.receive(point: pointer, menuBars: bars, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+        if let action = filter.receive(point: pointer, nearTop: nearTop, menuBars: Self.visibleMenuBars(), deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
             inverted: event.isDirectionInvertedFromDevice, precise: event.hasPreciseScrollingDeltas,
             phase: event.phase, momentum: event.momentumPhase, time: event.timestamp) { invoke?(action) }
     }

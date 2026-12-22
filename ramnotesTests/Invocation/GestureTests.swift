@@ -153,6 +153,39 @@ final class GestureTests: XCTestCase {
         XCTAssertNil(receive(6))
     }
 
+    func testMenuBarsAreReadOnlyWhenAScrollWouldToggle() {
+        var filter = MenuBarScrollFilter()
+        var reads = 0
+        func bars() -> [CGRect] { reads += 1; return [primaryBar] }
+        func receive(_ deltaY: Double, _ phase: NSEvent.Phase, at time: Double, nearTop: Bool = true,
+                     precise: Bool = true, momentum: NSEvent.Phase = []) -> MenuBarScrollFilter.Action? {
+            filter.receive(point: CGPoint(x: 50, y: 5), nearTop: nearTop, menuBars: bars(), deltaX: 0, deltaY: deltaY,
+                           inverted: false, precise: precise, phase: phase, momentum: momentum, time: time)
+        }
+        XCTAssertNil(receive(-100, .changed, at: 1, nearTop: false))
+        XCTAssertNil(receive(-100, .changed, at: 1.1, precise: false))
+        XCTAssertNil(receive(-100, [], at: 1.2, momentum: .changed))
+        XCTAssertNil(receive(-12, .began, at: 2))
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(receive(-12, .changed, at: 2.1), .toggle)
+        for time in [2.2, 2.3, 2.9] { XCTAssertNil(receive(-100, .changed, at: time)) }
+        XCTAssertNil(receive(-100, .ended, at: 3))
+        XCTAssertNil(receive(-100, [], at: 3.1, momentum: .changed))
+        XCTAssertEqual(reads, 1)
+    }
+
+    func testTravelOutsideTheMenuBarDoesNotCount() {
+        var filter = MenuBarScrollFilter()
+        func receive(_ y: CGFloat, at time: Double) -> MenuBarScrollFilter.Action? {
+            filter.receive(point: CGPoint(x: 50, y: y), menuBars: [primaryBar], deltaX: 0, deltaY: -12,
+                           inverted: false, precise: true, phase: .changed, momentum: [], time: time)
+        }
+        XCTAssertNil(receive(-5, at: 1))
+        XCTAssertNil(receive(-5, at: 1.1))
+        XCTAssertNil(receive(5, at: 1.2))
+        XCTAssertEqual(receive(5, at: 1.3), .toggle)
+    }
+
     @MainActor
     func testOnlyMenuBarsOnScreenReceiveGestures() {
         func window(owner: String = "Window Server", layer: CGWindowLevelKey = .mainMenuWindow, alpha: Double = 1, frame: CGRect) -> [String: Any] {

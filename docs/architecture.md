@@ -347,6 +347,8 @@ log stream --predicate 'subsystem == "com.ramnotes.RAMnotes.dev"'
 
 Carbon registers global shortcuts.
 An `NSEvent` monitor handles menu-bar scroll events. `GestureService` reads the on-screen menu bar windows from the window list, which needs no permission.
+The scroll monitors exist only while the gesture is on.
+The window list is read only when a scroll near the top of a screen has enough travel to trigger.
 The direct login helper opens `ramnotes-login://login` without activation.
 AppKit delivers that URL at launch, so the app waits only 150 ms for a late delivery before revealing notes on a normal launch.
 
