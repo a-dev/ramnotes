@@ -503,7 +503,11 @@ final class WindowCoordinator: LifecycleEditors {
         // move to another note is newer navigation.
         if id != requestedFocus { presentationGeneration = UUID() }
         captureGeometry(id)
-        if !focusSeeded { focusCounter = max(focusCounter, metadata.notes.values.map(\.focusOrder).max() ?? 0) }
+        if !focusSeeded {
+            // A damaged file can hold a value that overflows below. Only the order of that window is lost.
+            for (note, state) in metadata.notes where state.focusOrder > RevisionLimit.maximum { metadata.notes[note]?.focusOrder = 0 }
+            focusCounter = max(focusCounter, metadata.notes.values.map(\.focusOrder).max() ?? 0)
+        }
         focusCounter += 1
         metadata.notes[id]?.focusOrder = focusCounter
         focusSeeded = true

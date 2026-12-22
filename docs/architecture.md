@@ -69,7 +69,7 @@ Startup cleanup then detaches an unregistered note's journal that has no reserve
 
 ### Catalog checkpoints
 
-NoteStore reads, saves, and installs a catalog without suspension. A failed save preserves the disk catalog. CatalogPersistence rejects corrupt catalogs. An edit or location revision above `RevisionLimit.maximum` fails to decode, so its catalog, journal, or window metadata counts as corrupt.
+NoteStore reads, saves, and installs a catalog without suspension. A failed save preserves the disk catalog. CatalogPersistence rejects corrupt catalogs. An edit or location revision above `RevisionLimit.maximum` fails to decode, so its catalog, journal, or window metadata counts as corrupt. A window focus order above that limit resets to 0, and the rest of the window metadata stays.
 
 | Path | Starts from | Failure semantics |
 | --- | --- | --- |

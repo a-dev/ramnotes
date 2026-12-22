@@ -91,6 +91,23 @@ final class TransitionTests: XCTestCase {
         XCTAssertTrue(mruController.window?.isKeyWindow == true)
     }
 
+    func testDamagedFocusOrderDoesNotOverflow() async throws {
+        let prepared = try await makeTransitionNotes(count: 2)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        let damaged = prepared.notes[0], opened = prepared.notes[1]
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        coordinator.metadata.notes[damaged.id] = NoteWindowMetadata(isOpen: true, focusOrder: .max, fontSize: 23)
+        coordinator.metadata.notes[opened.id] = NoteWindowMetadata(isOpen: true, focusOrder: 4)
+
+        coordinator.open(opened)
+
+        let state = try XCTUnwrap(coordinator.metadata.notes[damaged.id])
+        XCTAssertEqual(state.fontSize, 23, "Only the focus order is reset")
+        XCTAssertLessThan(state.focusOrder, try XCTUnwrap(coordinator.metadata.notes[opened.id]).focusOrder)
+        XCTAssertGreaterThan(try XCTUnwrap(coordinator.metadata.notes[opened.id]).focusOrder, 4)
+    }
+
     func testDeletedLastEligibleNoteFallsBackToList() async throws {
         let prepared = try await makeTransitionNotes(count: 1)
         let coordinator = WindowCoordinator(store: prepared.store)
