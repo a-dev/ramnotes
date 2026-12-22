@@ -178,8 +178,27 @@ The barrier orders writes. Power loss can still discard the newest checkpoint fr
 It checks resource identity, parent identity, revision, and link count before effects.
 Cross-volume cleanup verifies both copies before source removal. Restart leaves replacements at the old path untouched.
 
+A copy is verified by its content digest and file ID. Its date is not compared, because HFS+, FAT, and ExFAT truncate dates. The source must still match its exact revision before removal.
+FAT and ExFAT give no file ID to an empty file. The operation then records that fact, and the digest is the evidence. The catalog keeps no file ID for such a note.
+A same-volume rename is verified by the file ID of the original. On a volume without an exclusive rename, such as FAT and ExFAT, the move copies exclusively instead.
+A case-only rename changes one folder entry, so it is always a rename. It runs only after both spellings prove to be one file, so it cannot replace a different file.
+
+A move is rejected with `destinationOccupied` when another note is registered at the destination, even if the file of that note is missing. Default-folder reservations skip such names.
+A commit after source removal cannot be rejected. If another registration holds the path, the moved note owns the file there. A second registration of the same file, or a missing default-folder note, leaves the catalog. Its unsaved text moves to one recovery note, or stays as one detached record if it was only in the journal of a custom-path note.
+A missing custom-path note, or a note with its own unfinished move, stays in the catalog without its parent identity. The list shows it as unavailable, also after the file of the moved note gets a new file ID. The user can locate it or remove it.
+
+A failure between a copy and its checkpoint leaves both files and a `prepared` operation. Automatic resume never continues from matching text.
+Retry by the user continues when the source is intact and the file at the destination has the same bytes and the copied date. The recorded path was free when the operation started.
+If the source is missing on a reachable volume, Retry finishes the move when the destination has the same bytes. This also finishes a rename on a volume without file IDs.
+If a different file took the source path after a verified copy, Retry finishes the move and does not touch that file. Both the file ID and the digest must differ from the source, and the copy must still match its checkpoint.
+Otherwise, Retry ends the operation if it finds other content at the destination, a changed source, or a verified copy that was edited. The note keeps the file at its source path. If the source is missing, the note becomes a missing note. Every file stays. RAMnotes removes a destination file only when it just created that file and the flush failed.
+After a verified copy, if the source is gone, Retry binds the note to the note file at the recorded path.
+
+`FolderScanner` hides the destination of an unfinished move, for folder and file grants, before and after the checkpoint. Until the source is removed, it hides a copy only while the source is intact, so the only remaining copy is always listed. When Retry finishes the move, that second registration leaves the catalog as described above. A different file at that path is a normal note.
+A scan reports each NoteID once, also when the default folder is unreadable.
+
 Move To uses this transaction with a destination-file grant from the Save panel.
-File-only moves copy before removing the source, even on the same volume.
+File-only moves copy before removing the source, even on the same volume. A case-only rename is the exception.
 The transaction checkpoints the new file bookmark after destination verification and before source removal.
 A crash before that checkpoint can require selecting the destination again. The recorded operation remains available for verified retry.
 Access leases remain active through effects, persistence, and observer updates.
@@ -190,7 +209,7 @@ Identity checks and catalog checkpoints still precede source removal.
 
 A default-folder change flushes edits and captures the old folder's membership.
 One catalog write commits the new default and batch intent. Retries use that membership and skip completed moves.
-Reservations ignore case. Exclusive creation protects files that appear during a move.
+Reservations ignore case and include the names of missing registered notes. Exclusive creation protects files that appear during a move.
 
 A different-resource relink detaches old retained text with replay disabled before committing the new binding.
 The editor receives `rebound`, installs a clean session, and clears Undo and queued old-binding deliveries.

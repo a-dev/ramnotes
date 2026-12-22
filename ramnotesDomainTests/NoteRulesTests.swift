@@ -173,6 +173,13 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertEqual(abandoned.stage, .complete)
         var touched = state(resource: "resource")
         XCTAssertThrowsError(try touched.abandonPrepared())
+        XCTAssertThrowsError(try touched.abandonCopy())
+        var copied = state(stage: .destinationVerified, resource: "resource")
+        try copied.abandonCopy()
+        XCTAssertEqual(copied.stage, .complete)
+        XCTAssertNil(copied.destinationResource, "An abandoned move is not proof of a finished one")
+        var removed = state(stage: .sourceRemoved, resource: "resource")
+        XCTAssertThrowsError(try removed.abandonCopy())
     }
 
     func testCatalogRetentionRulesForOperationsAndBatches() {

@@ -65,7 +65,8 @@ extension NoteStore {
             if let requestedID, original.id != requestedID { continue }
             if unfinished.contains(original.id) {
                 var retained = original
-                if (try? StorageFiles.supported(URL(fileURLWithPath: original.path))) != true {
+                // Without a parent identity, the file at the path belongs to a note that moved there.
+                if original.parentResource == nil || (try? StorageFiles.supported(URL(fileURLWithPath: original.path))) != true {
                     retained.availability = .unavailable(reason: String(localized: "A location operation needs retry or review.", comment: "Reason shown for a note whose unfinished move or rename must be retried"))
                 }
                 custom.append(retained)
@@ -94,7 +95,17 @@ extension NoteStore {
                 defer { withExtendedLifetime(restored) {} }
                 let file = restored.0
                 let target = file.url
-                let holders = holders(of: target, except: original.id)
+                var holders = holders(of: target, except: original.id)
+                // A finished move can take the path of a missing note. That note stays listed without a parent
+                // identity. It does not contest this file, also after an outside save changes the file ID,
+                // unless its own original came back.
+                if original.parentResource != nil, StorageFiles.sameFile(target, oldURL) {
+                    let resource = try StorageFiles.fileResourceID(target)
+                    holders = holders.filter {
+                        guard let holder = identities.identity($0) else { return true }
+                        return holder.parentResource != nil || (resource != nil && holder.resource == resource)
+                    }
+                }
                 if !holders.isEmpty {
                     // A swap or an overwriting rename put this note's own file at the path of another note.
                     // Storing one note here would evict the other. The scan matches both files by

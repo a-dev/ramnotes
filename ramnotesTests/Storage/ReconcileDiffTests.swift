@@ -40,6 +40,17 @@ final class ReconcileDiffTests: XCTestCase {
         XCTAssertEqual(removed, id)
     }
 
+    func testRepeatedScanEntryKeepsOneNoteWithTheReadableFile() {
+        let unreadable = note(movedURL, "1", .unavailable(reason: "review"))
+        for scanned in [[note(), unreadable], [unreadable, note()]] {
+            let result = diff(previous: [note()], scanned: scanned)
+            XCTAssertEqual(result.current.map(\.fileURL), [url])
+            XCTAssertEqual(result.records[id]?.availability, .available)
+            XCTAssertTrue(result.effects.isEmpty)
+            XCTAssertEqual(diff(previous: [], scanned: scanned).effects.count, 1)
+        }
+    }
+
     func testOwnWriteIsObserved() {
         var session = CollectionSession()
         session.lastWritten[id] = rev("2")

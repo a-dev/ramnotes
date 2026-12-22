@@ -68,6 +68,14 @@ public struct LocationOperationState: Equatable, Sendable {
         guard stage == .prepared, destinationResource == nil else { throw Failure.invalidTransition }
         stage = .complete
     }
+
+    /// The verified copy can no longer be proven. The move ends, and every remaining file stays. The
+    /// application must check that this move did not remove the source, or that no copy is left to bind.
+    public mutating func abandonCopy() throws {
+        guard stage == .destinationVerified else { throw Failure.invalidTransition }
+        destinationResource = nil
+        stage = .complete
+    }
 }
 
 /// What the catalog may forget once work is done. A finished operation is evidence only while

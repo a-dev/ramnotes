@@ -42,7 +42,6 @@ final class NoteFileActions {
 
     private(set) var locationController: NoteLocationController?
     private var unavailableActions: Set<NoteID> = []
-    private var locationRetry: [NoteID: UUID] = [:]
     private var locationDismissedCallback: (() -> Void)?
     func showLocation(_ note: NoteSnapshot, onDismiss: (() -> Void)? = nil) {
         guard !blocked, let store, let folder else { return }
@@ -50,6 +49,20 @@ final class NoteFileActions {
             moveNote(note, onDismiss: onDismiss)
             return
         }
+        Task {
+            // An interrupted move can leave the note unavailable. Its next step is Retry.
+            if await pendingMove(of: note.id, in: store) != nil { moveNote(note, onDismiss: onDismiss) }
+            else { showUnavailableLocation(note, store: store, folder: folder, onDismiss: onDismiss) }
+        }
+    }
+
+    /// The store owns this state, so an operation that ended is never retried.
+    private func pendingMove(of id: NoteID, in store: NoteStore) async -> LocationOperation? {
+        await store.unfinishedLocationOperations().first { $0.noteID == id }
+    }
+
+    private func showUnavailableLocation(_ note: NoteSnapshot, store: NoteStore, folder: FolderSelection, onDismiss: (() -> Void)?) {
+        guard !blocked else { return }
         if let locationController {
             locationDismissedCallback = onDismiss
             locationController.showWindow(nil)
@@ -61,13 +74,12 @@ final class NoteFileActions {
             submit: { [weak self] target in
                 guard let self, !self.blocked else { throw NoteOperationError.unavailable }
                 guard let locations = self.locations else { throw NoteOperationError.unavailable }
-                let result = try await locations.move(note, to: target, retry: self.locationRetry[note.id],
+                let result = try await locations.move(note, to: target, retry: await self.pendingMove(of: note.id, in: store)?.id,
                     editor: self.windows?.windows[note.id]?.editor)
                 switch result.outcome {
-                case .moved, .unchanged: self.locationRetry[note.id] = nil
+                case .moved, .unchanged: break
                 case .failed(let error): throw error
-                case .interrupted(let id):
-                    self.locationRetry[note.id] = id
+                case .interrupted:
                     throw NoteOperationError.locationChangeInterrupted(underlying: result.error?.localizedDescription)
                 }
                 self.host?.folderState.replace(with: await store.records)
@@ -243,7 +255,7 @@ final class NoteFileActions {
         guard discovery.actionsAllowed(), let store, let locations,
               unavailableActions.insert(note.id).inserted else { return }
         Task { @MainActor in
-            let pending = await store.unfinishedLocationOperations().first { $0.noteID == note.id }
+            let pending = await pendingMove(of: note.id, in: store)
             let destination: URL
             if let pending, let name = pending.destinationName {
                 destination = pending.destination.scope == .file ? pending.destination.url
@@ -294,10 +306,9 @@ final class NoteFileActions {
                         let result = try await locations.move(note, to: target, retry: pending?.id,
                             editor: self.windows?.windows[note.id]?.editor)
                         switch result.outcome {
-                        case .moved, .unchanged: self.locationRetry[note.id] = nil
+                        case .moved, .unchanged: break
                         case .failed(let error): throw error
-                        case .interrupted(let id):
-                            self.locationRetry[note.id] = id
+                        case .interrupted:
                             throw NoteOperationError.moveInterrupted(underlying: result.error?.localizedDescription)
                         }
                         self.host?.folderState.replace(with: await store.records)

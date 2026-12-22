@@ -96,6 +96,10 @@ extension NoteStore {
         let oldAccess = try lease.map { try folderAccess.descriptor(for: $0) }
         var entries: [DefaultFolderBatch.Entry] = []
         var reserved = Set(try StorageFiles.childNames(prepared.destination.url).map { $0.lowercased() })
+        // The path of a missing file still belongs to its note.
+        for location in identities.mapping where location.parentResource == prepared.destinationResource {
+            reserved.insert(URL(fileURLWithPath: location.path).lastPathComponent.lowercased())
+        }
         for captured in prepared.members {
             // A flush can replace the file atomically. It must not move the note
             // or change its location revision.
@@ -250,7 +254,7 @@ extension NoteStore {
                         let current = identities.identity(entry.source.id) ?? operation.source
                         result = NoteMoveResult(noteID: current.id, location: current.applicationLocation, outcome: .moved)
                     } else if operation.stage != .complete {
-                        result = try retryLocationOperation(operation.id)
+                        result = try resumeLocationOperation(operation.id, retrying: retryFailures)
                     } else { throw NoteOperationError.conflict }
                 } else {
                     guard let current = identities.identity(entry.source.id), current.path == entry.source.path,
@@ -261,12 +265,15 @@ extension NoteStore {
                     }
                     // A new file can take a reserved name after the commit. Save a new
                     // suffix before retrying. Exclusive create still guards the last race.
-                    if StorageFiles.exists(entry.destination) {
+                    func occupied(_ url: URL) -> Bool {
+                        StorageFiles.exists(url) || isLocationTaken(url, parentResource: batch.destinationResource, except: current.id)
+                    }
+                    if occupied(entry.destination) {
                         let original = URL(fileURLWithPath: entry.source.path).lastPathComponent
                         var candidates = DefaultFolderFilenameCandidates(original: original)
                         let reserved = Set(batch.entries.enumerated().filter { $0.offset != index }.map { $0.element.destination.lastPathComponent.lowercased() })
                         var name = candidates.next()
-                        while reserved.contains(name.lowercased()) || StorageFiles.exists(destinationLease.url.appendingPathComponent(name)) {
+                        while reserved.contains(name.lowercased()) || occupied(destinationLease.url.appendingPathComponent(name)) {
                             name = candidates.next()
                         }
                         entry.destination = destinationLease.url.appendingPathComponent(name)

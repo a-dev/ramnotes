@@ -48,7 +48,18 @@ struct ReconcileDiff {
     /// - Parameter missingFiles: Notes with a pending edit and no scanned record whose old file is missing.
     init(previous: [NoteID: NoteSnapshot], scanned: [NoteSnapshot], edits: EditState,
          session: CollectionSession, missingFiles: Set<NoteID>, token: CollectionToken) {
-        let current = scanned.map { note in
+        // One ID is one note. If a scan repeats it, keep the entry that has a readable file.
+        var positions: [NoteID: Int] = [:]
+        var unique: [NoteSnapshot] = []
+        for note in scanned {
+            if let position = positions[note.id] {
+                if unique[position].availability != .available, note.availability == .available { unique[position] = note }
+            } else {
+                positions[note.id] = unique.count
+                unique.append(note)
+            }
+        }
+        let current = unique.map { note in
             var note = note
             note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
             if note.availability == .available {

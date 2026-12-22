@@ -44,7 +44,7 @@ Drop files from Finder or choose File > Add Existing Files to register originals
 
 | Action | Result |
 | --- | --- |
-| Move To | Moves the original to an unused path. A verified move preserves the note ID and window state. |
+| Move To | Moves the original to an unused path. The path of a missing note counts as used. Changing only the letter case is allowed. A verified move preserves the note ID and window state. |
 | Save a Copy | Verifies a separate file and registers it as a new note. An exact copy of the pending text allows the original window to close. |
 | Restore File Access | Requires the original file identity. |
 | Locate File | Binds the note to the selected file. A different identity keeps old retained text separate. |
@@ -52,7 +52,7 @@ Drop files from Finder or choose File > Add Existing Files to register originals
 
 Removal rechecks a missing original. If the file has returned, the note stays registered.
 
-Changing the default folder offers to move its notes. If you decline, the old notes become custom-path notes. Existing custom-path notes stay in place. When a name already exists, the move adds a numbered suffix starting at ` (2)` and preserves the extension case. Launch, activation, and volume mounts can resume interrupted moves.
+Changing the default folder offers to move its notes. If you decline, the old notes become custom-path notes. Existing custom-path notes stay in place. When a name already exists, the move adds a numbered suffix starting at ` (2)` and preserves the extension case. Launch, activation, and volume mounts can resume interrupted moves. Choose Move To again to retry one. If the note is unavailable, click its location in the list instead. If the original is gone and the copy is unchanged, the retry finishes the move. If the move cannot finish safely, it ends, and every remaining file stays. The note stays at its old location, and is a missing note if the original is gone.
 
 Settings starts new installations with Markdown (`.md`); older settings without a saved choice also default to Markdown. Changing **Default new file format** applies to future notes immediately. If the default folder contains eligible direct-child notes in the other format, RAMnotes asks whether to convert them. If the default folder is missing or busy (for example during a folder switch), RAMnotes skips the prompt without an error. A discovery failure is reported separately. Declining keeps the new preference. If the folder becomes busy or Quit starts before confirmation, the conversion fails safely. Accepting renames eligible files in place, preserving their stems and bytes. Open editors finish text composition first, and unsaved edits are saved before the rename, so a converted note keeps its latest text. Files already in the selected format stay as they are. Nested files, packages, symlinks, invalid UTF-8 files, and individually registered notes outside the default folder are not converted. A destination conflict leaves both files in place and is reported; other files continue to convert.
 

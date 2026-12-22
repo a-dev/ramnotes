@@ -103,20 +103,14 @@ struct FolderScanner: Sendable {
         // An unfinished move owns both its source and destination. Don't list the
         // destination as a second note before the catalog records the move.
         let operations = identities.catalog.operations.values.filter { $0.stage != .complete }
-        candidates.removeAll { candidate in
-            operations.contains { operation in
-                candidate.url.path != operation.source.path &&
-                candidate.url.lastPathComponent == operation.destinationName &&
-                candidate.url.deletingLastPathComponent().standardizedFileURL == operation.destination.url.standardizedFileURL &&
-                (candidate.resource == operation.destinationResource || (!operation.crossVolume && candidate.resource == operation.source.resource))
-            }
-        }
+        candidates.removeAll { candidate in operations.contains { LocationFiles.isDestination(candidate, of: $0) } }
         var candidatePaths = Set(candidates.map { StorageFiles.comparisonPath($0.url) })
         for location in custom {
             try check()
             let url = URL(fileURLWithPath: location.path)
             let canonicalPath = StorageFiles.comparisonPath(url)
-            if candidatePaths.contains(canonicalPath) { continue }
+            // An unavailable note stays listed even if another note now owns the file at its path.
+            if location.availability == .available, candidatePaths.contains(canonicalPath) { continue }
             if location.availability == .available, (try? StorageFiles.supported(url)) == true {
                 candidatePaths.insert(canonicalPath)
                 candidates.append(FileCandidate(url: url, resource: try? StorageFiles.fileResourceID(url),
@@ -124,8 +118,10 @@ struct FolderScanner: Sendable {
             } else { unavailable.append(location) }
         }
         var mapping = try IdentityResolution.resolve(candidates, previous: identities.mapping)
-        let bound = Set(mapping.map(\.id))
-        mapping += unavailable.filter { !bound.contains($0.id) }
+        // An unreadable default folder and the custom locations can both report one note, for example
+        // when its unfinished move needs review.
+        var bound = Set(mapping.map(\.id))
+        mapping += unavailable.filter { bound.insert($0.id).inserted }
         let parents = mapping.reduce(into: [URL: String]()) { parents, identity in
             if identity.availability == .available, let resource = identity.parentResource {
                 parents[URL(fileURLWithPath: identity.path).deletingLastPathComponent()] = resource
