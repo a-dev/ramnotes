@@ -37,21 +37,23 @@ final class RecoveryInteractionTests: XCTestCase {
     func testWarningWaitsUntilTypingPausesAndIsSpokenOnce() async throws {
         let announcements = AccessibilityAnnouncements()
         var busy = true
+        var checks = 0
         var delivered: [String] = []
-        announcements.isBusy = { busy }
+        announcements.isBusy = { checks += 1; return busy }
         announcements.quietCheckInterval = .milliseconds(10)
         announcements.deliver = { message, _ in delivered.append(message) }
         announcements.update("Save failed", for: "save", priority: .high)
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil { checks >= 3 }
         XCTAssertEqual(delivered, [], "Key echo would cut the warning off while the user types")
         busy = false
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil { !delivered.isEmpty }
         XCTAssertEqual(delivered, ["Save failed"])
         // A warning that no longer applies when typing pauses is not spoken.
         busy = true
         announcements.update("Cannot close", for: "blocker")
         announcements.update(nil, for: "blocker")
         busy = false
+        // A fixed wait, several check intervals long: it shows that nothing more is spoken.
         try await Task.sleep(for: .milliseconds(60))
         XCTAssertEqual(delivered, ["Save failed"])
     }

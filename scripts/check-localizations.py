@@ -10,8 +10,9 @@ Checks per key and locale:
 - every translatable key has a translation in each target locale;
 - every string unit has state "translated" (no new, needs_review, or stale);
 - plural variations have exactly the locale's CLDR categories;
-- each value has the same format specifiers as English (count and type;
-  positional reordering such as %2$@ ... %1$@ is allowed);
+- each value has the same format specifiers as English: the same type for each
+  argument position, so reordering such as %2$@ ... %1$@ is allowed but swapping
+  types between positions is not (width and precision may differ);
 - multi-count formats keep each %#@token@ once and each substitution keeps %arg;
 - the product name RAMnotes appears at least once when English has it
   (a translation may add it, for example as a sentence subject) and is
@@ -55,19 +56,33 @@ SAME_AS_ENGLISH = {
 PRODUCT = "RAMnotes"
 # Any spelling of the product name, so misspellings such as "RAMNotes" or "RAM notes" can be rejected.
 PRODUCT_VARIANT = re.compile(r"(?<![A-Za-z])ram[\s-]*notes(?![A-Za-z])", re.IGNORECASE)
-SPECIFIER = re.compile(r"%(?:(\d+)\$)?(#@[A-Za-z0-9_]+@|lld|ld|lu|llu|d|i|u|f|@|s|arg|%)")
+# Groups: argument position, then "%", "#@token@", "arg", or length and conversion without flags,
+# width, and precision. The space flag is left out: it would match prose such as "50 % de".
+SPECIFIER = re.compile(r"%(?:(\d+)\$)?(?:(%|#@[A-Za-z0-9_]+@|arg)|[-+#0']*\d*(?:\.\d+)?((?:hh|h|ll|l|q|z|t|j)?[diouxXfFeEgGcs@]))")
 
 
 def specifiers(text):
-    """Return a Counter of specifier types, ignoring positions and %%."""
+    """Return a Counter of (argument position, type), ignoring %%.
+
+    A specifier without a position takes the next one, as in printf. Substitution
+    tokens and %arg get position 0, because the catalog entry holds their argNum.
+    """
     found = Counter()
-    for _, kind in SPECIFIER.findall(text):
-        if kind == "%":
+    implicit = 0
+    for position, special, kind in SPECIFIER.findall(text):
+        if special == "%":
             continue
-        if kind.startswith("#@"):
-            kind = "#@"
-        found[kind] += 1
+        if special:
+            found[0, "#@" if special.startswith("#@") else special] += 1
+            continue
+        if not position:
+            implicit += 1
+        found[int(position or implicit), kind] += 1
     return found
+
+
+def describe(found):
+    return {f"{position}:{kind}" if position else kind: count for (position, kind), count in sorted(found.items())}
 
 
 def tokens(text):
@@ -102,7 +117,7 @@ class Checker:
     def check_text(self, path, key, locale, english_text, text, where=""):
         label = f"{where}: " if where else ""
         if specifiers(text) != specifiers(english_text):
-            self.fail(path, key, locale, f"{label}specifiers {dict(specifiers(text))} differ from English {dict(specifiers(english_text))}: {text!r}")
+            self.fail(path, key, locale, f"{label}specifiers {describe(specifiers(text))} differ from English {describe(specifiers(english_text))}: {text!r}")
         if PRODUCT in english_text and PRODUCT not in text:
             self.fail(path, key, locale, f"{label}{PRODUCT} is missing: {text!r}")
         misspelled = sorted({m for m in PRODUCT_VARIANT.findall(text) if m != PRODUCT})

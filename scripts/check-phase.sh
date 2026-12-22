@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 base="${1:-HEAD}"
-project=ramnotes.xcodeproj/project.pbxproj
+project=RAMnotes.xcodeproj/project.pbxproj
 failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
@@ -28,12 +28,13 @@ done < <(grep -E 'sourceTree = SOURCE_ROOT' "$project" | grep -oE 'path = "?[^;"
     | sed -E 's/^path = "?([^"]*)"?;$/\1/' | sort -u)
 
 # 3. Layer boundaries the compiler does not enforce (see AGENTS.md).
-if hits=$(grep -rln '\bRecoveryRecord\b' ramnotes/Presentation 2>/dev/null); then
-    fail "Presentation uses RecoveryRecord: $hits"
-fi
-if hits=$(grep -rlE '^import (AppKit|SwiftUI|Cocoa)' ramnotes/Domain 2>/dev/null); then
-    fail "Domain imports a UI framework: $hits"
-fi
+# Test the output, not the exit status: grep reports 2 when any directory is missing, even with matches.
+hits=$(grep -rln '\bRecoveryRecord\b' ramnotes/Presentation 2>/dev/null)
+[ -z "$hits" ] || fail "Presentation uses RecoveryRecord: $hits"
+hits=$(grep -rlE '^import (AppKit|SwiftUI|Cocoa)' ramnotes/Domain ramnotes/Application 2>/dev/null)
+[ -z "$hits" ] || fail "Domain or Application imports a UI framework: $hits"
+hits=$(grep -rlwE 'NoteStore|CatalogPersistence|RecoveryStore|FolderAccess' ramnotes/Presentation 2>/dev/null)
+[ -z "$hits" ] || fail "Presentation uses a store, catalog, recovery, or file-grant type: $hits"
 
 # 4. Relative Markdown links in instruction files and docs resolve.
 while IFS= read -r doc; do

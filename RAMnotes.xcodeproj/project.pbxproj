@@ -89,7 +89,7 @@
 		8D2AB5F33098D18500120C56 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000004 /* Assets.xcassets */; };
 		8D2AB5F43098D18500120C56 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000006 /* PrivacyInfo.xcprivacy */; };
 		8D2AB5F53098D18500120C56 /* ramnotes/App/ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = AFD600000000000000000002 /* ramnotes/App/ThirdPartyNotices.txt */; };
-		8D2AB5F63098D18500120C56 /* ramnotesLoginHelper.app in Embed Login Helper */ = {isa = PBXBuildFile; fileRef = BB2200000000000000000003 /* ramnotesLoginHelper.app */; };
+		8D2AB5F63098D18500120C56 /* ramnotesLoginHelper.app in Embed Login Helper */ = {isa = PBXBuildFile; fileRef = BB2200000000000000000003 /* ramnotesLoginHelper.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		8D2AB5F63098D18500120C5F /* ramnotes/App/Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AFD700000000000000000002 /* ramnotes/App/Localizable.xcstrings */; };
 		8D2AB5F73098D18500120C57 /* ramnotes/App/InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AFD800000000000000000002 /* ramnotes/App/InfoPlist.xcstrings */; };
 		970666B5B7E341E38AAF1DDD /* ramnotes/Application/Search/SearchQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBE03C0AF6CC42A6B98C54A3 /* ramnotes/Application/Search/SearchQuery.swift */; };
@@ -1484,7 +1484,7 @@
 				CURRENT_PROJECT_VERSION = 4;
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/ramnotesLoginHelper.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/RAMnotesLoginHelper.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -1673,7 +1673,7 @@
 				CURRENT_PROJECT_VERSION = 4;
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/ramnotesLoginHelper.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/RAMnotesLoginHelper.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -1705,7 +1705,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/ramnotesLoginHelper.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/RAMnotesLoginHelper.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;

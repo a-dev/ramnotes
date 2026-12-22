@@ -25,7 +25,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         let rows = settings.tables.firstMatch.tableRows
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
-        let pages = ["general", "appearance", "keyboard", "about"]
+        let pages = ["general", "windows", "appearance", "shortcuts", "about"]
         for (index, page) in pages.enumerated() {
             rows.element(boundBy: index).click()
             if page == "about" {
@@ -34,17 +34,18 @@ final class ScreenshotTests: XCTestCase {
             }
             attach(settings, "settings-" + page)
         }
-        // The Appearance popup lists System, Light, Dark in this order.
-        rows.element(boundBy: 1).click()
-        let popup = settings.popUpButtons.firstMatch
-        XCTAssertTrue(popup.waitForExistence(timeout: 5))
+        // The color theme popup lists System, Light, Dark in this order. It is the last
+        // popup on the Appearance page, after the font family and weight popups.
+        rows.element(boundBy: 2).click()
+        XCTAssertTrue(settings.popUpButtons.firstMatch.waitForExistence(timeout: 5))
+        let popup = settings.popUpButtons.element(boundBy: settings.popUpButtons.count - 1)
         for (index, theme) in ["light", "dark"].enumerated() {
             popup.click()
-            settings.menuItems.element(boundBy: index + 1).click()
-            rows.element(boundBy: 3).click()
+            popup.menuItems.element(boundBy: index + 1).click()
+            rows.element(boundBy: 4).click()
             XCTAssertTrue(settings.images.firstMatch.waitForExistence(timeout: 5))
             attach(settings, "about-" + theme)
-            rows.element(boundBy: 1).click()
+            rows.element(boundBy: 2).click()
         }
     }
 

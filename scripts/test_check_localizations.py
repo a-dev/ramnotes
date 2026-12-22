@@ -75,6 +75,21 @@ class CheckLocalizationsTests(unittest.TestCase):
         self.assertTrue(any("[es]" in e and "specifiers" in e for e in errors), errors)
         self.assertTrue(any("[es]" in e and "misspelled" in e for e in errors), errors)
 
+    def test_compares_specifier_types_by_argument_position(self):
+        def errors(english, value):
+            entry = valid_simple_entry()
+            for node in entry["localizations"].values():
+                node["stringUnit"]["value"] = value
+            return self.run_checker(make_catalog({english: entry}))
+
+        self.assertEqual(errors("%@ has %lld", "%2$lld: %1$@"), [])
+        self.assertEqual(errors("%1$@ %2$lld", "%@ %lld"), [])
+        self.assertEqual(errors("%.1f %02d 100%%", "%.2f %d 100%%"), [])
+        for english, value in (("%1$@ %2$lld", "%1$lld %2$@"), ("%@ %lld", "%lld %@"),
+                               ("%.1f MB", "MB"), ("%02d", "%02@")):
+            with self.subTest(english=english, value=value):
+                self.assertTrue(any("specifiers" in e for e in errors(english, value)))
+
     def test_rejects_missing_plural_categories(self):
         def plural_unit(categories):
             return {

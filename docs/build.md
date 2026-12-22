@@ -57,7 +57,7 @@ Do not commit `build/Localizations`.
 bash scripts/check-builds.sh
 ```
 
-This checks direct Debug and Release, AppStore, hostless domain tests, and the update validator sequentially.
+This runs `check-phase.sh`, `check-localizations.sh`, and the script tests (`scripts/test_*.py`). Then it checks direct Debug and Release, AppStore, and hostless domain tests sequentially.
 It inspects built bundles and signatures with ad-hoc signing. It does not run UI tests.
 Its Release feed and key are dummy values. Do not distribute those artifacts.
 `RAMNOTES_BUILD_ROOT` overrides `build/CI`.
@@ -173,7 +173,7 @@ Remove `--dry-run` for the real run. The script does these steps:
 
 If a step fails, the script stops and keeps the partial output. Fix the cause and run again with a new output folder. Do not change files after signing.
 
-`scripts/test_release.py` and `scripts/test_publish_github.py` test the scripts offline. `scripts/check-builds.sh` runs them.
+`scripts/test_release.py` and `scripts/test_publish_github.py` test the scripts offline. `scripts/check-builds.sh` runs all `scripts/test_*.py`.
 
 ### Publish
 
@@ -191,8 +191,8 @@ scripts/publish-github.py --candidate build/candidate-1.0.0-1 --notes build/rele
 
 To publish, add `--publish`. The script does these steps in this order:
 
-1. Checks the candidate files against `SHA256.json`, and checks that the URLs are the GitHub hosting URLs.
-2. Reads the live feed. Stops if the build is not greater than the live build.
+1. Checks the candidate files against `SHA256.json`, and checks that the URLs are the GitHub hosting URLs. `SHA256.json` must list `updates/appcast.xml`, and every name in it must stay inside the candidate folder.
+2. Reads the live feed. Stops if the build is not greater than the live build, or if a live item has no `sparkle:version` element or enclosure attribute.
 3. Creates the GitHub Release `<VERSION>-<BUILD>` with the ZIP, the DMG, and `SHA256.json`.
 4. Downloads the assets without credentials and compares the bytes.
 5. Replaces `appcast.xml` on `gh-pages`. This step fails if the file changed after step 2.

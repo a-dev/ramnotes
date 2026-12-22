@@ -43,6 +43,7 @@ let englishLocaleArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         // Let asynchronous file verification and window presentation finish before typing.
+        // The app exposes no signal for that, and the test shows that focus does not move away.
         Thread.sleep(forTimeInterval: 1)
         app.typeText("focus query")
         XCTAssertEqual(list.searchFields["Search notes"].value as? String, "focus query")

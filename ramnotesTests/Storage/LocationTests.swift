@@ -1575,6 +1575,7 @@ final class LocationTests: XCTestCase {
         try Data("original".utf8).write(to: target)
         _ = try await store.relinkNote(note.id, file: try await store.acquireFile(target),
             collectionToken: note.collectionToken, locationRevision: note.locationRevision)
+        // A fixed wait, twice the save debounce: it shows that no save follows.
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "original")
         let pending = await store.hasPendingEdits()

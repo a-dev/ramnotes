@@ -50,7 +50,7 @@ final class SettingsTests: XCTestCase {
         coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
         host.candidateNames = []
         try selectFormat(.text, in: coordinator)
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { host.finishedDiscoveries == 1 }
         XCTAssertEqual(prompts, 0)
         XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
         host.candidateNames = ["a.txt"]
@@ -124,11 +124,12 @@ final class SettingsTests: XCTestCase {
         defer { coordinator.fileFormatPopUp?.window?.close() }
         var prompts = 0
         coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
-        try selectFormat(.markdown, in: coordinator)
-        try await Task.sleep(for: .milliseconds(100))
+        // Markdown is the default, so only a change to Text starts the discovery.
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { host.finishedDiscoveries == 1 }
         XCTAssertEqual(prompts, 0)
         XCTAssertNil(coordinator.fileFormatPopUp?.window?.attachedSheet)
-        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
     }
 
     func testSupersededDiscoveryDoesNotPrompt() async throws {
@@ -146,7 +147,7 @@ final class SettingsTests: XCTestCase {
         try selectFormat(.markdown, in: coordinator)
         try await waitUntil { prompts == 1 }
         host.finishFirstDiscovery()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { host.finishedDiscoveries == 2 }
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(host.convertCount, 0)
     }
@@ -992,8 +993,9 @@ final class NoteLocationControllerTests: XCTestCase {
         try await waitUntil { actions.locationController != nil }
         let first = try XCTUnwrap(actions.locationController)
 
+        first.window?.orderOut(nil)
         actions.showLocation(notes[0])
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { first.window?.isVisible == true }
         XCTAssertTrue(actions.locationController === first, "The same note keeps its panel")
 
         actions.showLocation(notes[1]) { dismissed.append("second") }
@@ -1008,8 +1010,9 @@ final class NoteLocationControllerTests: XCTestCase {
 
         actions.showLocation(notes[0]) { dismissed.append("first") }
         try await waitUntil { actions.locationController != nil }
+        actions.locationController?.window?.orderOut(nil)
         actions.showLocation(notes[0])
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { actions.locationController?.window?.isVisible == true }
         actions.locationController?.close()
         XCTAssertEqual(dismissed, ["second", "first"], "A second request from the list keeps the note window's callback")
     }
@@ -1363,6 +1366,7 @@ private final class FormatSettingsHost: SettingsHost {
     var convertCount = 0
     var conversionError: NoteOperationError?
     var skipDiscovery = false
+    var finishedDiscoveries = 0
     var defaultFolderBusy: Bool { false }
     var folderStatus: String { "Folder" }
     var defaultFolderMissing: Bool { false }
@@ -1376,6 +1380,9 @@ private final class FormatSettingsHost: SettingsHost {
             firstDiscoveryWaiting = true
             await withCheckedContinuation { firstDiscovery = $0 }
         }
+        // Both sides run on the main actor, so a test that sees this count also sees what
+        // the caller did with the result.
+        defer { finishedDiscoveries += 1 }
         if skipDiscovery { return nil }
         return PreparedFormatConversion(format: format, folder: URL(fileURLWithPath: "/tmp"),
             folderResource: "folder", defaultDecision: UUID(), collectionToken: CollectionToken(),

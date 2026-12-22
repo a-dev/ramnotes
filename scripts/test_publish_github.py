@@ -52,6 +52,30 @@ class CandidateTests(unittest.TestCase):
                 pub.candidate(make_candidate(d, prefix='https://example.test/1.1.0-2'))
 
 
+    def test_refuses_feed_missing_from_hashes(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = make_candidate(d)
+            hashes = json.loads((c / 'SHA256.json').read_text())
+            del hashes['updates/appcast.xml']
+            (c / 'SHA256.json').write_text(json.dumps(hashes))
+            with self.assertRaisesRegex(ValueError, 'does not list'):
+                pub.candidate(c)
+
+    def test_refuses_hashed_paths_outside_the_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d) / 'outside'
+            outside.write_bytes(b'x')
+            (Path(d) / 'candidate').mkdir()
+            c = make_candidate(Path(d) / 'candidate')
+            (c / 'link').symlink_to(outside)
+            original = json.loads((c / 'SHA256.json').read_text())
+            for name in ('../outside', str(outside), 'link'):
+                with self.subTest(name):
+                    (c / 'SHA256.json').write_text(json.dumps({**original, name: hashlib.sha256(b'x').hexdigest()}))
+                    with self.assertRaisesRegex(ValueError, 'leaves the candidate'):
+                        pub.candidate(c)
+
+
 class PublishOrderTests(unittest.TestCase):
     def run_publish(self, d, live):
         calls = []
@@ -71,6 +95,18 @@ class PublishOrderTests(unittest.TestCase):
     def test_refuses_build_not_above_live_feed(self):
         with tempfile.TemporaryDirectory() as d:
             code, calls = self.run_publish(d, FEED % 2)
+            self.assertEqual((code, calls), (1, []))
+
+    def test_reads_live_build_from_enclosure_attribute(self):
+        live = (b'<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>'
+                b'<item><enclosure sparkle:version="%d"/></item></channel></rss>')
+        for build, expected in ((1, 0), (2, 1)):
+            with self.subTest(build), tempfile.TemporaryDirectory() as d:
+                self.assertEqual(self.run_publish(d, live % build)[0], expected)
+
+    def test_refuses_live_item_without_a_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, calls = self.run_publish(d, b'<rss><channel><item/></channel></rss>')
             self.assertEqual((code, calls), (1, []))
 
 

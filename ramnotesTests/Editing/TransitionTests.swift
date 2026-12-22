@@ -82,12 +82,13 @@ final class TransitionTests: XCTestCase {
         let mruController = try XCTUnwrap(coordinator.windows[eligibleMRU.id])
         let openedController = try XCTUnwrap(coordinator.windows[openedNote.id])
         XCTAssertEqual(coordinator.requestedFocus, eligibleMRU.id)
-        // A background XCTest host cannot force macOS to transfer foreground ownership.
-        if NSApp.isActive { XCTAssertTrue(mruController.window?.isKeyWindow == true) }
         XCTAssertTrue(mruController.window?.isVisible == true)
         XCTAssertTrue(olderController.window?.isVisible == true)
         XCTAssertTrue(openedController.window?.isVisible == true)
         XCTAssertGreaterThan(coordinator.metadata.notes[eligibleMRU.id]?.focusOrder ?? 0, 99)
+        // A background XCTest host cannot force macOS to transfer foreground ownership.
+        try XCTSkipUnless(NSApp.isActive, "Key window not checked: the test host is not the active app")
+        XCTAssertTrue(mruController.window?.isKeyWindow == true)
     }
 
     func testDeletedLastEligibleNoteFallsBackToList() async throws {
@@ -209,8 +210,9 @@ final class TransitionTests: XCTestCase {
         coordinator.perform(.reveal)
         XCTAssertEqual(coordinator.requestedFocus, prepared.notes[0].id)
         XCTAssertTrue(coordinator.windows[prepared.notes[0].id]?.window?.isVisible == true)
-        if NSApp.isActive { XCTAssertTrue(coordinator.windows[prepared.notes[0].id]?.window?.isKeyWindow == true) }
         XCTAssertNil(coordinator.windows[prepared.notes[1].id])
+        try XCTSkipUnless(NSApp.isActive, "Key window not checked: the test host is not the active app")
+        XCTAssertTrue(coordinator.windows[prepared.notes[0].id]?.window?.isKeyWindow == true)
     }
 
     func testEscapeWhileTransientUIIsActiveLeavesWindowsVisible() async throws {
@@ -379,14 +381,20 @@ extension TransitionTests {
         persistence.submit(.settings(AppSettings()))
         await waitForWrites(1, writer: writer)
         var enteredBarrier = false
-        let barrier = Task { enteredBarrier = true; try await persistence.flush() }
+        let returned = expectation(description: "The barrier returns while the later write is suspended")
+        let barrier = Task { enteredBarrier = true; try await persistence.flush(); returned.fulfill() }
         while !enteredBarrier { await Task.yield() }
         persistence.submit(.collection(CollectionMetadata()))
         await writer.release()
         await waitForWrites(2, writer: writer)
-        try await barrier.value
+        // A timeout here fails the test; the release below still lets a barrier that waits too long finish.
+        await fulfillment(of: [returned], timeout: 2)
         await writer.release()
+        try await barrier.value
         try await persistence.flush()
+        XCTAssertEqual(persistence.pendingCount, 0)
+        let count = await writer.count
+        XCTAssertEqual(count, 2)
     }
 
     func testMetadataFailureIsVisibleAndLatestSnapshotCanBeRetried() async throws {

@@ -91,6 +91,7 @@ bash scripts/check-phase.sh [BASE]
 ```
 
 The script checks whitespace since `BASE`, which defaults to `HEAD`. It checks Xcode source membership, layer boundaries, and relative documentation links.
+The boundary checks fail when `Domain` or `Application` imports AppKit, SwiftUI, or Cocoa, and when `Presentation` names `NoteStore`, `CatalogPersistence`, `RecoveryStore`, `FolderAccess`, or `RecoveryRecord`.
 
 
 ### Domain tests
@@ -209,7 +210,7 @@ When one sentence has two counts, use a substitution for each.
 bash scripts/check-localizations.sh
 ```
 
-The script checks both catalogs. It fails on a missing translation, a state other than `translated`, different placeholders from English, missing plural categories, and a changed `RAMnotes`.
+The script checks both catalogs. It fails on a missing translation, a state other than `translated`, different placeholders from English (a different type for any argument position), missing plural categories, and a changed `RAMnotes`.
 CI runs it in `.github/workflows/ci.yml`. Pass catalog paths to check other files.
 
 ### Pseudolanguage checks

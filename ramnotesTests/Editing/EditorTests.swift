@@ -26,6 +26,7 @@ final class EditorTests: XCTestCase {
             try Data(targetText.utf8).write(to: target)
             let linked = try await editor.relink(file: try await prepared.store.acquireFile(target))
             for _ in 0..<1000 where editor.note.locationRevision != linked.locationRevision { await Task.yield() }
+            // A fixed wait, twice the save debounce: it shows that no late save follows.
             try await Task.sleep(for: .seconds(1))
             XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), targetText)
             XCTAssertEqual(editor.textView.string, targetText)

@@ -35,7 +35,14 @@ def digest(data):
 
 
 def feed_builds(data):
-    return [int(v.text) for v in ET.fromstring(data).iter(SPARKLE + 'version')]
+    """Builds of every item, from <sparkle:version> or the enclosure attribute (both are valid Sparkle)."""
+    builds = []
+    for item in ET.fromstring(data).iter('item'):
+        found = [v.text or '' for v in item.findall(SPARKLE + 'version')]
+        found += [e.get(SPARKLE + 'version') for e in item.findall('enclosure') if e.get(SPARKLE + 'version') is not None]
+        require(found, 'feed item has no sparkle:version')
+        builds += sorted({int(v) for v in found})
+    return builds
 
 
 def candidate(path):
@@ -47,8 +54,12 @@ def candidate(path):
             f'candidate download prefix must be the GitHub release for tag {tag}')
     require(meta['feed_url'] == f'https://{REPO.split("/")[0]}.github.io/{REPO.split("/")[1]}/{FEED_PATH}',
             'candidate feed URL must be the GitHub Pages feed')
+    require('updates/appcast.xml' in hashes, 'SHA256.json does not list updates/appcast.xml')
     for name, expected in hashes.items():
-        require(digest((path / name).read_bytes()) == expected, f'{name} does not match SHA256.json')
+        file = path / name
+        require(not Path(name).is_absolute() and '..' not in Path(name).parts
+                and file.resolve().is_relative_to(path.resolve()), f'{name} in SHA256.json leaves the candidate')
+        require(digest(file.read_bytes()) == expected, f'{name} does not match SHA256.json')
     feed = (path / 'updates/appcast.xml').read_bytes()
     require(feed_builds(feed) == [build], 'candidate feed must contain exactly its own build')
     assets = [path / name for name in hashes if not name.endswith('appcast.xml')] + [path / 'SHA256.json']

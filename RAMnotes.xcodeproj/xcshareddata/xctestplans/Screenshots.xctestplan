@@ -69,7 +69,7 @@
   "testTargets" : [
     {
       "target" : {
-        "containerPath" : "container:ramnotes.xcodeproj",
+        "containerPath" : "container:RAMnotes.xcodeproj",
         "identifier" : "A00000000000000000000004",
         "name" : "ramnotesUITests"
       },

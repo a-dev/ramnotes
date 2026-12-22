@@ -24,7 +24,7 @@ fi
 
 cd "$ROOT_DIR"
 xcodebuild \
-  -project ramnotes.xcodeproj \
+  -project RAMnotes.xcodeproj \
   -scheme ramnotes \
   -configuration Debug \
   -destination 'platform=macOS,arch=arm64' \

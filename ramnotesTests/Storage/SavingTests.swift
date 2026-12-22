@@ -233,6 +233,7 @@ final class SavingTests: XCTestCase {
         }
         // Exercise the same event path as presenter delivery, without depending on its latency.
         await prepared.store.externalEvent(collectionToken: prepared.collectionToken, at: prepared.note.fileURL)
+        // A fixed wait: it shows that no reconcile follows.
         try await Task.sleep(for: debounce * 5)
         let passes = await prepared.store.reconcileCount
         XCTAssertEqual(passes, baseline, "Our verified save must not schedule a reconcile.")
@@ -590,6 +591,7 @@ final class SavingTests: XCTestCase {
         let exported = fixture.root.appendingPathComponent("export.txt")
         try await store.export(note.id, to: exported)
         XCTAssertEqual(try Data(contentsOf: exported), Data(latest.text.utf8))
+        // These two fixed waits show that a cancelled save never writes.
         try await Task.sleep(for: debounce * 3)
         XCTAssertEqual(try Data(contentsOf: url), Data("original".utf8))
 
@@ -767,6 +769,7 @@ final class SavingTests: XCTestCase {
             XCTAssertEqual(failure.code, code)
             let retryCount = await prepared.store.session.retryCounts[prepared.note.id]
             XCTAssertNil(retryCount, "Permission failure must not schedule a retry")
+            // A fixed wait, longer than the first automatic retry delay: it shows that no retry runs.
             try await Task.sleep(for: .milliseconds(1200))
             XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("original".utf8))
             let status = await prepared.store.status(prepared.note.id)
