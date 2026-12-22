@@ -9,18 +9,23 @@ struct MenuBarScrollFilter {
     var cooldown = 0.4
     private var toggledInGesture = false
     private var accumulated = 0.0
+    private var lastEvent = -Double.infinity
     private var lastAction = -Double.infinity
 
     mutating func receive(point: CGPoint, menuBars: [CGRect], deltaX: Double, deltaY: Double, inverted: Bool,
                           precise: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase, time: Double) -> Action? {
-        if phase.contains(.began) || !phase.intersection([.ended, .cancelled]).isEmpty {
+        // Some precise mice report no phases. For them, a pause starts a new scroll.
+        let phaseless = phase.isEmpty && momentum.isEmpty
+        let paused = time - lastEvent >= cooldown
+        lastEvent = time
+        if phase.contains(.began) || !phase.intersection([.ended, .cancelled]).isEmpty || (phaseless && paused) {
             toggledInGesture = false
             accumulated = 0
             axis = nil
         }
         let inside = menuBars.contains { point.x >= $0.minX && point.x <= $0.maxX && point.y >= $0.minY && point.y <= $0.maxY }
         guard inside, precise, momentum.isEmpty,
-              !phase.intersection([.began, .changed, .stationary]).isEmpty else { accumulated = 0; return nil }
+              phaseless || !phase.intersection([.began, .changed, .stationary]).isEmpty else { accumulated = 0; return nil }
         guard !toggledInGesture, time - lastAction >= cooldown else { accumulated = 0; return nil }
         if axis == nil {
             let x = abs(deltaX), y = abs(deltaY)
@@ -44,11 +49,15 @@ struct MenuBarScrollFilter {
 
 @MainActor
 final class GestureService {
-    private var global: Any?
-    private var local: Any?
+    nonisolated(unsafe) private var global: Any?
+    nonisolated(unsafe) private var local: Any?
     private var filter = MenuBarScrollFilter()
     private(set) var status = String(localized: "Menu-bar scroll is off.", comment: "Settings status when the menu bar scroll gesture is off")
     var invoke: ((MenuBarScrollFilter.Action) -> Void)?
+    deinit {
+        if let global { NSEvent.removeMonitor(global) }
+        if let local { NSEvent.removeMonitor(local) }
+    }
     func start(enabled: Bool, horizontal: Bool) {
         stop()
         filter.horizontalEnabled = horizontal
@@ -71,14 +80,33 @@ final class GestureService {
         global = nil; local = nil; filter = MenuBarScrollFilter()
         status = String(localized: "Menu-bar scroll is off.", comment: "Settings status when the menu bar scroll gesture is off")
     }
+    /// The menu bars on screen, in AppKit coordinates. A full-screen space with a hidden menu bar,
+    /// or a display without its own menu bar, has none. Reading window bounds needs no permission.
+    static func menuBarFrames(windows: [[String: Any]], primaryHeight: CGFloat) -> [CGRect] {
+        windows.compactMap { window in
+            guard window[kCGWindowOwnerName as String] as? String == "Window Server",
+                  window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow)),
+                  window[kCGWindowAlpha as String] as? Double ?? 0 > 0,
+                  let value = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: value) else { return nil }
+            // Window bounds start at the top of the primary display.
+            return CGRect(x: bounds.minX, y: primaryHeight - bounds.maxY, width: bounds.width, height: bounds.height)
+        }
+    }
+    private static func visibleMenuBars() -> [CGRect] {
+        guard let primary = NSScreen.screens.first,
+              let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return menuBarFrames(windows: windows, primaryHeight: primary.frame.maxY)
+    }
     var isListening: Bool { global != nil && local != nil }
     private func receive(_ event: NSEvent) {
         // A global monitor misses this app's own events. The local monitor catches those.
         // Track all gesture phases. Compute menu bar rectangles only near the top of a screen.
         let pointer = NSEvent.mouseLocation
         func barHeight(_ screen: NSScreen) -> CGFloat { max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) }
-        let nearTop = NSScreen.screens.contains { pointer.y >= $0.frame.maxY - barHeight($0) }
-        let bars = nearTop ? NSScreen.screens.map { CGRect(x: $0.frame.minX, y: $0.frame.maxY - barHeight($0), width: $0.frame.width, height: barHeight($0)) } : []
+        // A cheap check before the window lookup. A menu bar can be some points taller than the status bar.
+        let nearTop = NSScreen.screens.contains { pointer.y >= $0.frame.maxY - barHeight($0) - 16 }
+        let bars = nearTop ? Self.visibleMenuBars() : []
         if let action = filter.receive(point: pointer, menuBars: bars, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
             inverted: event.isDirectionInvertedFromDevice, precise: event.hasPreciseScrollingDeltas,
             phase: event.phase, momentum: event.momentumPhase, time: event.timestamp) { invoke?(action) }

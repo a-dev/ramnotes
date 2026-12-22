@@ -93,10 +93,6 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSUserIn
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayPreferencesChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        window.fontSizeRequested = { [weak editor] delta in
-            if let delta { editor?.adjustFontSize(by: delta) }
-            else { editor?.setFontSize(nil) }
-        }
         window.deleteRequested = { [weak self] in self?.deleteNote() }
         NotificationCenter.default.addObserver(self, selector: #selector(textTyped), name: NSText.didChangeNotification, object: editor.textView)
         announcements.isBusy = { [weak self] in

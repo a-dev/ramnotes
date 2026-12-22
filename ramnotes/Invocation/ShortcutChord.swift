@@ -13,13 +13,20 @@ struct ShortcutChord: Equatable, Sendable {
     static let decreaseFont = ShortcutChord(keyCode: UInt32(kVK_ANSI_Minus), modifiers: UInt32(cmdKey))
     static let resetFont = ShortcutChord(keyCode: UInt32(kVK_ANSI_0), modifiers: UInt32(cmdKey))
     // AppKit menus or the note window handle these.
-    var isReservedAppCommand: Bool {
-        let command = UInt32(cmdKey)
-        let shiftCommand = UInt32(cmdKey | shiftKey)
-        let fixedKeys: Set<UInt32> = [0, 3, 4, 5, 6, 7, 8, 9, 14, 45, 12, 13, 43, 50]
-        return (modifiers == command && fixedKeys.contains(keyCode))
-            || (modifiers == shiftCommand && [3, 5, 6, 44, 50].contains(keyCode))
-            || (modifiers == UInt32(cmdKey | optionKey) && keyCode == UInt32(kVK_ANSI_H))
+    var isReservedAppCommand: Bool { isReservedAppCommand { KeyLayoutTranslator.current($0, shift: $1, command: !$1) } }
+    /// Menus match the typed character, so the reserved keys follow the keyboard layout.
+    func isReservedAppCommand(translator: (UInt32, _ shift: Bool) -> String?) -> Bool {
+        func typed(shift: Bool) -> String {
+            if KeyLayoutTranslator.isPrintable(keyCode), let character = translator(keyCode, shift) { return character.lowercased() }
+            if shift, keyCode == UInt32(kVK_ANSI_Slash) { return "?" }
+            return fallbackKeyTitle.lowercased()
+        }
+        switch modifiers {
+        case UInt32(cmdKey): return ["a", "c", "e", "f", "g", "h", "n", "q", "v", "w", "x", "z", ",", "`"].contains(typed(shift: false))
+        case UInt32(cmdKey | shiftKey): return ["f", "g", "z", "`"].contains(typed(shift: false)) || typed(shift: true) == "?"
+        case UInt32(cmdKey | optionKey): return typed(shift: false) == "h"
+        default: return false
+        }
     }
     static let toggleWithList = ShortcutChord(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(controlKey | cmdKey))
     static let `default` = ShortcutChord(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(controlKey))
@@ -44,10 +51,11 @@ struct ShortcutChord: Equatable, Sendable {
     }
     var title: String { modifierSymbols + keyTitle }
     /// Menu items handle single-character keys only. The key monitor handles every chord.
-    var menuKeyEquivalent: String {
+    var menuKeyEquivalent: String { menuKeyEquivalent { KeyLayoutTranslator.current($0, command: true) } }
+    func menuKeyEquivalent(translator: (UInt32) -> String?) -> String {
         if keyCode == UInt32(kVK_Delete) { return "\u{8}" }
-        if keyCode == UInt32(kVK_ANSI_Minus) { return "-" }
-        let key = keyTitle.lowercased()
+        // The fixed table shows a typographic minus, which no key types.
+        let key = keyTitle(translator: translator).lowercased().replacingOccurrences(of: "−", with: "-")
         return key.count == 1 && key.first?.isASCII == true ? key : ""
     }
     var menuModifierMask: NSEvent.ModifierFlags {
@@ -112,7 +120,10 @@ enum KeyLayoutTranslator {
         return result
     }
 
-    static func current(_ keyCode: UInt32) -> String? {
+    static func current(_ keyCode: UInt32) -> String? { current(keyCode, shift: false) }
+
+    /// Some layouts, such as "Dvorak - QWERTY ⌘", type other characters while Command is down.
+    static func current(_ keyCode: UInt32, shift: Bool = false, command: Bool = false) -> String? {
         character(
             for: keyCode,
             current: { TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() },
@@ -121,11 +132,11 @@ enum KeyLayoutTranslator {
                 guard let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else { return false }
                 return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue())
             },
-            translate: translate
+            translate: { translate($0, $1, modifiers: UInt32((shift ? shiftKey : 0) | (command ? cmdKey : 0)) >> 8) }
         )
     }
 
-    private static func translate(_ source: TISInputSource, _ keyCode: UInt32) -> String? {
+    private static func translate(_ source: TISInputSource, _ keyCode: UInt32, modifiers: UInt32) -> String? {
         guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
         guard let bytes = CFDataGetBytePtr(data) else { return nil }
@@ -133,7 +144,7 @@ enum KeyLayoutTranslator {
         var length = 0
         var chars = [UniChar](repeating: 0, count: 4)
         let status = bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) {
-            UCKeyTranslate($0, UInt16(keyCode), UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()),
+            UCKeyTranslate($0, UInt16(keyCode), UInt16(kUCKeyActionDown), modifiers, UInt32(LMGetKbdType()),
                            OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeys, chars.count, &length, &chars)
         }
         guard status == noErr, length > 0 else { return nil }

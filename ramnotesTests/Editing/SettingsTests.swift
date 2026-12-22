@@ -306,6 +306,134 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), ["New Note", "Show Notes", "Show Note List", "", "Settings…", "About RAMnotes", "", "Quit RAMnotes"])
     }
 
+    func testMenuKeepsAppCommandsEnabledAndShortcutHintsAfterValidation() throws {
+        let oldMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = oldMenu }
+        var settings = AppSettings()
+        settings.setChord(ShortcutChord(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(cmdKey)), for: .moveToTrash)
+        // A sheet or a shortcut recording stops note commands, but not the app's own commands.
+        var state = AppMenuState(commandsAllowed: false, appCommandsAllowed: true, canAddNotes: true)
+        let menu = makeMenuController(state: { state }, settings: { settings })
+        menu.install()
+        defer { menu.stop() }
+        func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        let all = items(try XCTUnwrap(NSApp.mainMenu)) + menu.makeStatusMenu().items
+        for title in ["Settings…", "Quit RAMnotes", "About RAMnotes", "Show Notes", "Show Note List", "New Note"] {
+            let matches = all.filter { $0.title == title }
+            XCTAssertFalse(matches.isEmpty, title)
+            for item in matches { XCTAssertTrue(menu.validateMenuItem(item), title) }
+        }
+        let addFiles = try XCTUnwrap(all.first { $0.title == "Add Existing Files…" })
+        XCTAssertFalse(menu.validateMenuItem(addFiles))
+        state.appCommandsAllowed = false
+        XCTAssertFalse(menu.validateMenuItem(try XCTUnwrap(all.first { $0.title == "Quit RAMnotes" })))
+
+        let trash = try XCTUnwrap(all.first { $0.title.hasPrefix("Move to Trash…") })
+        XCTAssertEqual(trash.title, "Move to Trash… (⌘↑)")
+        _ = menu.validateMenuItem(trash)
+        XCTAssertEqual(trash.title, "Move to Trash… (⌘↑)")
+        state.selectedListNotes = 3
+        _ = menu.validateMenuItem(trash)
+        XCTAssertTrue(trash.title.hasSuffix("(⌘↑)"), trash.title)
+    }
+
+    func testKeyMonitorRoutesReboundFontShortcutsAndCommandsByCharacter() throws {
+        var settings = AppSettings()
+        var steps: [Int] = []
+        var commandsShown = 0
+        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNoteTone: .some(nil)) },
+            settings: { settings }, showCommands: { commandsShown += 1 }, changeFontSize: { steps.append($0) })
+
+        // German layout: the default physical key types an accent, and Plus is on the Next Note key.
+        XCTAssertTrue(menu.handle(try keyDown("´", code: 24, modifiers: .command)))
+        XCTAssertEqual(steps, [1])
+
+        // Swedish types Plus on the US minus key, and French types minus on the US equal key.
+        steps = []
+        XCTAssertTrue(menu.handle(try keyDown("+", code: 27, modifiers: .command)))
+        XCTAssertTrue(menu.handle(try keyDown("-", code: 24, modifiers: .command)))
+        XCTAssertTrue(menu.handle(try keyDown("à", code: 29, modifiers: .command)))
+        XCTAssertEqual(steps, [1, -1, 0])
+        XCTAssertEqual(AppMenuController.menuKey(for: .decreaseFont, typed: "+", settings: settings), "-")
+        XCTAssertEqual(AppMenuController.menuKey(for: .increaseFont, typed: "-", settings: settings), "+")
+        XCTAssertEqual(AppMenuController.menuKey(for: .increaseFont, typed: "=", settings: settings), "=")
+
+        // Commands follows the "?" character. On Dvorak, the US "/" key types Z, which belongs to Redo.
+        XCTAssertFalse(menu.handle(try keyDown("Z", code: 44, modifiers: [.command, .shift])))
+        XCTAssertTrue(menu.handle(try keyDown("?", code: 27, modifiers: [.command, .shift])))
+        XCTAssertEqual(commandsShown, 1)
+
+        steps = []
+        for (index, command) in [AppShortcut.increaseFont, .decreaseFont, .resetFont].enumerated() {
+            let code = [kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow][index]
+            settings.setChord(ShortcutChord(keyCode: UInt32(code), modifiers: UInt32(cmdKey)), for: command)
+            XCTAssertTrue(menu.handle(try keyDown("", code: UInt16(code), modifiers: .command)))
+        }
+        XCTAssertEqual(steps, [1, -1, 0])
+        for (key, code) in [("=", UInt16(24)), ("+", 69), ("-", 27), ("0", 29)] {
+            XCTAssertFalse(menu.handle(try keyDown(key, code: code, modifiers: .command)), "\(key) is free after rebinding")
+        }
+    }
+
+    func testRecordingStaysActiveWhenFocusMovesBetweenRecorders() throws {
+        let coordinator = SettingsCoordinator()
+        coordinator.show()
+        let window = try XCTUnwrap(coordinator.fileFormatPopUp?.window)
+        let controller = try XCTUnwrap(window.windowController as? SettingsController)
+        defer { controller.close() }
+        func views<T: NSView>(_ v: NSView, _ t: T.Type) -> [T] { ((v as? T).map { [$0] } ?? []) + v.subviews.flatMap { views($0, t) } }
+        let table = try XCTUnwrap(views(try XCTUnwrap(window.contentView), NSTableView.self).first)
+
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        controller.recorder.performClick(nil)
+        controller.listGlobalRecorder.performClick(nil)
+        XCTAssertTrue(coordinator.recordingShortcut)
+        XCTAssertNotNil(coordinator.shortcut.recordPressed)
+        controller.listGlobalRecorder.cancel()
+        XCTAssertFalse(coordinator.recordingShortcut)
+        XCTAssertNil(coordinator.shortcut.recordPressed)
+
+        table.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+        controller.nextNoteRecorder.performClick(nil)
+        XCTAssertNotNil(coordinator.shortcut.recordPressed, "A global shortcut pressed now is recorded")
+        XCTAssertNotNil(coordinator.listShortcut.recordPressed)
+        controller.previousNoteRecorder.performClick(nil)
+        XCTAssertTrue(coordinator.recordingShortcut)
+        XCTAssertNotNil(coordinator.shortcut.recordPressed)
+        controller.previousNoteRecorder.cancel()
+    }
+
+    func testRecorderThatCannotTakeFocusDoesNotStartRecording() throws {
+        final class Stubborn: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override func resignFirstResponder() -> Bool { false }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let stubborn = Stubborn()
+        let recorder = ShortcutRecorder()
+        window.contentView?.addSubview(stubborn)
+        window.contentView?.addSubview(recorder)
+        window.orderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(stubborn))
+        var states: [Bool] = []
+        recorder.recordingChanged = { states.append($0) }
+        recorder.performClick(nil)
+        XCTAssertEqual(states, [])
+        recorder.cancel()
+    }
+
+    func testPendingLoginApprovalCanBeTurnedOff() {
+        let controller = SettingsController(settings: AppSettings())
+        defer { controller.close() }
+        var requested: [Bool] = []
+        controller.loginChanged = { requested.append($0) }
+        controller.login.state = .mixed
+        controller.login.performClick(nil)
+        XCTAssertEqual(requested, [false])
+    }
+
     func testAutoHideDelayPopUpListsEveryChoiceSavesAndReopensWithSavedState() throws {
         let controller = SettingsController(settings: AppSettings())
         var saved: AppSettings?
@@ -1032,6 +1160,21 @@ final class DisplayNameTests: XCTestCase {
         XCTAssertEqual(recorded.first?.keyCode, 40)
         XCTAssertEqual(states, [true, false, true, false])
     }
+}
+
+@MainActor
+func makeMenuController(state: @escaping () -> AppMenuState, settings: @escaping () -> AppSettings = { AppSettings() },
+                        showCommands: @escaping () -> Void = {}, changeFontSize: @escaping (Int) -> Void = { _ in }) -> AppMenuController {
+    AppMenuController(commands: AppMenuCommands(showSettings: {}, quit: {}, searchNotes: {}, newNote: {}, showNotesFolder: {},
+        addExistingFiles: {}, trashActiveNote: {}, deleteSearchText: { false }, toggleList: {}, nextNote: {}, previousNote: {},
+        toggleNotes: {}, revealNotes: {}, showList: {}, showCommands: showCommands, changeFontSize: changeFontSize, changeTint: { _ in }),
+        state: state, settings: settings, updateTarget: nil)
+}
+
+@MainActor
+func keyDown(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags, window: Int = 0) throws -> NSEvent {
+    try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
 }
 
 private extension String {

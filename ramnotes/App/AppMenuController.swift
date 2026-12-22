@@ -31,6 +31,8 @@ struct AppMenuCommands {
 /// The values menu validation and shortcut routing read. The app coordinator supplies them.
 struct AppMenuState {
     var commandsAllowed = false
+    /// Settings, Quit, and the menu bar icon's commands. They do not act on a note, so only an app-modal dialog stops them.
+    var appCommandsAllowed = false
     var canAddNotes = false
     var canTrash = false
     /// Notes selected in the note list while it is the key window, otherwise zero.
@@ -178,27 +180,73 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         syncShortcuts()
         navigationMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
-                guard let self, self.state().commandsAllowed, NSApp.keyWindow != nil else { return false }
-                if event.keyCode == 44, event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .shift] {
-                    self.commands.showCommands()
-                    return true
-                }
-                let chord = ShortcutChord(event: event)
-                // Command-Delete is also a text command, and the text that has the caret wins.
-                if chord == .moveToTrash, self.commands.deleteSearchText() { return true }
-                switch AppShortcut.allCases.first(where: { self.settings().chord(for: $0) == chord }) {
-                case .nextNote: self.commands.nextNote()
-                case .previousNote: self.commands.previousNote()
-                case .noteList: self.commands.toggleList()
-                case .moveToTrash:
-                    guard self.state().canTrash else { return false }
-                    self.commands.trashActiveNote()
-                default: return false
-                }
-                return true
+                guard NSApp.keyWindow != nil else { return false }
+                return self?.handle(event) == true
             }
             return consumed ? nil : event
         }
+    }
+
+    /// Routes a key press in an app window to its command. Returns false to let AppKit handle it.
+    func handle(_ event: NSEvent) -> Bool {
+        let state = state()
+        guard state.commandsAllowed else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        // Match the typed character: the physical key that types "?" differs between layouts.
+        if modifiers == [.command, .shift], event.charactersIgnoringModifiers == "?" || event.characters == "?" {
+            commands.showCommands()
+            return true
+        }
+        let chord = ShortcutChord(event: event)
+        // Command-Delete is also a text command, and the text that has the caret wins.
+        if chord == .moveToTrash, commands.deleteSearchText() { return true }
+        let settings = settings()
+        let configured = AppShortcut.allCases.first { settings.chord(for: $0) == chord }
+        // A default zoom key types another zoom character on some layouts: the US minus key types "+" on Swedish.
+        let command = configured.map { Self.isDefaultZoom($0, settings) } == false ? configured
+            : Self.zoomCommand(for: event, settings: settings) ?? configured
+        switch command {
+        case .nextNote: commands.nextNote()
+        case .previousNote: commands.previousNote()
+        case .noteList: commands.toggleList()
+        case .moveToTrash:
+            guard state.canTrash else { return false }
+            commands.trashActiveNote()
+        case .increaseFont: return changeActiveFont(1, state)
+        case .decreaseFont: return changeActiveFont(-1, state)
+        case .resetFont: return changeActiveFont(0, state)
+        case nil: return false
+        }
+        return true
+    }
+    private func changeActiveFont(_ step: Int, _ state: AppMenuState) -> Bool {
+        guard state.activeNoteTone != nil else { return false }
+        commands.changeFontSize(step)
+        return true
+    }
+    /// The usual zoom keys, matched by the character they type, so Shift-Command-Plus and the
+    /// numeric keypad work on every layout. A rebound font command releases its keys.
+    private static func zoomCommand(for event: NSEvent, settings: AppSettings) -> AppShortcut? {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let command: AppShortcut
+        switch event.charactersIgnoringModifiers {
+        case "+", "=": command = .increaseFont
+        case "-" where modifiers == .command: command = .decreaseFont
+        case "0" where modifiers == .command: command = .resetFont
+        default: return nil
+        }
+        guard modifiers == .command || modifiers == [.command, .shift], isDefaultZoom(command, settings) else { return nil }
+        return command
+    }
+    private static let zoomCharacters: [AppShortcut: String] = [.increaseFont: "+=", .decreaseFont: "-", .resetFont: "0"]
+    private static func isDefaultZoom(_ command: AppShortcut, _ settings: AppSettings) -> Bool {
+        zoomCharacters[command] != nil && settings.chord(for: command) == command.defaultChord
+    }
+    /// Shows a default zoom command with its own character if its key types that of another zoom command.
+    static func menuKey(for command: AppShortcut, typed: String, settings: AppSettings) -> String {
+        guard isDefaultZoom(command, settings), !typed.isEmpty, let own = zoomCharacters[command], !own.contains(typed),
+              zoomCharacters.values.contains(where: { $0.contains(typed) }) else { return typed }
+        return String(own.prefix(1))
     }
 
     /// The menu of the menu bar extra. With the Dock icon off, macOS shows no main menu,
@@ -221,15 +269,19 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         let settings = settings()
         for (command, item) in commandItems {
             let chord = settings.chord(for: command)
-            item.keyEquivalent = chord.menuKeyEquivalent
+            item.keyEquivalent = Self.menuKey(for: command, typed: chord.menuKeyEquivalent, settings: settings)
             item.keyEquivalentModifierMask = chord.menuModifierMask
-            item.title = commandMenuTitle(command)
-            let base = item.title
-            if item.keyEquivalent.isEmpty { item.title = String(localized: "\(base) (\(chord.title))", comment: "Menu item title followed by its configured shortcut in parentheses. First value is the localized menu item title, second is the shortcut such as ⌃⌥Space") }
+            setTitle(commandMenuTitle(command), of: item, chord: chord)
         }
         toggleNotesMenuItem?.title = String(localized: "Toggle Notes (\((ShortcutChord(storedValue: settings.shortcut) ?? .default).title))", comment: "View menu item that shows or hides all notes. The value is the configured global shortcut, such as ⌃⌥Space")
         openLinkMenuItem?.keyEquivalent = settings.openLinkChord == nil ? "" : "\r"
         openLinkMenuItem?.keyEquivalentModifierMask = [.command, .option]
+    }
+    /// A menu cannot show every chord as a key equivalent, so the title carries the others.
+    private func setTitle(_ base: String, of item: NSMenuItem, chord: ShortcutChord) {
+        item.title = item.keyEquivalent.isEmpty
+            ? String(localized: "\(base) (\(chord.title))", comment: "Menu item title followed by its configured shortcut in parentheses. First value is the localized menu item title, second is the shortcut such as ⌃⌥Space")
+            : base
     }
     private func commandMenuTitle(_ command: AppShortcut) -> String {
         switch command {
@@ -276,11 +328,16 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let state = state()
         switch item.action {
-        case #selector(showNotesFolder), #selector(newNote(_:)), #selector(addExistingFiles(_:)): return state.canAddNotes
+        case #selector(showNotesFolder), #selector(newNote(_:)): return state.canAddNotes
+        case #selector(addExistingFiles(_:)): return state.commandsAllowed && state.canAddNotes
         case #selector(trashActiveNote(_:)):
-            item.title = state.selectedListNotes > 1
-                ? String(localized: "Move \(state.selectedListNotes) Notes to Trash…", comment: "File menu: move several selected notes to the Trash") : "Move to Trash…"
+            let title = state.selectedListNotes > 1
+                ? String(localized: "Move \(state.selectedListNotes) Notes to Trash…", comment: "File menu: move several selected notes to the Trash") : commandMenuTitle(.moveToTrash)
+            setTitle(title, of: item, chord: settings().chord(for: .moveToTrash))
             return state.canTrash
+        case #selector(showSettings(_:)), #selector(quit(_:)), #selector(showAbout(_:)), #selector(showHelp(_:)),
+             #selector(revealNotes(_:)), #selector(showList(_:)):
+            return state.appCommandsAllowed
         case #selector(changeFont(_:)): return state.activeNoteTone != nil
         case #selector(changeTint(_:)):
             let tone = item.tag == 0 ? nil : NoteBackgroundTone.allCases[item.tag - 1]

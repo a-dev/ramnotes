@@ -16,7 +16,7 @@ Control-Backslash toggles the group. Control-Command-Backslash includes the list
 
 In Settings > Windows, **Hide notes after inactivity** offers 1, 3, 5, or 10 minutes, or Never. The default is 3 minutes. The countdown starts when no RAMnotes window has focus: not a note window, the note list, or Settings. It needs a note window on screen, because otherwise there is nothing to hide. Minimized note windows do not count. Hiding RAMnotes, opening a sheet or modal dialog, or focusing any RAMnotes window stops the countdown. It starts again from the full delay when none of these apply. When it expires, RAMnotes hides the group just as the toggle shortcut does.
 
-If a new global shortcut fails to register, the previous shortcut stays active. Menu-bar gestures require precise scrolling and ignore momentum. They work without Accessibility or Input Monitoring permission.
+If a new global shortcut fails to register, the previous shortcut stays active. Menu-bar gestures require precise scrolling and ignore momentum. They work only over a menu bar that is on screen. They work without Accessibility or Input Monitoring permission.
 
 Windows appear on the current Space. RAMnotes restores each frame on a connected display. macOS can require a normal Space when another app uses fullscreen.
 

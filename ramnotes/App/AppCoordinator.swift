@@ -485,7 +485,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let listIsKey = NSApp.keyWindow === list.window
         return AppMenuState(
             commandsAllowed: commandsAllowed,
-            canAddNotes: commandsAllowed && !recoveryBlocked && store != nil && folder != nil,
+            appCommandsAllowed: NSApp.modalWindow == nil,
+            canAddNotes: NSApp.modalWindow == nil && !recoveryBlocked && store != nil && folder != nil,
             canTrash: canTrashActiveNote,
             selectedListNotes: listIsKey ? discovery.selectedNotes.count : 0,
             activeNoteTone: activeNote.map { .some($0.editor.backgroundTone) } ?? .none,

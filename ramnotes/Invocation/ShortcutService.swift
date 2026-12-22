@@ -9,6 +9,10 @@ final class ShortcutService {
     nonisolated(unsafe) private var hotKey: EventHotKeyRef?
     nonisolated(unsafe) private var handler: EventHandlerRef?
     private var pressed = false
+    private var lastPress: EventTime = 0
+    /// A held key repeats sooner than this. A later press means that macOS dropped the release,
+    /// for example during sleep or secure input.
+    private static let repeatWindow: EventTime = 2
     private var identifier: UInt32 = 1
     private(set) var chord: ShortcutChord?
     var toggle: () -> Void = {}
@@ -50,7 +54,13 @@ final class ShortcutService {
         let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &value)
         guard status == noErr, value.signature == signature, value.id == identifier, hotKey != nil else { return OSStatus(eventNotHandledErr) }
         switch GetEventKind(event) {
-        case UInt32(kEventHotKeyPressed): guard !pressed else { return noErr }; pressed = true; if let chord, let recordPressed { recordPressed(chord) } else { toggle() }
+        case UInt32(kEventHotKeyPressed):
+            let time = GetEventTime(event)
+            let repeated = pressed && time - lastPress < Self.repeatWindow
+            pressed = true
+            lastPress = time
+            guard !repeated else { return noErr }
+            if let chord, let recordPressed { recordPressed(chord) } else { toggle() }
         case UInt32(kEventHotKeyReleased): pressed = false
         default: return OSStatus(eventNotHandledErr)
         }

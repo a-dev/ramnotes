@@ -234,7 +234,8 @@ final class SettingsCoordinator {
             if restartGesture { gesture.start(enabled: settings.menuBarGestureEnabled, horizontal: settings.menuBarHorizontalGestureEnabled) }
             updateStatus()
         }
-        for recorder in [controller.recorder, controller.listGlobalRecorder] {
+        // A global shortcut pressed during any recording goes to the recorder, not to its action.
+        for recorder in [controller.recorder, controller.listGlobalRecorder] + Array(controller.appShortcutRecorders.values) {
             recorder.recordingChanged = { [weak self, weak recorder] recording in
                 guard let self else { return }
                 recordingShortcut = recording
@@ -242,9 +243,6 @@ final class SettingsCoordinator {
                 shortcut.recordPressed = capture
                 listShortcut.recordPressed = capture
             }
-        }
-        for recorder in controller.appShortcutRecorders.values {
-            recorder.recordingChanged = { [weak self] recording in self?.recordingShortcut = recording }
         }
         controller.recorder.recorded = { [weak self] in self?.registerShortcut($0, persist: true) }
         controller.listGlobalRecorder.recorded = { [weak self] in self?.registerListShortcut($0, persist: true) }

@@ -30,23 +30,7 @@ class GroupWindow: NSWindow {
     }
 
     var escape: (() -> Void)?
-    var fontSizeRequested: ((Double?) -> Void)?
     var deleteRequested: (() -> Void)?
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad])
-        if attachedSheet == nil, let fontSizeRequested,
-           modifiers == .command || modifiers == [.command, .shift] {
-            switch event.charactersIgnoringModifiers {
-            case "+", "=": fontSizeRequested(1)
-            case "-" where modifiers == .command: fontSizeRequested(-1)
-            case "0" where modifiers == .command: fontSizeRequested(nil)
-            default: return super.performKeyEquivalent(with: event)
-            }
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
 
     override func cancelOperation(_ sender: Any?) {
         if attachedSheet != nil { super.cancelOperation(sender) }

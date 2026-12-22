@@ -1465,14 +1465,16 @@ final class WindowTests: XCTestCase {
         let controller = NoteWindowController(editor: editor)
         let window = try XCTUnwrap(controller.window)
         let base = AppSettings().fontSize
-        for (key, modifiers, expected) in [("=", NSEvent.ModifierFlags.command, base + 1),
-                                            ("+", [.command, .shift], base + 2),
-                                            ("-", .command, base + 1), ("0", .command, base)] {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
-                context: nil, characters: key, charactersIgnoringModifiers: key,
-                isARepeat: false, keyCode: 0))
-            XCTAssertTrue(window.performKeyEquivalent(with: event))
+        // The application menu controller routes the keys, so rebinding a command releases them.
+        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNoteTone: .some(nil)) },
+            changeFontSize: { step in
+                if step == 0 { editor.setFontSize(nil) } else { editor.adjustFontSize(by: Double(step)) }
+            })
+        for (key, code, modifiers, expected) in [("=", UInt16(24), NSEvent.ModifierFlags.command, base + 1),
+                                                 ("+", 24, [.command, .shift], base + 2),
+                                                 ("-", 27, .command, base + 1), ("0", 29, .command, base)] {
+            let event = try keyDown(key, code: code, modifiers: modifiers, window: window.windowNumber)
+            XCTAssertTrue(menu.handle(event))
             XCTAssertEqual(editor.textView.font?.pointSize, CGFloat(expected))
         }
     }

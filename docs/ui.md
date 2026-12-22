@@ -2,7 +2,9 @@
 
 ## Commands
 
-The Commands button in the note list opens the app menus. Shift-Command-? opens them from an app window.
+The Commands button in the note list opens the app menus. Shift-Command-? opens them from an app window. The keyboard layout decides which key types `?`.
+
+Settings…, About RAMnotes, Help, Quit RAMnotes, New Note, and the menu bar icon's commands stay available while a sheet is open or a shortcut is being recorded. Only an app-modal dialog disables them.
 
 | Default shortcut | Action |
 | --- | --- |
@@ -15,6 +17,8 @@ The Commands button in the note list opens the app menus. Shift-Command-? opens 
 | Command-=, Command-minus, Command-0 | Increase, decrease, or reset the note font size |
 | Command-Comma | Open Settings |
 | Escape | Dismiss the current control or the Find bar, then hide the group on the next press |
+
+The font size shortcuts follow Settings > Shortcuts. While a font command keeps its default, Command with a key that types `+` or `=`, `-`, or `0` also works, including Shift-Command-Plus and the numeric keypad. A configured command on the same physical key wins. A menu title shows its shortcut in parentheses when the menu cannot show it as a key equivalent.
 
 ## Dock and menu bar
 
