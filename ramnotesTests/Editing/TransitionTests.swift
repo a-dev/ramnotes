@@ -966,14 +966,17 @@ extension TransitionTests {
         XCTAssertEqual(customEditor.note.fileURL, customURL)
         XCTAssertEqual(customEditor.textView.string, "custom edited")
         XCTAssertEqual(customEditor.textView.selectedRange(), NSRange(location: 1, length: 2))
-        XCTAssertTrue(customEditor.textView.undoManager?.canUndo == true)
         XCTAssertEqual(windows.metadata.notes[custom.id]?.backgroundTone, .purple)
         XCTAssertEqual(try String(contentsOf: customURL, encoding: .utf8), "custom edited")
         XCTAssertTrue(windows.windows[note.id]?.editor === editor)
         XCTAssertEqual(editor.textView.string, "first composed")
         XCTAssertEqual(editor.note.fileURL.deletingLastPathComponent(), destination)
-        XCTAssertTrue(editor.textView.undoManager?.canUndo == true)
         XCTAssertFalse(editor.textView.isEditable, "Successful Quit retains its own lock")
+        for view in [customEditor.textView, editor.textView] {
+            XCTAssertFalse(view.undoManager?.canUndo == true, "Undo changed locked text")
+            view.isEditable = true
+            XCTAssertTrue(view.undoManager?.canUndo == true, "The transaction lost the Undo history")
+        }
     }
 
     func testDefaultChangeMetadataFailureLeavesCollectionAndEditorIntact() async throws {

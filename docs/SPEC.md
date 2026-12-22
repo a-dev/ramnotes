@@ -22,7 +22,7 @@ Windows appear on the current Space. RAMnotes restores each frame on a connected
 
 ## Editing and saving
 
-RAMnotes saves automatically. Only a verified save to the original file clears its edited marker. Blank notes remain until deletion. The editor supports native text Undo, spelling, and Writing Tools.
+RAMnotes saves automatically. Only a verified save to the original file clears its edited marker. Blank notes remain until deletion. The editor supports native text Undo, spelling, and Writing Tools. Undo is unavailable while the text cannot be edited.
 
 The editor restores its selection and scroll position when the accepted modification timestamp matches. If the selection was scrolled out of view, it stays out of view while the text layout is the same. After a change of width or type size, the selection scrolls into view. Any timestamp change can indicate an external edit, even if the text matches. Changes that preserve the timestamp can escape detection.
 

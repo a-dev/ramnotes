@@ -173,7 +173,7 @@ Remove `--dry-run` for the real run. The script does these steps:
 
 If a step fails, the script stops and keeps the partial output. Fix the cause and run again with a new output folder. Do not change files after signing.
 
-`scripts/test_release.py` and `scripts/test_publish_github.py` test the scripts offline. `scripts/check-builds.sh` runs all `scripts/test_*.py`.
+`scripts/test_release.py` and `scripts/test_publish_github.py` test the scripts offline. `scripts/test_trash_service.py` checks `TrashService` on a temporary disk image, because the sandboxed hosted tests cannot write to another volume. `scripts/check-builds.sh` runs all `scripts/test_*.py`.
 
 ### Publish
 

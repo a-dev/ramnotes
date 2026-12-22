@@ -239,7 +239,7 @@ An unfinished move is settled first, as Retry does, and the note stays if its fi
 Storage checks pending edits, collection identity, location operations, file identity, and base revision before Trash.
 A failed catalog write after successful Trash leaves a dirty catalog for retry.
 
-External Trash publishes a tracked `.trashed` state without reading the file body.
+External Trash publishes a tracked `.trashed` state without reading the file body. `TrashService` recognizes the Trash of each volume: `~/.Trash`, and `.Trashes` on other disks.
 Pending text moves to a recovery note first. A note in Trash stays registered, so this publishes no `.removed` event. Startup does the same for the journal of a note already in Trash.
 Before disposal, a dirty or composing editor drains deliveries and submits its latest buffer through `retainForExternalTrash`.
 Recovery durably detaches that buffer without writing to Trash, then releases the pending edit and composition. It makes no second copy of text that a recovery note already holds. Changed composition requires another acknowledgement.
@@ -253,6 +253,7 @@ The promise retains its producer until the write completes.
 
 Operation-specific lock tokens control editor changes. Releasing one lock recomputes editability.
 Folder-change locks also cover editors opened during the transaction.
+While an editor is locked, Undo and Redo are disabled, also when a header button has the focus. The history stays for the end of the lock.
 Startup callers share one load task. Failed loads permit retry on activation or volume mount.
 Startup loads settings, recovery links, storage, recovery, and window metadata before reveal.
 One transaction at a time owns the store and the editors: a reconnection, a folder change (from its preparation on), a format conversion, or Quit. Others are rejected, and a reveal waits for the end. Hiding notes needs no transaction and cancels a waiting reveal. A recovery notice opens the note list during any transaction except Quit.

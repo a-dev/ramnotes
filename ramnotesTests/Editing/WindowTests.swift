@@ -1397,6 +1397,36 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(menu.item(at: 0)?.state, .on)
     }
 
+    /// Undo goes to the text view, or to the window when a header button has the focus.
+    func testUndoAndRedoWhileEditingIsLockedKeepTextAndHistory() async throws {
+        let prepared = try await makeWindowNotes()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.notes[0], focus: false)
+        let controller = try XCTUnwrap(coordinator.windows[prepared.notes[0].id])
+        let window = try XCTUnwrap(controller.window), editor = controller.editor
+        let original = editor.textView.string
+        editor.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
+        editor.capture()
+
+        for textFocused in [true, false] {
+            if textFocused { editor.textView.focusForUser() } else { window.makeFirstResponder(nil) }
+            XCTAssertEqual(window.firstResponder === editor.textView, textFocused)
+            for (action, before, after) in [("undo:", "typed " + original, original), ("redo:", original, "typed " + original)] {
+                let item = NSMenuItem(title: "", action: Selector(action), keyEquivalent: "")
+                func send() { _ = (window.firstResponder ?? window).tryToPerform(item.action!, with: nil) }
+                let lock = editor.beginEditingLock()
+                XCTAssertFalse(window.validateUserInterfaceItem(item), "\(action) is enabled while editing is locked")
+                send()
+                XCTAssertEqual(editor.textView.string, before, "\(action) changed locked text")
+                editor.endEditingLock(lock)
+                XCTAssertTrue(window.validateUserInterfaceItem(item))
+                send()
+                XCTAssertEqual(editor.textView.string, after, "\(action) was lost while editing was locked")
+            }
+        }
+    }
+
     func testOpenReusesControllerPreservesOpenStateAndSeparatesWindowFrames() async throws {
         let prepared = try await makeWindowNotes()
         let coordinator = WindowCoordinator(store: prepared.store)

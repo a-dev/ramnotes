@@ -49,7 +49,7 @@ final class PlainTextView: NSTextView {
         refreshDisplayColors()
     }
 
-    private let documentUndo = UndoManager()
+    private lazy var documentUndo = EditableUndoManager(self)
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private var detectedLinks: [NSTextCheckingResult]?
     private var detectedLinksSource: String?
@@ -302,4 +302,16 @@ final class PlainTextView: NSTextView {
         let range = NSRange(location: 0, length: (text as NSString).length)
         return linkDetector?.matches(in: text, range: range).filter { $0.url.map(canOpen) == true } ?? []
     }
+}
+
+/// AppKit applies an undo also to a view that is not editable, and Undo reaches the window when a button has the focus.
+/// The history stays, so Undo works again when editing resumes.
+private final class EditableUndoManager: UndoManager {
+    private weak var view: NSTextView?
+    init(_ view: NSTextView) { self.view = view; super.init() }
+    private var locked: Bool { view?.isEditable != true }
+    override var canUndo: Bool { !locked && super.canUndo }
+    override var canRedo: Bool { !locked && super.canRedo }
+    override func undo() { if !locked { super.undo() } }
+    override func redo() { if !locked { super.redo() } }
 }
