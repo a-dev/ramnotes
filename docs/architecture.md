@@ -100,18 +100,26 @@ A flush waits for earlier submissions. A newer persisted snapshot satisfies an o
 Verified resource identifiers follow moves and renames. Default-folder replacement requires the same parent identity.
 The volume UUID and file ID identify a file across remounts. If either is missing, folders use path keys and files lack resource identities.
 Uncertain default-folder identity produces a removal and an addition. Relinking rejects files tracked by another note.
+In the default folder, the scan decides which note owns a file. A bookmark that resolves to another path in that folder is ignored, because bookmarks resolve by path first and can name another note's file after a swap.
+One catalog write stores all locations of a swap or rotation. If a rename overwrites another note's file, the moved note takes that path, and the pending text of the overwritten note moves to a recovery note.
+A save that finds its file at a path that another note holds does not write. It keeps the pending edit and requests a reconciliation.
+A note found at a new path gets a new bookmark.
+
+Compare locations with `StorageFiles.sameFile` and `StorageFiles.sameDirectory`, which resolve symlinks in ancestor folders. Stored paths keep their spelling. For custom notes, a different spelling of the same path is not a move and does not advance the location revision.
 
 Filename generation uses the domain word list. Exclusive creation retries name collisions. See [word list attribution](../ramnotes/App/ThirdPartyNotices.txt).
 
 `registerFile` validates the file, acquires file access, reads UTF-8 under coordination, and checkpoints the catalog before publication.
 
 `FolderAccess` (`Infrastructure/Access/`) owns bookmark creation, security scopes, and lease lifetime.
+Each granted or resolved URL starts its own scope, and its lease stops that scope once. An existing lease at the same path stays valid for its holders.
+A URL derived from a granted folder has no scope. It shares a live lease at the same path.
 Finder drops can provide sandbox-granted URLs without a security scope.
 If scope acquisition fails, the adapter creates and resolves a file bookmark to obtain a scoped URL.
 
 Custom notes retain file grants. Default-folder discovery and creation retain a directory grant.
 Access renewal verifies the tracked file identity and checkpoints its bookmark before replacing leases.
-Background saves never open permission panels. Cancellation and failure release temporary leases.
+Background saves never open permission panels. Cancellation and failure release temporary leases, including those of a failed folder open.
 
 Stored parent grants migrate per note to verified file bookmarks without requesting new folder access.
 Migration checkpoints the file descriptor before releasing parent access. Failure preserves the original record and retained edits.

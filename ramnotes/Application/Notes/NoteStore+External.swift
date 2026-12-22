@@ -111,7 +111,7 @@ extension NoteStore {
     /// paths, missing stamps, uncached files), returns false and a full reconcile runs.
     private func isUnchanged(_ url: URL) -> Bool {
         guard let folder,
-              url.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path else { return false }
+              Self.sameDirectory(url.deletingLastPathComponent(), folder) else { return false }
         let name = url.lastPathComponent
         if StorageFiles.isTemporaryName(name) { return true }
         let local = folder.appendingPathComponent(name)
@@ -181,7 +181,7 @@ extension NoteStore {
         if catalog.defaultFolder != nil {
             do {
                 let (restored, current) = try folderAccess.restore(from: catalog)
-                if !current { try folderAccess.commit(restored, into: &catalog) }
+                if !current { try commitDefaultAccess(restored, into: &catalog) }
                 lease = restored
                 folder = restored.url
                 activeFolderIdentity = try StorageFiles.resourceID(restored.url)

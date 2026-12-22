@@ -11,7 +11,7 @@ enum CatalogPersistence {
     static func validate(_ value: CollectionCatalog) throws {
         let version = value.version, notes = value.notes, operations = value.operations, defaultBatches = value.defaultBatches
         guard version == 1, notes.allSatisfy({ $0.key == $0.value.id }),
-              Set(notes.values.map { [$0.parentResource ?? "", $0.path] }).count == notes.count,
+              Set(notes.values.map { RegistrationKey(parentResource: $0.parentResource, path: $0.path) }).count == notes.count,
               operations.allSatisfy({ $0.key == $0.value.id && $0.value.noteID == $0.value.source.id }),
               defaultBatches.allSatisfy({ $0.key == $0.value.id && Set($0.value.entries.map { $0.source.id }).count == $0.value.entries.count }) else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("The collection catalog is invalid or unsupported. Its original file was preserved.", comment: "Error when the catalog file of tracked notes cannot be read"))

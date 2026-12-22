@@ -183,13 +183,22 @@ actor NoteStore {
         }
         // Access repair is transient. Discovery must not replace a failed migration's
         // durable record with its unavailable presentation snapshot.
-        for index in mapping.indices where accessFailures[mapping[index].id] != nil {
+        // A note that the scan verified as available keeps its scanned location. Its published record
+        // has that location too, and a different saved revision would block every later save.
+        for index in mapping.indices where mapping[index].availability != .available && accessFailures[mapping[index].id] != nil {
             if let original = identities.identity(mapping[index].id) { mapping[index] = original }
         }
+        let relocated = Set(mapping.filter { $0.availability == .available && identities.identity($0.id)?.path != $0.path }.map(\.id))
         // A file bookmark lets us find a moved note after a restart without guessing
-        // from its name or text.
-        for index in mapping.indices where mapping[index].fileAccess == nil && mapping[index].availability == .available && accessFailures[mapping[index].id] == nil {
+        // from its name or text. A bookmark resolves by path first, so one made at an earlier path
+        // can lead to another note's file. Replace it.
+        for index in mapping.indices where mapping[index].availability == .available
+            && (accessFailures[mapping[index].id] == nil || relocated.contains(mapping[index].id)) {
             let url = URL(fileURLWithPath: mapping[index].path)
+            if let stored = mapping[index].fileAccess {
+                guard stored.url.path != url.path, !StorageFiles.sameFile(stored.url, url),
+                      (try? StorageFiles.fileResourceID(url)) == mapping[index].resource else { continue }
+            }
             if let bookmark = try? folderAccess.hooks.bookmark(url) {
                 mapping[index].fileAccess = NoteAccessDescriptor(url: url, bookmark: bookmark, scope: .file)
             }
@@ -197,6 +206,7 @@ actor NoteStore {
         _ = updated.set(mapping, parentResource: discovery.folderIdentity)
         guard updated.catalog.notes != identities.catalog.notes || identitiesDirty else { return }
         try writeIdentities(updated)
+        for id in relocated { accessFailures[id] = nil }
         for note in dropped { forget(note.id, path: note.path, keepingNotice: true) }
     }
 
@@ -281,6 +291,13 @@ actor NoteStore {
         unwrittenRemovals.removeAll()
     }
 
+    /// Saves a renewed default-folder grant and installs it, so a later in-memory checkpoint
+    /// does not write the old grant back.
+    func commitDefaultAccess(_ lease: FolderLease, into catalog: inout CollectionCatalog) throws {
+        try folderAccess.commit(lease, into: &catalog)
+        identities.setDefaultFolder(catalog.defaultFolder)
+    }
+
     func installCatalog(_ catalog: CollectionCatalog) {
         identities = IdentityMap(catalog: catalog)
         recordsEpoch &+= 1
@@ -334,7 +351,7 @@ actor NoteStore {
         var url = record.fileURL
         var failure = defaultAccessFailure
         var trashed = false
-        if let folder, url.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
+        if let folder, !Self.sameDirectory(url.deletingLastPathComponent(), folder) {
             _ = try customLocations(defaultURL: folder, only: id)
             if let location = identities.identity(id) {
                 url = URL(fileURLWithPath: location.path)
@@ -386,7 +403,7 @@ actor NoteStore {
             observerToken = token
         }
         let custom = records.filter {
-            $0.value.fileURL.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL
+            !Self.sameDirectory($0.value.fileURL.deletingLastPathComponent(), folder)
         }
         for id in fileObservers.keys where custom[id] == nil {
             fileObservers.removeValue(forKey: id)?.cancel()

@@ -93,8 +93,8 @@ struct FolderScanner: Sendable {
         } catch {
             try check()
             guard !identities.mapping.isEmpty else { throw error }
-            key = identities.mapping.first { URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL }?.parentResource ?? "unavailable:\(folder.path)"
-            unavailable = identities.mapping.filter { URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL }.map {
+            key = identities.mapping.first { StorageFiles.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), folder) }?.parentResource ?? "unavailable:\(folder.path)"
+            unavailable = identities.mapping.filter { StorageFiles.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), folder) }.map {
                 var location = $0
                 location.availability = .unavailable(reason: NoteFailureMapping.operationError(error).localizedDescription)
                 return location
@@ -111,11 +111,11 @@ struct FolderScanner: Sendable {
                 (candidate.resource == operation.destinationResource || (!operation.crossVolume && candidate.resource == operation.source.resource))
             }
         }
-        var candidatePaths = Set(candidates.map { $0.url.resolvingSymlinksInPath().standardizedFileURL.path })
+        var candidatePaths = Set(candidates.map { StorageFiles.comparisonPath($0.url) })
         for location in custom {
             try check()
             let url = URL(fileURLWithPath: location.path)
-            let canonicalPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+            let canonicalPath = StorageFiles.comparisonPath(url)
             if candidatePaths.contains(canonicalPath) { continue }
             if location.availability == .available, (try? StorageFiles.supported(url)) == true {
                 candidatePaths.insert(canonicalPath)

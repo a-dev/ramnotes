@@ -64,7 +64,7 @@ extension NoteStore {
     }
 
     static func sameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.resolvingSymlinksInPath().standardizedFileURL == rhs.resolvingSymlinksInPath().standardizedFileURL
+        StorageFiles.sameDirectory(lhs, rhs)
     }
 
     func changeDefaultFolder(to requested: URL, moveExisting: Bool,
@@ -119,7 +119,8 @@ extension NoteStore {
         // Add every note found in the new folder. Custom and old-default notes stay
         // tracked on disk even if no move starts.
         for var location in destinationScan.discovery.mapping {
-            if let previous = identities.identity(location.id), previous.path != location.path,
+            if let previous = identities.identity(location.id),
+               !StorageFiles.sameFile(URL(fileURLWithPath: previous.path), URL(fileURLWithPath: location.path)),
                let resource = location.resource, previous.resource == resource,
                (try? StorageFiles.fileResourceID(URL(fileURLWithPath: previous.path))) == resource {
                 throw NoteOperationError.conflict

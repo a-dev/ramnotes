@@ -1,4 +1,5 @@
 import ramnotesDomain
+import Synchronization
 import XCTest
 @testable import ramnotes
 
@@ -816,19 +817,166 @@ private func makeFolderEdit(_ note: NoteSnapshot, collectionToken: CollectionTok
 }
 
 extension FolderTests {
-    func testSharedLeasesStartOnceAndStopAfterLastOwner() throws {
+    func testEachGrantStartsAndStopsItsOwnScope() throws {
         let fixture = try TestFixture()
         let hooks = FolderHookRecorder()
         let folder = try makeFolder(named: "Shared", in: fixture.root, text: "shared")
         let access = FolderAccess(support: fixture.root, hooks: hooks.hooks)
         var first: FolderLease? = try access.acquire(folder)
         var second: FolderLease? = try access.acquire(folder)
-        XCTAssertTrue(first === second)
-        XCTAssertEqual(hooks.counts.started, 1)
+        XCTAssertFalse(first === second)
+        XCTAssertEqual(hooks.counts.started, 2)
         first = nil
-        XCTAssertEqual(hooks.counts.stopped, 0)
+        XCTAssertEqual(hooks.counts.stopped, 1, "The other holder keeps its scope")
         second = nil
-        XCTAssertEqual(hooks.counts.stopped, 1)
+        XCTAssertEqual(hooks.counts.stopped, 2)
+        withExtendedLifetime((first, second)) {}
+    }
+
+    func testURLWithoutScopeSharesTheOldestAndNewestLiveLease() throws {
+        let fixture = try TestFixture()
+        let folder = try makeFolder(named: "Shared", in: fixture.root, text: "shared")
+        let scoped = Mutex(true)
+        let counts = Mutex((starts: 0, stops: 0))
+        var hooks = FolderAccessHooks()
+        hooks.start = { _ in
+            guard scoped.withLock({ $0 }) else { return false }
+            counts.withLock { $0.starts += 1 }
+            return true
+        }
+        hooks.stop = { _ in counts.withLock { $0.stops += 1 } }
+        let access = FolderAccess(support: fixture.root, hooks: hooks)
+        var held: FolderLease? = try access.acquire(folder)
+        var transient: FolderLease? = try access.acquire(folder)
+        // A URL built from a path has no scope of its own.
+        scoped.withLock { $0 = false }
+        XCTAssertTrue(try access.acquire(folder) === transient)
+        transient = nil
+        XCTAssertTrue(try access.acquire(folder) === held, "A released newer grant must not hide the older live one")
+        XCTAssertEqual(counts.withLock { $0.starts }, 2)
+        held = nil
+        XCTAssertThrowsError(try access.acquire(folder))
+        XCTAssertEqual(counts.withLock { $0.stops }, 2)
+        withExtendedLifetime((held, transient)) {}
+    }
+
+    /// Restore File Access: the note still holds a lease whose grant no longer works.
+    func testNewFileGrantReplacesDeadLeaseAtTheSamePath() async throws {
+        let fixture = try TestFixture()
+        let file = try makeFolder(named: "Custom", in: fixture.root, text: "custom").appendingPathComponent("Same.txt")
+        let working = Mutex(0)
+        var hooks = FolderAccessHooks()
+        hooks.start = { _ in working.withLock { $0 += 1 }; return true }
+        hooks.stop = { _ in working.withLock { $0 -= 1 } }
+        hooks.resolve = { (URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)), false) }
+        hooks.bookmark = { url in
+            guard url.path.contains("/Notes") || working.withLock({ $0 }) > 0 else { throw NoteOperationError.permissionDenied }
+            return Data(url.path.utf8)
+        }
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.registerFile(file, collectionToken: selection.collectionToken)
+        let old = await store.accessLeases[note.id]
+        // The system revokes the old scope. The old lease object stays alive.
+        working.withLock { $0 = 0 }
+        let renewed = try await store.renewFileAccess(note.id, file: store.acquireFile(file),
+            collectionToken: selection.collectionToken, locationRevision: note.locationRevision)
+        XCTAssertEqual(renewed.text, "custom")
+        let new = await store.accessLeases[note.id]
+        XCTAssertFalse(old?.first === new?.first)
+        withExtendedLifetime(old) {}
+    }
+
+    func testLeaseRegistryDropsReleasedPaths() {
+        var registry = LeaseRegistry()
+        let kept = FolderLease(url: URL(fileURLWithPath: "/kept"), stop: { _ in })
+        registry.add(kept)
+        for index in 0..<1_000 { registry.add(FolderLease(url: URL(fileURLWithPath: "/gone/\(index)"), stop: { _ in })) }
+        XCTAssertLessThanOrEqual(registry.pathCount, 33)
+        XCTAssertTrue(registry.live(at: "/kept") === kept)
+        XCTAssertNil(registry.live(at: "/gone/999"))
+    }
+
+    func testContainerFolderNeedsNoScopeWithOrWithoutTrailingSlash() throws {
+        let fixture = try TestFixture()
+        var hooks = FolderAccessHooks()
+        hooks.start = { _ in false }
+        let access = FolderAccess(support: fixture.root, hooks: hooks)
+        try FileManager.default.createDirectory(at: access.defaultURL, withIntermediateDirectories: true)
+        for isDirectory in [true, false] {
+            let url = URL(fileURLWithPath: access.defaultURL.path, isDirectory: isDirectory)
+            let lease = try access.acquire(url)
+            XCTAssertEqual(try access.descriptor(for: lease).scope, .appContainer)
+            var catalog = CollectionCatalog()
+            try access.commit(lease, into: &catalog)
+            XCTAssertEqual(catalog.defaultFolder?.scope, .appContainer)
+        }
+    }
+
+    func testRecoveryFolderIsRejectedInAnyCase() throws {
+        let fixture = try TestFixture()
+        let access = FolderAccess(support: fixture.root, hooks: FolderHookRecorder().hooks)
+        for name in ["Recovery", "recovery", "RECOVERY/Retained"] {
+            let folder = fixture.root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("note.txt")
+            try Data("text".utf8).write(to: file)
+            XCTAssertThrowsError(try access.acquire(folder), name)
+            XCTAssertThrowsError(try access.acquireFile(file), name)
+            XCTAssertThrowsError(try access.acquireDestinationFile(folder.appendingPathComponent("new.txt")), name)
+        }
+        XCTAssertThrowsError(try access.acquire(fixture.root), "The parent of Recovery")
+        XCTAssertNoThrow(try access.acquire(makeFolder(named: "Recovery notes", in: fixture.root, text: "ok")))
+    }
+
+    func testCatalogAndIdentityMapAgreeOnRegistrationKeys() throws {
+        let fixture = try TestFixture()
+        var map = IdentityMap()
+        for parent in [nil, "", "parent"] {
+            _ = map.remember(NoteLocationRecord(id: NoteID(), resource: nil, path: "/a.txt", parentResource: parent))
+        }
+        XCTAssertEqual(map.mapping.count, 3)
+        let url = fixture.root.appendingPathComponent("collection.json")
+        try CatalogPersistence.save(map.catalog, at: url)
+        XCTAssertEqual(try CatalogPersistence.load(at: url), map.catalog)
+    }
+
+    func testRenewedDefaultFolderSurvivesLaterInMemoryCheckpoint() async throws {
+        let fixture = try TestFixture()
+        let hooks = FolderHookRecorder()
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks.hooks)
+        let selection = try await store.openSelectedFolder()
+        let original = fixture.root.appendingPathComponent("Original", isDirectory: true)
+        try FileManager.default.createDirectory(at: original, withIntermediateDirectories: true)
+        let changed = try await store.changeDefaultFolder(to: original, moveExisting: false, from: selection.collectionToken)
+        let renamed = fixture.root.appendingPathComponent("Renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: original, to: renamed)
+        hooks.redirect(original, to: renamed)
+        try await store.reconcile(collectionToken: changed.collectionToken)
+        try await store.checkpointMemoryCatalog { _ in }
+        let saved = try CatalogPersistence.load(at: fixture.root.appendingPathComponent("collection.json"))
+        XCTAssertEqual(saved.defaultFolder?.url.path, renamed.path)
+    }
+
+    func testFailedOpenReleasesGrantsAndFailures() async throws {
+        let fixture = try TestFixture()
+        let hooks = FolderHookRecorder()
+        let parent = try makeFolder(named: "Custom", in: fixture.root, text: "custom")
+        let initial = try NoteStore(support: fixture.root, folderAccessHooks: hooks.hooks)
+        let selection = try await initial.openSelectedFolder()
+        _ = try await initial.registerFile(parent.appendingPathComponent("Same.txt"), collectionToken: selection.collectionToken)
+        let before = hooks.counts
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks.hooks)
+        // Cancellation arrives after the custom grants are restored.
+        let open = Task { try await store.openSelectedFolder { _ in withUnsafeCurrentTask { $0?.cancel() } } }
+        do { _ = try await open.value; XCTFail("Expected cancellation") } catch is CancellationError {}
+        let leases = await store.accessLeases
+        XCTAssertTrue(leases.isEmpty)
+        let after = hooks.counts
+        XCTAssertGreaterThan(after.started, before.started)
+        XCTAssertEqual(after.started - before.started, after.stopped - before.stopped)
+        let reopened = try await store.openSelectedFolder()
+        XCTAssertEqual(reopened.notes.map(\.text), ["custom"])
     }
 
     func testAcquireRejectsUnreadableFolderWithPermissionFailure() throws {

@@ -47,6 +47,10 @@ extension NoteStore {
     func openSelectedFolder(progress: (@Sendable ([NoteSnapshot]) -> Void)? = nil) throws -> FolderSelection {
         guard folder == nil else { throw NoteOperationError.inputOutput(LocalizedStringResource("A notes folder is already active", comment: "Error when a notes folder is chosen while another is already open")) }
         try fault(.folderAccess)
+        // A failed or cancelled open leaves no grants or failures behind. The next attempt restores its own.
+        let prior = (leases: accessLeases, failures: accessFailures)
+        var opened = false
+        defer { if !opened { (accessLeases, accessFailures) = (prior.leases, prior.failures) } }
         let acquired: FolderLease?
         let selectedURL: URL
         var accessFailure: NoteOperationError?
@@ -63,21 +67,26 @@ extension NoteStore {
         let operationDiagnostics = reconcileLocationOperations()
         let token = CollectionToken()
         let identity = (try? StorageFiles.resourceID(selectedURL)) ?? identities.mapping.first {
-            URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL == selectedURL.standardizedFileURL
+            Self.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), selectedURL)
         }?.parentResource
         let custom = try customLocations(defaultURL: selectedURL)
         let result = try scanner.run(selectedURL, identities: identities, cache: bodyCache, collectionToken: token,
                                      custom: custom, defaultFailure: accessFailure, check: { try Task.checkCancellation() })
+        // Commit first: it clears the failure of a note that the scan found again.
+        try commitIdentities(result.discovery)
         let notes = result.snapshots.map { note in
             var note = note
             note.accessFailure = accessFailures[note.id] ?? note.accessFailure
             return note
         }
-        try commitIdentities(result.discovery)
         bodyCache = result.cache
         progress?(notes)
         try Task.checkCancellation()
-        if let acquired { try folderAccess.commit(acquired) }
+        if let acquired {
+            var catalog = try CatalogPersistence.load(at: folderAccess.selectionURL)
+            try commitDefaultAccess(acquired, into: &catalog)
+        }
+        opened = true
         resetFolderState()
         lease = acquired
         defaultAccessFailure = accessFailure

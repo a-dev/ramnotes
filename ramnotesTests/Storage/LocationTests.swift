@@ -539,6 +539,72 @@ final class LocationTests: XCTestCase {
         }
     }
 
+    func testRepeatedMoveRetriesKeepOneGrantPerPath() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture, fault: {
+            if $0 == .moveCatalog { throw NoteOperationError.permissionDenied }
+        })
+        guard case .interrupted = await move(store, note, to: directory.appendingPathComponent("moved.txt")).outcome
+        else { return XCTFail("Expected interruption") }
+        _ = await store.reconcileLocationOperations()
+        let first = await store.accessLeases[note.id]?.count
+        for _ in 0..<5 { _ = await store.reconcileLocationOperations() }
+        let last = await store.accessLeases[note.id]
+        XCTAssertGreaterThan(last?.count ?? 0, 0)
+        XCTAssertEqual(last?.count, first)
+        XCTAssertEqual(Set(last?.map(\.url.path) ?? []).count, last?.count)
+    }
+
+    /// A symlink in an ancestor gives one file two spellings. A bookmark returns the other one.
+    func testSymlinkedAncestorCausesNoConflictOrRevisionChurn() async throws {
+        let fixture = try TestFixture()
+        let aliasRoot = try TestFixture()
+        let alias = aliasRoot.root.appendingPathComponent("Alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.root)
+        var aliasHooks = hooks
+        let real = fixture.root.path
+        aliasHooks.resolve = { data in
+            let path = String(decoding: data, as: UTF8.self)
+            return (URL(fileURLWithPath: path.hasPrefix(real) ? alias.path + path.dropFirst(real.count) : path), false)
+        }
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: aliasHooks)
+        let selection = try await store.openSelectedFolder()
+        let inside = selection.url.appendingPathComponent("inside.txt")
+        try Data("inside".utf8).write(to: inside)
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("custom".utf8).write(to: custom)
+        _ = try await store.registerFile(custom, collectionToken: selection.collectionToken)
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let before = await store.records
+        XCTAssertEqual(before.count, 2)
+        for pass in 0..<3 {
+            // A new file ID makes the store resolve the bookmark of the default-folder note again.
+            try Data("inside \(pass)".utf8).write(to: inside, options: .atomic)
+            try await store.reconcile(collectionToken: selection.collectionToken)
+        }
+        let after = await store.records
+        XCTAssertEqual(Set(after.keys), Set(before.keys))
+        for (id, note) in after {
+            XCTAssertEqual(note.availability, .available)
+            XCTAssertNil(note.accessFailure)
+            XCTAssertEqual(note.locationRevision, before[id]?.locationRevision)
+            XCTAssertEqual(note.fileURL.path, before[id]?.fileURL.path, "Stored spelling stays")
+        }
+
+        // The same folder, chosen by its other spelling, is not a second location of the note.
+        let changed = try await store.changeDefaultFolder(to: alias.appendingPathComponent("Custom", isDirectory: true),
+            moveExisting: false, from: selection.collectionToken)
+        XCTAssertNil(changed.error)
+        let tracked = await store.identities.mapping
+        XCTAssertEqual(Set(tracked.map(\.id)), Set(before.keys))
+    }
+
+    private func directory(_ name: String, in fixture: TestFixture) throws -> URL {
+        let url = fixture.root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
     func testUncheckpointedCopyNeverDeletesEitherFileBasedOnText() async throws {
         let fixture = try TestFixture()
         let (note, target, _) = try await prepareCopy(fixture)

@@ -76,7 +76,7 @@ extension NoteStore {
             do {
                 try Task.checkCancellation()
                 guard let location = identities.identity(candidate.id),
-                      location.path == folder.appendingPathComponent(candidate.name).path,
+                      StorageFiles.sameFile(URL(fileURLWithPath: location.path), folder.appendingPathComponent(candidate.name)),
                       location.revision == candidate.locationRevision,
                       location.parentResource == prepared.folderResource,
                       records[candidate.id]?.availability == .available,
@@ -157,12 +157,12 @@ extension NoteStore {
             let origin = URL(fileURLWithPath: source.path)
             try verifyLocationSource(source, revision: note.fileRevision)
             let sameResource = (try? StorageFiles.fileResourceID(target)) == source.resource
-            if sameResource && origin.lastPathComponent == target.lastPathComponent && origin.deletingLastPathComponent().resolvingSymlinksInPath() == target.deletingLastPathComponent().resolvingSymlinksInPath() {
+            if sameResource && origin.lastPathComponent == target.lastPathComponent && Self.sameDirectory(origin.deletingLastPathComponent(), parentURL) {
                 return NoteMoveResult(noteID: id, location: source.applicationLocation, outcome: .unchanged)
             }
             if StorageFiles.exists(target), !sameResource { throw NoteOperationError.destinationOccupied }
             // The same file under another folder entry is a hard link, not a rename.
-            if sameResource, origin.deletingLastPathComponent().resolvingSymlinksInPath() != target.deletingLastPathComponent().resolvingSymlinksInPath() {
+            if sameResource, !Self.sameDirectory(origin.deletingLastPathComponent(), parentURL) {
                 throw NoteOperationError.destinationOccupied
             }
             // File-only moves copy first so the source survives until a destination
@@ -257,8 +257,8 @@ extension NoteStore {
                     try LocationFiles.removeSource(operation, from: from, to: to,
                         coordinator: coordinator,
                         syncParentDirectory: operation.source.access != nil ||
-                            source.deletingLastPathComponent() == folderAccess.defaultURL ||
-                            source.deletingLastPathComponent() == lease?.url,
+                            Self.sameDirectory(source.deletingLastPathComponent(), folderAccess.defaultURL) ||
+                            lease.map { Self.sameDirectory(source.deletingLastPathComponent(), $0.url) } == true,
                         fault: fault)
                     try operation.transition { try $0.advance(to: .sourceRemoved) }
                     try persistLocationOperation(operation)
@@ -319,14 +319,19 @@ extension NoteStore {
         for var operation in unfinishedLocationOperations() {
             do {
                 var retained = accessLeases[operation.noteID] ?? []
+                // Each retry gets new grants. They replace the grants of the last retry.
+                func retain(_ lease: FolderLease) {
+                    retained.removeAll { $0.url.path == lease.url.path }
+                    retained.append(lease)
+                }
                 if operation.stage == .prepared || operation.stage == .destinationVerified,
                    let access = operation.source.access {
                     let (sourceLease, _) = try folderAccess.restore(access)
-                    retained.append(sourceLease)
+                    retain(sourceLease)
                 }
-                if let access = operation.source.fileAccess, let restored = try? folderAccess.restore(access) { retained.append(restored.0) }
+                if let access = operation.source.fileAccess, let restored = try? folderAccess.restore(access) { retain(restored.0) }
                 let (parent, _) = try folderAccess.restore(operation.destination)
-                retained.append(parent)
+                retain(parent)
                 accessLeases[operation.noteID] = retained
                 try performLocationOperation(&operation, parent: parent)
             } catch {

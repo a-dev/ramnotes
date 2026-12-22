@@ -1,5 +1,6 @@
 import ramnotesDomain
 import Darwin
+import Synchronization
 import XCTest
 @testable import ramnotes
 
@@ -345,6 +346,200 @@ final class ExternalTests: XCTestCase {
         XCTAssertEqual(note.fileURL, renamedURL)
         XCTAssertEqual(pending?.text, edit.text)
         XCTAssertTrue(try promotedNotes(in: prepared.folder).isEmpty, "A pure rename is not a conflict")
+    }
+
+    func testSwappedFilesKeepIdentityAndPendingEditsThroughRestart() async throws {
+        try await checkRotation(["a", "b"], reconcileFirst: true)
+    }
+
+    func testThreeWayRotationKeepsIdentityAndPendingEditsThroughRestart() async throws {
+        try await checkRotation(["a", "b", "c"], reconcileFirst: true)
+    }
+
+    func testSaveBeforeReconcileFollowsSwapsAndRotations() async throws {
+        try await checkRotation(["a", "b"], reconcileFirst: false)
+        try await checkRotation(["a", "b", "c"], reconcileFirst: false)
+    }
+
+    /// Moves each file to the path of the next one while every note has an unsaved edit.
+    private func checkRotation(_ names: [String], reconcileFirst: Bool) async throws {
+        let prepared = try await makeExternalNotes(names)
+        let (store, folder, token) = (prepared.store, prepared.folder, prepared.collectionToken)
+        for name in names {
+            _ = await store.submit(makeExternalEdit(prepared.notes[name]!, collectionToken: token, text: "edited \(name)"))
+        }
+        let targets = Dictionary(uniqueKeysWithValues: zip(names, names.dropFirst() + names.prefix(1)))
+        try rotate(targets, in: folder)
+        if !reconcileFirst {
+            for edit in await store.pending.values { _ = await store.save(edit) }
+        }
+        // The second pass sees notes whose bookmarks were made at the old paths.
+        for _ in 0..<3 { try await store.reconcile(collectionToken: token) }
+        try await store.flush()
+        for name in names {
+            let id = prepared.notes[name]!.id, url = folder.appendingPathComponent("\(targets[name]!).txt")
+            let record = await store.records[id]
+            XCTAssertEqual(record?.fileURL.lastPathComponent, url.lastPathComponent)
+            XCTAssertEqual(record?.availability, .available)
+            XCTAssertNil(record?.accessFailure)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "edited \(name)")
+            // The livelock rejected every edit after the swap.
+            let next = EditSnapshot(id: id, collectionToken: token, revision: EditRevision(rawValue: 9),
+                baseRevision: record?.fileRevision, text: "again \(name)", locationRevision: record?.locationRevision ?? LocationRevision())
+            guard case .saved = await store.save(next) else { return XCTFail("A later edit of \(name) was rejected") }
+        }
+        XCTAssertTrue(try promotedNotes(in: folder).isEmpty, "A pure rename is not a conflict")
+
+        let restarted = try NoteStore(support: prepared.fixture.root, folderAccessHooks: externalHooks)
+        let reopened = try await restarted.openSelectedFolder()
+        XCTAssertEqual(reopened.notes.count, names.count)
+        for name in names {
+            let note = reopened.notes.first { $0.id == prepared.notes[name]!.id }
+            XCTAssertEqual(note?.text, "again \(name)")
+            XCTAssertEqual(note?.fileURL.lastPathComponent, "\(targets[name]!).txt")
+            // Launch resolves every bookmark. One made before the swap names the other note's file.
+            XCTAssertNil(note?.accessFailure)
+            let edit = EditSnapshot(id: prepared.notes[name]!.id, collectionToken: reopened.collectionToken, revision: EditRevision(rawValue: 1),
+                baseRevision: note?.fileRevision, text: "after restart \(name)", locationRevision: note?.locationRevision ?? LocationRevision())
+            guard case .saved = await restarted.save(edit) else { return XCTFail("An edit of \(name) after restart was rejected") }
+            XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("\(targets[name]!).txt"), encoding: .utf8), "after restart \(name)")
+        }
+    }
+
+    /// No save renews the bookmarks after the swap, so at launch each one names the other note's file.
+    func testSwapOfSavedNotesAcceptsEditsAfterRestart() async throws {
+        let prepared = try await makeExternalNotes(["a", "b"])
+        try rotate(["a": "b", "b": "a"], in: prepared.folder)
+        try await prepared.store.reconcile(collectionToken: prepared.collectionToken)
+        let restarted = try NoteStore(support: prepared.fixture.root, folderAccessHooks: externalHooks)
+        let reopened = try await restarted.openSelectedFolder()
+        try await restarted.reconcile(collectionToken: reopened.collectionToken)
+        for (name, target) in ["a": "b", "b": "a"] {
+            let record = await restarted.records[prepared.notes[name]!.id]
+            let note = try XCTUnwrap(record)
+            XCTAssertNil(note.accessFailure)
+            XCTAssertEqual(note.text, "original \(name)")
+            let edit = EditSnapshot(id: note.id, collectionToken: reopened.collectionToken, revision: EditRevision(rawValue: 1),
+                baseRevision: note.fileRevision, text: "edited \(name)", locationRevision: note.locationRevision)
+            let result = await restarted.save(edit)
+            guard case .saved = result else { XCTFail("Edit of \(name) was rejected: \(result)"); continue }
+            XCTAssertEqual(try String(contentsOf: prepared.folder.appendingPathComponent("\(target).txt"), encoding: .utf8), "edited \(name)")
+        }
+    }
+
+    /// Bookmarks that follow the file ID, unlike `externalHooks`, name the path of the other note.
+    func testSwapWithBookmarksThatFollowFilesKeepsIdentity() async throws {
+        for custom in [false, true] {
+            let redirects = Mutex<[String: String]>([:])
+            var hooks = externalHooks
+            hooks.resolve = { data in
+                let path = String(decoding: data, as: UTF8.self)
+                return (URL(fileURLWithPath: redirects.withLock { $0[path] ?? path }), false)
+            }
+            let fixture = try TestFixture()
+            let store = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let folder = custom ? fixture.root.appendingPathComponent("Custom", isDirectory: true) : selection.url
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var notes: [String: NoteSnapshot] = [:]
+            for name in ["a", "b"] {
+                let url = folder.appendingPathComponent("\(name).txt")
+                try Data(name.utf8).write(to: url)
+                if custom { notes[name] = try await store.registerFile(url, collectionToken: selection.collectionToken) }
+            }
+            if !custom {
+                try await store.reconcile(collectionToken: selection.collectionToken)
+                for note in await store.records.values { notes[note.text] = note }
+            }
+            let edit = makeExternalEdit(notes["a"]!, collectionToken: selection.collectionToken, text: "edited a")
+            _ = await store.submit(edit)
+            try rotate(["a": "b", "b": "a"], in: folder)
+            let (a, b) = (folder.appendingPathComponent("a.txt"), folder.appendingPathComponent("b.txt"))
+            redirects.withLock { $0 = [a.path: b.path, b.path: a.path] }
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            redirects.withLock { $0 = [:] }
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            try await store.flush()
+            XCTAssertEqual(try String(contentsOf: b, encoding: .utf8), "edited a", "custom=\(custom)")
+            XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), "b", "custom=\(custom)")
+            let records = await store.records
+            XCTAssertEqual(records.count, 2)
+            XCTAssertEqual(records[notes["a"]!.id]?.fileURL.path, b.path)
+            XCTAssertEqual(records[notes["b"]!.id]?.fileURL.path, a.path)
+            let failures = await store.accessFailures
+            XCTAssertTrue(failures.isEmpty, "custom=\(custom)")
+        }
+    }
+
+    /// Resolves by path first and then by file, as a system bookmark does.
+    func testRenamedCustomNoteIgnoresNewFileAtItsOldPathAfterRestart() async throws {
+        let moved = Mutex<[String: String]>([:])
+        var hooks = externalHooks
+        hooks.resolve = { data in
+            let path = String(decoding: data, as: UTF8.self)
+            let current = FileManager.default.fileExists(atPath: path) ? path : moved.withLock { $0[path] ?? path }
+            return (URL(fileURLWithPath: current), false)
+        }
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let folder = fixture.root.appendingPathComponent("Custom", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (old, new) = (folder.appendingPathComponent("a.txt"), folder.appendingPathComponent("c.txt"))
+        try Data("mine".utf8).write(to: old)
+        let note = try await store.registerFile(old, collectionToken: selection.collectionToken)
+        try FileManager.default.moveItem(at: old, to: new)
+        moved.withLock { $0 = [old.path: new.path] }
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        try Data("stranger".utf8).write(to: old)
+
+        let restarted = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: hooks)
+        let reopened = try await restarted.openSelectedFolder().notes.first { $0.id == note.id }
+        XCTAssertEqual(reopened?.fileURL.path, new.path)
+        XCTAssertEqual(reopened?.text, "mine")
+        XCTAssertNil(reopened?.accessFailure)
+    }
+
+    func testOverwritingRenameKeepsMovedNoteAndRecoversOverwrittenEdit() async throws {
+        for saveFirst in [nil, "a", "b"] {
+            let prepared = try await makeExternalNotes(["a", "b"])
+            let (store, folder, token) = (prepared.store, prepared.folder, prepared.collectionToken)
+            for name in ["a", "b"] {
+                _ = await store.submit(makeExternalEdit(prepared.notes[name]!, collectionToken: token, text: "edited \(name)"))
+            }
+            let (a, b) = (folder.appendingPathComponent("a.txt"), folder.appendingPathComponent("b.txt"))
+            XCTAssertEqual(Darwin.rename(a.path, b.path), 0)
+            if let saveFirst, let edit = await store.pending[prepared.notes[saveFirst]!.id] { _ = await store.save(edit) }
+            for _ in 0..<2 { try await store.reconcile(collectionToken: token) }
+            try await store.flush()
+            XCTAssertEqual(try String(contentsOf: b, encoding: .utf8), "edited a")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: a.path))
+            let moved = await store.records[prepared.notes["a"]!.id]
+            XCTAssertEqual(moved?.fileURL.lastPathComponent, "b.txt")
+            let overwritten = await store.records[prepared.notes["b"]!.id]
+            XCTAssertNil(overwritten)
+            XCTAssertEqual(try promotedNotes(in: folder).map { try String(contentsOf: $0, encoding: .utf8) }, ["edited b"])
+        }
+    }
+
+    /// Equal text gives the base revision check nothing to reject.
+    func testSwapDuringSaveNeverWritesTheOtherNotesFile() async throws {
+        let swap = Mutex<(@Sendable () throws -> Void)?>(nil)
+        let prepared = try await makeExternalNotes(["a", "b"], text: { _ in "" }, fault: { stage in
+            guard case .beforeReplacement = stage else { return }
+            let action = swap.withLock { value in defer { value = nil }; return value }
+            try action?()
+        })
+        let (store, folder) = (prepared.store, prepared.folder)
+        swap.withLock { $0 = { try rotate(["a": "b", "b": "a"], in: folder) } }
+        _ = await store.save(makeExternalEdit(prepared.notes["a"]!, collectionToken: prepared.collectionToken, text: "edited a"))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8), "")
+        try await store.reconcile(collectionToken: prepared.collectionToken)
+        try await store.flush()
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("b.txt"), encoding: .utf8), "edited a")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8), "")
+        let ids = Set(await store.records.keys)
+        XCTAssertEqual(ids, Set(prepared.notes.values.map(\.id)))
     }
 
     func testRepeatedReconcileDoesNotPromoteDraftTwice() async throws {
@@ -766,6 +961,30 @@ private func makeExternalNote(timing: StoreTiming = StoreTiming(), fault: @escap
     let collectionToken = CollectionToken()
     let notes = try await store.discover(in: folder, collectionToken: collectionToken)
     return ExternalPreparedNote(fixture: fixture, store: store, folder: folder, collectionToken: collectionToken, note: try XCTUnwrap(notes.first))
+}
+
+private func makeExternalNotes(_ names: [String], text: (String) -> String = { "original \($0)" },
+                               fault: @escaping StorageFault = { _ in }) async throws
+    -> (fixture: TestFixture, store: NoteStore, folder: URL, collectionToken: CollectionToken, notes: [String: NoteSnapshot]) {
+    let fixture = try TestFixture()
+    // Only the test decides when a save runs.
+    let store = try NoteStore(support: fixture.root, clock: fixture.clock, timing: StoreTiming(saveDebounce: .seconds(60)),
+                              fault: fault, folderAccessHooks: externalHooks)
+    let folder = await store.defaultFolder()
+    for name in names { try Data(text(name).utf8).write(to: folder.appendingPathComponent("\(name).txt")) }
+    let selection = try await store.openSelectedFolder()
+    let notes = Dictionary(uniqueKeysWithValues: selection.notes.map { ($0.fileURL.deletingPathExtension().lastPathComponent, $0) })
+    return (fixture, store, folder, selection.collectionToken, notes)
+}
+
+/// Renames every file at once, as a swap in Finder or a script does.
+private func rotate(_ targets: [String: String], in folder: URL) throws {
+    for name in targets.keys {
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("\(name).txt"), to: folder.appendingPathComponent("\(name).swap"))
+    }
+    for (name, target) in targets {
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("\(name).swap"), to: folder.appendingPathComponent("\(target).txt"))
+    }
 }
 
 private func makeExternalEdit(_ note: NoteSnapshot, collectionToken: CollectionToken, text: String) -> EditSnapshot {

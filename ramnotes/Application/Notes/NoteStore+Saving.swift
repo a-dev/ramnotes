@@ -140,7 +140,7 @@ extension NoteStore {
             do { try persistJournal(record); journaled = true }
             catch { setStatus(edit.id, .failed(edit.revision, NoteFailureMapping.operationError(error), journaled: false)) }
             guard let folder, identities.identity(edit.id)?.availability != .trashed else { throw NoteOperationError.unavailable }
-            if note.fileURL.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
+            if !Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
                 _ = try customLocations(defaultURL: folder, only: edit.id)
                 guard identities.identity(edit.id)?.availability != .trashed else { throw NoteOperationError.unavailable }
                 if let failure = accessFailures[edit.id] { throw NoteOperationError.accessFailure(failure) }
@@ -155,7 +155,7 @@ extension NoteStore {
             guard (try? StorageFiles.linkCount(note.fileURL)) ?? 1 <= 1 else { throw NoteOperationError.unavailable }
             let resource = try? StorageFiles.fileResourceID(note.fileURL)
             if expected?.resource != resource,
-               note.fileURL.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
+               Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
                 let discovery = try discoverIdentities(in: folder)
                 guard discovery.folderIdentity == activeFolderIdentity else { throw NoteOperationError.unavailable }
                 guard let target = discovery.mapping.first(where: { $0.id == edit.id }) else {
@@ -170,6 +170,12 @@ extension NoteStore {
                 }
                 // Accept an external rename only through a newly published location.
                 if target.path != note.fileURL.path {
+                    // After a swap or an overwriting rename, another note still has this path in the catalog.
+                    // Storing this note alone would evict it. Reconcile moves all of them together.
+                    if let holder = identities.identity(atPath: target.path, parentResource: target.parentResource), holder.id != edit.id {
+                        externalEvent(collectionToken: collectionToken)
+                        throw NoteOperationError.unavailable
+                    }
                     note = NoteSnapshot(id: note.id, collectionToken: collectionToken, fileURL: URL(fileURLWithPath: target.path),
                         fileRevision: note.fileRevision, text: note.text, availability: note.availability,
                         editRevision: note.editRevision, locationRevision: target.revision, createdAt: note.createdAt)
@@ -180,7 +186,7 @@ extension NoteStore {
                 }
             }
             if expected?.resource != resource,
-               note.fileURL.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
+               !Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
                 _ = try customLocations(defaultURL: folder, only: edit.id)
                 guard let current = identities.identity(edit.id), current.availability == .available else {
                     throw accessFailures[edit.id].map(NoteOperationError.accessFailure) ?? .unavailable
@@ -205,7 +211,13 @@ extension NoteStore {
             }
             guard note.availability == .available else { throw (accessFailures[edit.id] ?? note.accessFailure).map(NoteOperationError.accessFailure) ?? .unavailable }
             try fault(.beforeReplacement)
-            if note.fileURL.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
+            if Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
+                // Another note's file can arrive here after the check above. Never adopt its identity.
+                if let arrived = try StorageFiles.fileResourceID(note.fileURL), arrived != identities.identity(edit.id)?.resource,
+                   identities.mapping.contains(where: { $0.id != edit.id && $0.resource == arrived }) {
+                    externalEvent(collectionToken: collectionToken)
+                    throw NoteOperationError.unavailable
+                }
                 try rememberIdentity(note)
             }
             session.knownLocations[edit.id] = note.fileURL
@@ -267,7 +279,7 @@ extension NoteStore {
             locationRevision: note.locationRevision, createdAt: written.stamp?.created ?? StorageFiles.creationDate(note.fileURL))
         snapshot.fileObservation = .ownWrite
         records[note.id] = snapshot
-        if note.fileURL.deletingLastPathComponent().standardizedFileURL == folder?.standardizedFileURL {
+        if let folder, Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
             try? rememberIdentity(snapshot, deferred: true)
         }
         // Cache our own write, so the next reconcile doesn't re-read it.
@@ -292,7 +304,7 @@ extension NoteStore {
         // Naming our presenter stops coordination messages for our own write. FSEvents still
         // reports it, and externalEvent filters it out by stamp.
         let expectedResource = identities.identity(edit.id)?.resource
-        let isCustom = url.deletingLastPathComponent().standardizedFileURL != folder?.standardizedFileURL
+        let isCustom = folder.map { !Self.sameDirectory(url.deletingLastPathComponent(), $0) } ?? true
         let expectedParent = identities.identity(edit.id)?.parentResource
         let coordinator = NSFileCoordinator(filePresenter: fileObservers[edit.id] ?? observer)
         var failure: NSError?

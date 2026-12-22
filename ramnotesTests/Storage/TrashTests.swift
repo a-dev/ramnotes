@@ -631,7 +631,7 @@ final class TrashTests: XCTestCase {
         try await reopened.moveToTrash(note.id, collectionToken: selection.collectionToken)
 
         XCTAssertEqual(hooks.resolvedURLs, [customFile.standardizedFileURL])
-        XCTAssertTrue(hooks.startedURLs.isEmpty)
+        XCTAssertEqual(hooks.startedURLs, [customFile.standardizedFileURL], "Only the file grant starts, never the parent")
         XCTAssertTrue(hooks.bookmarkedURLs.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: trashRoot.appendingPathComponent("Custom.txt").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: customFile.path))

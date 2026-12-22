@@ -8,6 +8,23 @@ import Darwin
 enum StorageFiles {
     static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
+    /// The path to use when two locations are compared. It resolves symlinks in the parent folder, so
+    /// `/alias/Notes/a.md` and `/real/Notes/a.md` match. Stored paths keep the spelling they have.
+    /// The last component stays as it is: a symlink is not the file that it points to.
+    static func comparisonPath(_ url: URL) -> String {
+        url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+    }
+
+    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL.path == rhs.standardizedFileURL.path || comparisonPath(lhs) == comparisonPath(rhs)
+    }
+
+    /// The same rule for folders. A folder that is itself a symlink matches its target.
+    static func sameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL.path == rhs.standardizedFileURL.path
+            || lhs.resolvingSymlinksInPath().path == rhs.resolvingSymlinksInPath().path
+    }
+
     static func createDirectory(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
