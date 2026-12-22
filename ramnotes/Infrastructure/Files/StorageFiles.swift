@@ -269,10 +269,21 @@ enum StorageFiles {
     }
 
     /// Export targets come from a Save panel. When the file exists, the user has already
-    /// confirmed Replace, so overwrite it in place. The sandbox grants only that URL.
-    static func export(_ data: Data, to url: URL) throws {
-        if FileManager.default.fileExists(atPath: url.path) { try data.write(to: url) }
-        else { try create(data, at: url, syncParentDirectory: false) }
+    /// confirmed Replace. The sandbox grants only that URL, so the new bytes are staged in the item
+    /// replacement directory and not beside the target. A failure before the replacement keeps the old file.
+    static func export(_ data: Data, to url: URL, afterStaging: @escaping @Sendable (URL) throws -> Void = { _ in }) throws {
+        if FileManager.default.fileExists(atPath: url.path) {
+            // Write through a symlink. Replacing it would leave the file that it points to unchanged.
+            let target = url.resolvingSymlinksInPath()
+            // A replacement would delete a folder and its content.
+            guard try FileManager.default.attributesOfItem(atPath: target.path)[.type] as? FileAttributeType == .typeRegular else {
+                throw NoteOperationError.unavailable
+            }
+            try saveAuthorizedFile(data, at: target) { staged in
+                try syncFile(staged)
+                try afterStaging(staged)
+            }
+        } else { try create(data, at: url, syncParentDirectory: false) }
         guard try Data(contentsOf: url) == data else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Export verification failed", comment: "Error when an exported file does not match the text"))
         }
@@ -363,6 +374,13 @@ enum StorageFiles {
         }
     }
 
+    private static func syncFile(_ url: URL) throws {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(descriptor) }
+        try barrier(descriptor)
+    }
+
     static func syncDirectory(_ url: URL) throws {
         let descriptor = open(url.path, O_RDONLY | O_DIRECTORY)
         guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
@@ -432,15 +450,15 @@ private enum DatalessDownloads {
 /// Each instance is confined to one synchronous call on the storage actor.
 private final class FileSaveDocument: NSDocument {
     nonisolated let bytes: Data
-    nonisolated let afterStaging: @Sendable () throws -> Void
-    init(bytes: Data, afterStaging: @escaping @Sendable () throws -> Void) {
+    nonisolated let afterStaging: @Sendable (URL) throws -> Void
+    init(bytes: Data, afterStaging: @escaping @Sendable (URL) throws -> Void) {
         self.bytes = bytes
         self.afterStaging = afterStaging
         super.init()
     }
     override func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, originalContentsURL: URL?) throws {
         try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalContentsURL)
-        try afterStaging()
+        try afterStaging(url)
     }
     nonisolated override class var autosavesInPlace: Bool { false }
     nonisolated override class var preservesVersions: Bool { false }
@@ -448,7 +466,7 @@ private final class FileSaveDocument: NSDocument {
 }
 
 extension StorageFiles {
-    static func saveAuthorizedFile(_ data: Data, at url: URL, afterStaging: @escaping @Sendable () throws -> Void = {}) throws {
+    static func saveAuthorizedFile(_ data: Data, at url: URL, afterStaging: @escaping @Sendable (URL) throws -> Void = { _ in }) throws {
         let document = FileSaveDocument(bytes: data, afterStaging: afterStaging)
         document.fileURL = url
         document.fileType = "public.plain-text"

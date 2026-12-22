@@ -3,6 +3,7 @@ import XCTest
 import AppKit
 import UniformTypeIdentifiers
 import Darwin
+import Synchronization
 @testable import ramnotes
 
 final class StorageTests: XCTestCase {
@@ -1019,6 +1020,51 @@ extension StorageTests {
 
         XCTAssertEqual(try Data(contentsOf: exported), Data("exported".utf8))
         XCTAssertEqual(try Data(contentsOf: recovered), Data("recovered".utf8))
+    }
+
+    func testExportStagesReplacementOutsideTheTargetFolder() throws {
+        let fixture = try TestFixture()
+        let folder = try unopenableDirectory(fixture)
+        defer { _ = chmod(folder.path, 0o700) }
+        let target = folder.appendingPathComponent("export.txt")
+        try Data("old, longer text".utf8).write(to: target)
+        XCTAssertEqual(chmod(target.path, 0o640), 0)
+        let stagedURL = Mutex<URL?>(nil)
+
+        XCTAssertThrowsError(try StorageFiles.export(Data("new".utf8), to: target, afterStaging: { staged in
+            stagedURL.withLock { $0 = staged }
+            XCTAssertEqual(try Data(contentsOf: staged), Data("new".utf8))
+            XCTAssertEqual(try Data(contentsOf: target), Data("old, longer text".utf8))
+            throw NoteOperationError.inputOutput("staged failure")
+        })) { XCTAssertEqual($0 as? NoteOperationError, .inputOutput("staged failure")) }
+        XCTAssertEqual(try Data(contentsOf: target), Data("old, longer text".utf8))
+        let failed = try XCTUnwrap(stagedURL.withLock { $0 })
+        XCTAssertFalse(StorageFiles.sameDirectory(failed.deletingLastPathComponent(), folder))
+        XCTAssertFalse(StorageFiles.exists(failed.deletingLastPathComponent()), "The staging folder is removed after a failure")
+
+        try StorageFiles.export(Data("new".utf8), to: target, afterStaging: { staged in stagedURL.withLock { $0 = staged } })
+        XCTAssertEqual(try Data(contentsOf: target), Data("new".utf8))
+        let replaced = try XCTUnwrap(stagedURL.withLock { $0 })
+        XCTAssertFalse(StorageFiles.exists(replaced.deletingLastPathComponent()), "The staging folder is removed after a replacement")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int, 0o640)
+        XCTAssertEqual(chmod(folder.path, 0o700), 0)
+        XCTAssertEqual(try StorageFiles.childNames(folder), ["export.txt"])
+    }
+
+    func testExportWritesThroughSymlinkAndRefusesFolder() throws {
+        let fixture = try TestFixture()
+        let target = fixture.root.appendingPathComponent("target.txt"), link = fixture.root.appendingPathComponent("link.txt")
+        try Data("old".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        try StorageFiles.export(Data("new".utf8), to: link)
+        XCTAssertEqual(try Data(contentsOf: target), Data("new".utf8))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType, .typeSymbolicLink)
+
+        let folder = fixture.root.appendingPathComponent("folder.txt", isDirectory: true)
+        try StorageFiles.createDirectory(folder)
+        try Data("child".utf8).write(to: folder.appendingPathComponent("child.txt"))
+        XCTAssertThrowsError(try StorageFiles.export(Data("new".utf8), to: folder))
+        XCTAssertEqual(try StorageFiles.childNames(folder), ["child.txt"])
     }
 
     func testFailedExclusiveWritesLeaveNoOrphanAndKeepExistingFiles() throws {

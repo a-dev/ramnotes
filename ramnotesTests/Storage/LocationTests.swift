@@ -209,7 +209,7 @@ final class LocationTests: XCTestCase {
         let original = Data("original".utf8)
         try original.write(to: url)
         XCTAssertThrowsError(try StorageFiles.saveAuthorizedFile(Data("new".utf8), at: url,
-            afterStaging: { throw NoteOperationError.inputOutput("staged failure") }))
+            afterStaging: { _ in throw NoteOperationError.inputOutput("staged failure") }))
         XCTAssertEqual(try Data(contentsOf: url), original)
         try StorageFiles.saveAuthorizedFile(Data("retry".utf8), at: url)
         XCTAssertEqual(try Data(contentsOf: url), Data("retry".utf8))

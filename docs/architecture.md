@@ -148,6 +148,7 @@ Each editor change advances the edit revision.
 Default-folder writes use sibling temporary files and directory syncing under their folder grant.
 Each folder scan deletes regular temporary files older than 10 minutes, left by a crash. It matches only `.ramnotes-<UUID>` with no extension, so other files with the prefix stay. It ignores symlinks and errors.
 Export to a new file and drag copies flush the file only, because their grant does not cover the parent directory. A failed exclusive write removes the file that it created.
+Export over an existing file stages and flushes the bytes in the item replacement directory, then replaces the target. A failure before the replacement keeps the old file.
 Custom-note writes use `NSDocument.writeSafely` with autosaving and versions disabled.
 They do not create arbitrary siblings or sync the parent directory.
 Custom saves verify bytes and checkpoint the renewed identity and bookmark under the same coordination.
