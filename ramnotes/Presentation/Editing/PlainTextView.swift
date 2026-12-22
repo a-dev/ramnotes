@@ -69,6 +69,19 @@ final class PlainTextView: NSTextView {
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+    /// AppKit still passes this old name for plain text when it pastes.
+    private static let legacyString = NSPasteboard.PasteboardType("NSStringPboardType")
+    /// Paste, drop, and Services all read text here.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard [.string, Self.legacyString, .rtf, .html].contains(type), let text = PastedLinks.text(from: pboard) else {
+            return super.readSelection(from: pboard, type: type)
+        }
+        let linked = NSPasteboard.withUniqueName()
+        defer { linked.releaseGlobally() }
+        linked.clearContents()
+        linked.setString(text, forType: .string)
+        return super.readSelection(from: linked, type: .string)
+    }
     /// AppKit's `unmarkText` clears the marked text and inserts it again through the two methods below.
     /// Only the outermost call reports, so nobody sees the text between those steps.
     private var compositionCalls = 0
@@ -126,7 +139,12 @@ final class PlainTextView: NSTextView {
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        clearLinkHover()
+        clearLinkHover(cursor: .arrow)
+    }
+
+    /// AppKit restores the text cursor here, also while the pointer stays on a link.
+    override func cursorUpdate(with event: NSEvent) {
+        if hoveredLinkRange != nil { NSCursor.pointingHand.set() } else { super.cursorUpdate(with: event) }
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -141,7 +159,9 @@ final class PlainTextView: NSTextView {
         super.didChangeText()
     }
 
-    private func clearLinkHover() {
+    /// Pass nil to leave the cursor to the caller.
+    private func clearLinkHover(cursor: NSCursor? = .iBeam) {
+        if hoveredLinkRange != nil { cursor?.set() }
         if let range = hoveredLinkRange, let layoutManager {
             let length = (string as NSString).length
             let validRange = NSIntersectionRange(range, NSRange(location: 0, length: length))
@@ -152,10 +172,11 @@ final class PlainTextView: NSTextView {
     }
 
     func updateLinkHover(at point: NSPoint, modifiers: NSEvent.ModifierFlags) {
-        clearLinkHover()
         guard modifiers.contains(.command), visibleRect.contains(point),
-              let match = detectedLink(at: point) else { return }
+              let match = detectedLink(at: point) else { clearLinkHover(); return }
+        clearLinkHover(cursor: nil)
         hoveredLinkRange = match.range
+        NSCursor.pointingHand.set()
         layoutManager?.addTemporaryAttributes([
             .foregroundColor: NoteTonePalette.readable(.systemBlue, on: backgroundColor),
             .underlineStyle: NSUnderlineStyle.single.rawValue
@@ -293,7 +314,7 @@ final class PlainTextView: NSTextView {
     }
 
     /// Note text can come from other people. Other schemes can mount servers, open files, or run shortcuts.
-    private static func canOpen(_ url: URL) -> Bool {
+    static func canOpen(_ url: URL) -> Bool {
         ["http", "https", "mailto"].contains(url.scheme?.lowercased())
     }
 

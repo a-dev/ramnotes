@@ -517,6 +517,96 @@ final class EditorTests: XCTestCase {
         XCTAssertFalse(pastedFont.fontDescriptor.symbolicTraits.contains(.bold))
     }
 
+    private func pasted(html: String? = nil, rtf: NSAttributedString? = nil, plain: String?) throws -> String {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        if let html { pasteboard.setString(html, forType: .html) }
+        if let rtf {
+            pasteboard.setData(try rtf.data(from: NSRange(location: 0, length: rtf.length),
+                documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]), forType: .rtf)
+        }
+        if let plain { pasteboard.setString(plain, forType: .string) }
+        let view = PlainTextView()
+        view.isRichText = false
+        XCTAssertTrue(view.readSelection(from: pasteboard, type: plain == nil ? (html == nil ? .rtf : .html) : .string))
+        return view.string
+    }
+
+    func testPasteKeepsHiddenLinksAndThePlainTextLayout() throws {
+        XCTAssertEqual(try pasted(
+            html: #"<p>Ça 😀 docs, read the <a href="https://example.com/a?x=1&amp;y=2">the <b>docs</b></a>.</p><ul><li><a href="https://example.com/1">One</a></li><li>Two</li></ul>"#,
+            plain: "Ça 😀 docs, read the the docs.\n\n- One\n- Two"),
+            "Ça 😀 docs, read the [the docs](https://example.com/a?x=1&y=2).\n\n- [One](https://example.com/1)\n- Two")
+    }
+
+    func testPasteLinksOnlyTheLinkedOccurrenceOfRepeatedWords() throws {
+        XCTAssertEqual(try pasted(
+            html: #"<p>here, <a href="https://example.com/1">here</a>, here and <a href="https://example.com/2">here</a></p>"#,
+            plain: "here, here, here and here"),
+            "here, [here](https://example.com/1), here and [here](https://example.com/2)")
+    }
+
+    func testPasteDoesNotRepeatAnAddressThatIsVisible() throws {
+        XCTAssertEqual(try pasted(html: #"<a href="https://example.com/">https://example.com</a>"#, plain: "https://example.com"),
+                       "https://example.com")
+        XCTAssertEqual(try pasted(html: #"<a href="https://example.com/a">docs</a>"#, plain: "[docs](https://example.com/a)"),
+                       "[docs](https://example.com/a)")
+        XCTAssertEqual(try pasted(
+            html: #"<a href="https://example.com/a">https://example.com/a</a> or <a href="https://example.com/a">docs</a>"#,
+            plain: "https://example.com/a or docs"),
+            "https://example.com/a or [docs](https://example.com/a)")
+    }
+
+    func testPasteEncodesParenthesesAndSkipsAddressesTheEditorCannotOpen() throws {
+        XCTAssertEqual(try pasted(
+            html: #"<a href="https://example.com/a_(b)">wiki</a> <a href="javascript:void(0)">menu</a> <a href="file:///etc">file</a>"#,
+            plain: "wiki menu file"),
+            "[wiki](https://example.com/a_%28b%29) menu file")
+    }
+
+    func testPasteLinksTheFirstLineOfALinkedBlock() throws {
+        XCTAssertEqual(try pasted(
+            html: #"<a href="https://example.com/a"><h3>Title</h3><p>Summary</p></a>"#, plain: "Title\nSummary"),
+            "[Title](https://example.com/a)\nSummary")
+    }
+
+    func testPasteKeepsLinksWhenThePlainTextDoesNotMatchOrIsMissing() throws {
+        let html = #"<p><a href="https://example.com/a">docs</a> end</p>"#
+        for plain in ["unrelated", nil] {
+            XCTAssertEqual(try pasted(html: html, plain: plain).trimmingCharacters(in: .newlines),
+                           "[docs](https://example.com/a) end")
+        }
+    }
+
+    func testPasteCommandKeepsLinksReplacesTheSelectionAndSupportsUndo() async throws {
+        let general = NSPasteboard.general
+        let saved = (general.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        defer { general.clearContents(); general.writeObjects(saved) }
+        general.clearContents()
+        general.setString(#"<a href="https://example.com/a">docs</a>"#, forType: .html)
+        general.setString("docs", forType: .string)
+        let prepared = try await makeEditorNote(text: "a-b")
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        let view = controller.textView
+        view.setSelectedRange(NSRange(location: 1, length: 1))
+
+        view.paste(nil)
+        XCTAssertEqual(view.string, "a[docs](https://example.com/a)b")
+        view.undoManager?.undo()
+        XCTAssertEqual(view.string, "a-b")
+    }
+
+    func testPasteKeepsLinksFromRTF() throws {
+        let text = NSMutableAttributedString(string: "See docs now")
+        text.addAttribute(.link, value: URL(string: "https://example.com/a")!, range: NSRange(location: 4, length: 4))
+        XCTAssertEqual(try pasted(rtf: text, plain: "See docs now"), "See [docs](https://example.com/a) now")
+    }
+
     func testAutosavePreservesCRLFConventionWithoutClearingTextUndo() async throws {
         let prepared = try await makeEditorNote(text: "first\r\n")
         let controller = NoteEditorController(note: prepared.note, store: prepared.store)
@@ -610,6 +700,33 @@ final class EditorTests: XCTestCase {
         view.updateLinkHover(at: NSPoint(x: 590, y: 190), modifiers: .command)
         XCTAssertNil(manager.temporaryAttribute(.underlineStyle, atCharacterIndex: range.location, effectiveRange: nil))
         XCTAssertEqual(view.string, "See https://example.com now")
+    }
+
+    func testCommandHoverShowsThePointingHandOnlyOverTheLink() throws {
+        let view = PlainTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+        view.isRichText = false
+        view.string = "See https://example.com now"
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close(); NSCursor.arrow.set() }
+        let link = try linkPoint("https://example.com", in: view)
+        func move(to point: NSPoint, _ modifiers: NSEvent.ModifierFlags) throws {
+            view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
+                modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 0, pressure: 0)))
+        }
+
+        try move(to: link, .command)
+        XCTAssertEqual(NSCursor.current, .pointingHand)
+        try move(to: link, [])
+        XCTAssertEqual(NSCursor.current, .iBeam)
+        try move(to: link, .command)
+        try move(to: NSPoint(x: 590, y: 100), .command)
+        XCTAssertEqual(NSCursor.current, .iBeam)
+        try move(to: link, .command)
+        view.didChangeText()
+        XCTAssertEqual(NSCursor.current, .iBeam)
     }
 
     func testOpenLinkSelectionEligibilityAndDispatch() throws {
