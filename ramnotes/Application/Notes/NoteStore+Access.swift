@@ -37,13 +37,13 @@ extension NoteStore {
         var custom: [NoteLocationRecord] = []
         let unfinished = Set(unfinishedLocationOperations().map(\.noteID))
         // Several IDs can share a path, so collisions check for any other owner.
-        // Notes share folders, so resolve each folder once.
-        var folders: [String: String] = [:]
-        func comparisonPath(_ url: URL) -> String {
-            let folder = url.deletingLastPathComponent().path
-            let resolved = folders[folder] ?? URL(fileURLWithPath: folder).resolvingSymlinksInPath().path
-            folders[folder] = resolved
-            return resolved + "/" + url.lastPathComponent
+        var paths = FolderPaths()
+        // A file is in the Trash exactly when its folder is, and the lookup is slow.
+        var trashFolders: [String: Bool] = [:]
+        func isInTrash(_ url: URL) -> Bool {
+            let folder = StorageFiles.parentPath(url.path), contained = trashFolders[folder] ?? trashService.contains(url)
+            trashFolders[folder] = contained
+            return contained
         }
         var owners: [String: Set<NoteID>]?
         func holders(of target: URL, except id: NoteID) -> Set<NoteID> {
@@ -52,14 +52,14 @@ extension NoteStore {
                 // unreachable volume of another note cannot stall it.
                 return Set(identities.catalog.notes.values.filter {
                     let url = URL(fileURLWithPath: $0.path)
-                    return $0.id != id && url.lastPathComponent == target.lastPathComponent && comparisonPath(url) == comparisonPath(target)
+                    return $0.id != id && url.lastPathComponent == target.lastPathComponent && paths.comparisonPath(url) == paths.comparisonPath(target)
                 }.map(\.id))
             }
             let all = owners ?? identities.catalog.notes.reduce(into: [:]) {
-                $0[comparisonPath(URL(fileURLWithPath: $1.value.path)), default: []].insert($1.key)
+                $0[paths.comparisonPath(URL(fileURLWithPath: $1.value.path)), default: []].insert($1.key)
             }
             owners = all
-            return all[comparisonPath(target), default: []].subtracting([id])
+            return all[paths.comparisonPath(target), default: []].subtracting([id])
         }
         for original in identities.mapping {
             if let requestedID, original.id != requestedID { continue }
@@ -71,11 +71,11 @@ extension NoteStore {
                 custom.append(retained)
                 continue
             }
-            let oldURL = URL(fileURLWithPath: original.path).standardizedFileURL
-            let wasDefault = Self.sameDirectory(oldURL.deletingLastPathComponent(), defaultURL)
+            let wasDefault = paths.isFile(original.path, in: defaultURL)
             guard !wasDefault || original.fileAccess != nil else { continue }
+            if wasDefault, unchanged.contains(original.id) { continue }
+            let oldURL = URL(fileURLWithPath: original.path).standardizedFileURL
             if wasDefault {
-                if unchanged.contains(original.id) { continue }
                 // The default-folder scanner owns replacements at the same path.
                 // Only a bookmark that follows this note outside that path needs file restoration.
                 guard let data = original.fileAccess?.bookmark,
@@ -110,7 +110,7 @@ extension NoteStore {
                     // Storing one note here would evict the other. The scan matches both files by
                     // resource ID, and one catalog write stores both locations. An unfinished move of a
                     // holder keeps its registration, because eviction would erase the operation.
-                    guard requestedID == nil, holders.isDisjoint(with: unfinished), original.access == nil, !trashService.contains(target),
+                    guard requestedID == nil, holders.isDisjoint(with: unfinished), original.access == nil, !isInTrash(target),
                           let resource = original.resource, try StorageFiles.fileResourceID(target) == resource,
                           holders.allSatisfy({ identities.identity($0)?.resource.map { $0 != resource } == true }) else {
                         throw NoteOperationError.conflict
@@ -133,7 +133,7 @@ extension NoteStore {
                         location.fileAccess = NoteAccessDescriptor(url: target, bookmark: bookmark, scope: .file)
                     }
                 }
-                location.availability = trashService.contains(target) ? .trashed : .available
+                location.availability = isInTrash(target) ? .trashed : .available
                 var updated = identities
                 _ = updated.remember(location)
                 // Never release a legacy parent before the file descriptor is on disk.

@@ -28,6 +28,12 @@ enum StorageFiles {
             || lhs.resolvingSymlinksInPath().path == rhs.resolvingSymlinksInPath().path
     }
 
+    /// The folder part of a file path. Cheaper than a URL when a scan asks for every note.
+    static func parentPath(_ path: String) -> String {
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")), slash != path.startIndex else { return "/" }
+        return String(path[..<slash])
+    }
+
     static func createDirectory(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
@@ -86,7 +92,10 @@ enum StorageFiles {
     /// unlike volumeIdentifier and fileResourceIdentifier, which change on every mount.
     /// Nil when the file system gives no volume UUID or file ID (for example, some FAT and network volumes).
     private static func stableID(_ url: URL) throws -> String? {
-        let values = try url.resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey])
+        stableID(try url.resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey]))
+    }
+
+    private static func stableID(_ values: URLResourceValues) -> String? {
         guard let volume = values.volumeUUIDString, let file = values.fileIdentifier else { return nil }
         return "vol:\(volume):\(file)"
     }
@@ -105,15 +114,19 @@ enum StorageFiles {
         let size: Int
         let modified: Date
         let changed: Date
-        let downloading: URLUbiquitousItemDownloadingStatus?
         let created: Date?
-        /// Whether the file has the filesystem's dataless flag.
+        /// Whether the file has the filesystem's dataless flag. An eviction or a download changes it. The
+        /// iCloud download status costs more than all other fields together and says nothing more here.
         var dataless = false
+        /// False for a symlink, which can otherwise have the stamp of the file that it replaced.
+        var isRegularFile = true
+        /// The identity that `fileResourceID` returns, read together with the other fields.
+        var fileID: String? = nil
 
         /// Eviction keeps the file ID, size, and content date, and changes only ctime and
         /// the dataless flag. A match means the evicted file holds the cached bytes.
         func isEvictedCopy(of downloaded: Stamp) -> Bool {
-            dataless && !downloaded.dataless && resource == downloaded.resource
+            isRegularFile && dataless && !downloaded.dataless && resource == downloaded.resource
                 && size == downloaded.size && modified == downloaded.modified
         }
     }
@@ -129,19 +142,30 @@ enum StorageFiles {
         var url = url
         url.removeAllCachedResourceValues()
         let values = try url.resourceValues(forKeys: [.fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey,
-                                                      .attributeModificationDateKey, .ubiquitousItemDownloadingStatusKey,
-                                                      .creationDateKey])
+                                                      .attributeModificationDateKey, .creationDateKey,
+                                                      .isRegularFileKey, .isSymbolicLinkKey, .volumeUUIDStringKey, .fileIdentifierKey])
         guard let resource = values.fileResourceIdentifier, let size = values.fileSize,
               let modified = values.contentModificationDate, let changed = values.attributeModificationDate else { return nil }
         return Stamp(resource: String(describing: resource), size: size, modified: modified, changed: changed,
-                     downloading: values.ubiquitousItemDownloadingStatus, created: values.creationDate,
-                     dataless: isDataless(url))
+                     created: values.creationDate, dataless: isDataless(url),
+                     isRegularFile: values.isRegularFile == true && values.isSymbolicLink != true, fileID: stableID(values))
     }
 
-    static func supported(_ url: URL) throws -> Bool {
-        guard NoteFileExtension(urlPathExtension: url.pathExtension) != nil else { return false }
-        let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey])
-        return values.isRegularFile == true && values.isSymbolicLink != true && values.isPackage != true && !isAppleDouble(url)
+    static func supported(_ url: URL) throws -> Bool { try noteFile(url) != nil }
+
+    struct NoteFile {
+        /// The same value as `fileResourceID`.
+        let resource: String?
+    }
+
+    /// Nil when the item is not a supported note file. One metadata read gives the type and the identity.
+    static func noteFile(_ url: URL) throws -> NoteFile? {
+        guard NoteFileExtension(urlPathExtension: url.pathExtension) != nil else { return nil }
+        // Only a folder can be a package, and the package lookup is slow, so the file type is enough.
+        let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey,
+                                                                                .volumeUUIDStringKey, .fileIdentifierKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, !isAppleDouble(url) else { return nil }
+        return NoteFile(resource: stableID(values))
     }
 
     /// The metadata file `._name` that macOS writes next to `name` on FAT and ExFAT. The magic number must
@@ -437,6 +461,29 @@ enum StorageFiles {
         }
     }
 
+}
+
+/// Compares the locations of many files. Notes share folders, so it resolves each folder once.
+/// Use one value for one synchronous step only, because a folder can change later.
+struct FolderPaths {
+    private var resolved: [String: String] = [:]
+    private var matches: [String: Bool] = [:]
+
+    /// The same path as `StorageFiles.comparisonPath`.
+    mutating func comparisonPath(_ url: URL) -> String {
+        let path = url.path, parent = StorageFiles.parentPath(path)
+        let folder = resolved[parent] ?? URL(fileURLWithPath: parent, isDirectory: true).resolvingSymlinksInPath().path
+        resolved[parent] = folder
+        return (folder == "/" ? "" : folder) + "/" + url.lastPathComponent
+    }
+
+    /// Whether the parent folder of `path` is `folder`. Pass the same `folder` each time.
+    mutating func isFile(_ path: String, in folder: URL) -> Bool {
+        let parent = StorageFiles.parentPath(path)
+        let match = matches[parent] ?? StorageFiles.sameDirectory(URL(fileURLWithPath: parent, isDirectory: true), folder)
+        matches[parent] = match
+        return match
+    }
 }
 
 /// Downloads files of providers that have no download request. Reading one byte makes the system fetch

@@ -65,9 +65,11 @@ actor NoteStore {
     /// failures. A scan that started at an earlier value must not commit.
     private(set) var scanEpoch = 0
     let scanner: FolderScanner
-    /// File-event reconciles: one pass runs, and at most one more waits.
-    var reconcileRunning = false
-    var reconcileOwed = false
+    /// The reconcile pass that did not start yet. All requests for its collection join it.
+    var waitingPass: ReconcilePass?
+    /// The newest pass: waiting, running, or finished. The next one starts after it.
+    var newestPass: Task<Void, Error>?
+    var passRunning = false
     /// File text by path, valid while the stamp is unchanged. An unchanged note then costs
     /// one stat per reconcile, not a read and a hash.
     var bodyCache: [String: CachedBody] = [:]
@@ -405,9 +407,8 @@ actor NoteStore {
             fileObserverRevisions.removeAll()
             observerToken = token
         }
-        let custom = records.filter {
-            !Self.sameDirectory($0.value.fileURL.deletingLastPathComponent(), folder)
-        }
+        var paths = FolderPaths()
+        let custom = records.filter { !paths.isFile($0.value.fileURL.path, in: folder) }
         for id in fileObservers.keys where custom[id] == nil {
             fileObservers.removeValue(forKey: id)?.cancel()
             fileObserverRevisions.removeValue(forKey: id)

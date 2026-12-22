@@ -1123,12 +1123,114 @@ extension ExternalTests {
         try Data("original".utf8).write(to: url)
         let selection = try await store.openSelectedFolder()
         let note = try XCTUnwrap(selection.notes.first)
+        // The file changes again after each read, so every pass has to read it.
+        interference.arm(url) {
+            await store.touch(note.id)
+            try? Data("external \(interference.count)".utf8).write(to: url)
+        }
+        try Data("external".utf8).write(to: url)
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let record = await store.records[note.id]
+        XCTAssertEqual(record?.text, "external 3")
+        XCTAssertEqual(interference.count, 3, "Three passes scan beside the store. The last one runs on the actor.")
+    }
+
+    func testDroppedScanDoesNotReadTheSameBytesAgain() async throws {
+        let fixture = try TestFixture()
+        let interference = Interference()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: externalHooks, readBody: interference.read)
+        let url = await store.defaultFolder().appendingPathComponent("Note.txt")
+        try Data("original".utf8).write(to: url)
+        let selection = try await store.openSelectedFolder()
+        let note = try XCTUnwrap(selection.notes.first)
         interference.arm(url) { await store.touch(note.id) }
         try Data("external".utf8).write(to: url)
         try await store.reconcile(collectionToken: selection.collectionToken)
         let record = await store.records[note.id]
         XCTAssertEqual(record?.text, "external")
-        XCTAssertEqual(interference.count, 3, "Three passes scan beside the store. The last one runs on the actor.")
+        XCTAssertEqual(interference.count, 1)
+    }
+
+    func testBurstOfTriggersRunsOneMorePassAfterTheLastChange() async throws {
+        let fixture = try TestFixture()
+        let gate = ReadGate()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, timing: StoreTiming(reconcileDebounce: .milliseconds(1)),
+                                  folderAccessHooks: externalHooks, readBody: gate.read)
+        let folder = await store.defaultFolder()
+        let early = folder.appendingPathComponent("A.txt"), slow = folder.appendingPathComponent("Z.txt")
+        try Data("early".utf8).write(to: early)
+        try Data("slow".utf8).write(to: slow)
+        let token = CollectionToken()
+        let notes = try await store.discover(in: folder, collectionToken: token)
+        let id = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == "A.txt" }?.id)
+        let before = await store.reconcileCount
+        try Data("slow external".utf8).write(to: slow)
+        gate.stall(slow)
+        let running = Task { try await store.reconcile(collectionToken: token) }
+        defer { gate.release() }
+        try await waitUntil { gate.isStalled }
+
+        // The running scan already passed this file.
+        try Data("changed during the scan".utf8).write(to: early)
+        var requests: [Task<Void, Error>] = []
+        for _ in 0..<5 {
+            await store.externalEvent(collectionToken: token)
+            // A reveal and a volume mount call `reconcile` themselves.
+            requests.append(Task { try await store.reconcile(collectionToken: token) })
+            // A fixed wait: it lets each debounce end, so the events are separate requests.
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        gate.release()
+        try await running.value
+        for request in requests { try await request.value }
+        XCTAssertFalse(gate.timedOut)
+        // A fixed wait: it shows that no further pass follows.
+        try await Task.sleep(for: .milliseconds(100))
+        let passes = await store.reconcileCount, record = await store.records[id]
+        XCTAssertEqual(passes, before + 2)
+        XCTAssertEqual(record?.text, "changed during the scan")
+    }
+
+    func testUnchangedTextIsNotGivenToAnotherFileIdentity() async throws {
+        let fixture = try TestFixture()
+        for name in ["A.txt", "B.txt"] { try Data(name.utf8).write(to: fixture.root.appendingPathComponent(name)) }
+        let scanner = FolderScanner(readBody: StorageFiles.readNote), root = fixture.root, token = CollectionToken()
+        let first = try await scanner.scan(root, identities: IdentityMap(), cache: [:], collectionToken: token)
+        var identities = IdentityMap()
+        _ = identities.set(first.discovery.mapping, parentResource: first.discovery.folderIdentity)
+        let found = FolderScanner.Candidates.capture(root, failure: nil)
+        let files = found.files.filter { ["A.txt", "B.txt"].contains($0.url.lastPathComponent) }
+        XCTAssertEqual(files.count, 2)
+        // The listing saw the two files swapped, and they were swapped back before the text check.
+        let swapped = FolderScanner.Candidates(files: [
+            FileCandidate(url: files[0].url, resource: files[1].resource, parentResource: files[0].parentResource),
+            FileCandidate(url: files[1].url, resource: files[0].resource, parentResource: files[1].parentResource)
+        ], parentResource: found.parentResource, failure: nil)
+        do {
+            _ = try await scanner.scan(root, identities: identities, cache: first.cache, collectionToken: token, candidates: swapped)
+            XCTFail("Expected a conflict")
+        } catch NoteOperationError.conflict {}
+    }
+
+    func testRescanLooksUpTheTrashOncePerFolder() async throws {
+        let fixture = try TestFixture()
+        let lookups = BodyReads()
+        var trash = TrashService()
+        trash.contains = { url in _ = try? lookups.read(url); return false }
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, trashService: trash, folderAccessHooks: externalHooks)
+        let selection = try await store.openSelectedFolder()
+        let outside = fixture.root.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        for index in 0..<4 {
+            let url = outside.appendingPathComponent("\(index).txt")
+            try Data("text".utf8).write(to: url)
+            _ = try await store.registerFile(url, collectionToken: selection.collectionToken)
+        }
+        lookups.reset()
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        XCTAssertEqual(lookups.urls.count, 1)
+        let records = await store.records
+        XCTAssertEqual(records.values.filter { $0.availability == .available }.count, 4)
     }
 
     func testCancelledFolderListingStopsBeforeItRuns() async throws {

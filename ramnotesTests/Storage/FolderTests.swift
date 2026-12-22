@@ -702,10 +702,10 @@ final class FolderTests: XCTestCase {
 
     func testEvictedStampMatchesOnlyUnchangedDownloadedFile() {
         let date = Date(timeIntervalSince1970: 1_000)
-        let downloaded = StorageFiles.Stamp(resource: "r", size: 47, modified: date, changed: date, downloading: nil, created: nil)
+        let downloaded = StorageFiles.Stamp(resource: "r", size: 47, modified: date, changed: date, created: nil)
         func evicted(resource: String = "r", size: Int = 47, modified: Date = date) -> StorageFiles.Stamp {
             StorageFiles.Stamp(resource: resource, size: size, modified: modified, changed: date.addingTimeInterval(9),
-                               downloading: .notDownloaded, created: nil, dataless: true)
+                               created: nil, dataless: true)
         }
         XCTAssertTrue(evicted().isEvictedCopy(of: downloaded))
         XCTAssertFalse(evicted(resource: "other").isEvictedCopy(of: downloaded))

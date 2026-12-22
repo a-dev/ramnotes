@@ -304,9 +304,12 @@ Each file is read under its own coordinated claim. For files without cached text
 
 After `openSelectedFolder`, the app reconciles once. This pass finds changes made before the folder observer started, and records the file dates for the editors. It uses the cached text of unchanged files.
 
-The scanner checks each file identity after it reads the text, and the folder identity before and after the scan.
+An unchanged file costs two metadata reads. The first, during listing, gives the type and the identity. The second gives a fresh `Stamp`. If the stamp matches the cached one, the scanner uses the cached text and compares the file identity in that stamp with the listed identity.
+After the scanner reads text from a file, it reads the file identity again. It checks the folder identity before and after the scan.
 `NoteStore` advances `scanEpoch` when the records, identities, default folder, or access failures change.
-If a file identity or the epoch changes during the scan, `NoteStore` discards the results and scans again. After three discarded scans, the last pass runs on the actor, so continuous changes cannot postpone it.
+If a file identity or the epoch changes during the scan, `NoteStore` discards the results and scans again. After three discarded scans, the last attempt runs on the actor, so continuous changes cannot postpone it. Saves wait during that attempt. Text that a discarded scan read is kept for the next attempt, which checks its stamp again.
+
+One reconciliation pass runs at a time, and at most one waits for each collection. File events, activation, a volume mount, and a reveal join the waiting pass. It starts after the request, so it sees every earlier change. If a pass is running, a direct `reconcile` call also refreshes the default folder at once, so that a scan of a moved folder is discarded. Activation always requests a pass, because file events can be late or missing.
 
 ### Folder observation
 

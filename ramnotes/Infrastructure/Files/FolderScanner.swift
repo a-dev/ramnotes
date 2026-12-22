@@ -115,17 +115,21 @@ struct FolderScanner: Sendable {
         // destination as a second note before the catalog records the move.
         let operations = identities.catalog.operations.values.filter { $0.stage != .complete }
         candidates.removeAll { candidate in operations.contains { LocationFiles.isDestination(candidate, of: $0) } }
-        var candidatePaths = Set(candidates.map { StorageFiles.comparisonPath($0.url) })
+        // Many files share a folder, so resolve and identify each folder once.
+        var paths = FolderPaths(), parentIDs: [String: String?] = [:]
+        var candidatePaths = custom.isEmpty ? [] : Set(candidates.map { paths.comparisonPath($0.url) })
         for location in custom {
             try check()
             let url = URL(fileURLWithPath: location.path)
-            let canonicalPath = StorageFiles.comparisonPath(url)
+            let canonicalPath = paths.comparisonPath(url)
             // An unavailable note stays listed even if another note now owns the file at its path.
             if location.availability == .available, candidatePaths.contains(canonicalPath) { continue }
-            if location.availability == .available, (try? StorageFiles.supported(url)) == true {
+            if location.availability == .available, let file = try? StorageFiles.noteFile(url) {
                 candidatePaths.insert(canonicalPath)
-                candidates.append(FileCandidate(url: url, resource: try? StorageFiles.fileResourceID(url),
-                    parentResource: try? StorageFiles.resourceID(url.deletingLastPathComponent())))
+                let parent = StorageFiles.parentPath(location.path)
+                let parentID = parentIDs[parent] ?? (try? StorageFiles.resourceID(URL(fileURLWithPath: parent, isDirectory: true)))
+                parentIDs[parent] = parentID
+                candidates.append(FileCandidate(url: url, resource: file.resource, parentResource: parentID))
             } else { unavailable.append(location) }
         }
         var mapping = try IdentityResolution.resolve(candidates, previous: identities.mapping)
@@ -133,9 +137,9 @@ struct FolderScanner: Sendable {
         // when its unfinished move needs review.
         var bound = Set(mapping.map(\.id))
         mapping += unavailable.filter { bound.insert($0.id).inserted }
-        let parents = mapping.reduce(into: [URL: String]()) { parents, identity in
+        let parents = mapping.reduce(into: [String: String]()) { parents, identity in
             if identity.availability == .available, let resource = identity.parentResource {
-                parents[URL(fileURLWithPath: identity.path).deletingLastPathComponent()] = resource
+                parents[StorageFiles.parentPath(identity.path)] = resource
             }
         }
         try Self.checkParents(parents)
@@ -146,13 +150,22 @@ struct FolderScanner: Sendable {
             if identity.availability != .available {
                 note = NoteSnapshot(id: identity.id, collectionToken: collectionToken, fileURL: URL(fileURLWithPath: identity.path),
                     fileRevision: nil, text: "", availability: identity.availability, locationRevision: identity.revision)
+            } else if let stamp = try? StorageFiles.stamp(URL(fileURLWithPath: identity.path)),
+                      let body = Self.cachedBody(identity.path, stamp: stamp, in: cache) {
+                // The stamp that proves the text unchanged also has the identity of the file.
+                try Self.checkIdentity(identity, current: stamp.fileID)
+                note = NoteSnapshot(id: identity.id, collectionToken: collectionToken, fileURL: URL(fileURLWithPath: identity.path),
+                    fileRevision: body.revision, text: body.text, availability: .available, locationRevision: identity.revision, createdAt: stamp.created)
             } else {
                 // Enumeration is evidence for bookmark reuse, not permission to bind
                 // replacement bytes to the enumerated file's identity.
                 note = Self.snapshot(id: identity.id, url: URL(fileURLWithPath: identity.path), collectionToken: collectionToken,
                     editRevision: EditRevision(rawValue: 0), cache: &cache, readBody: readBody, coordinator: coordinator)
                 note.locationRevision = identity.revision
-                if note.availability == .available { try Self.checkIdentity(identity) }
+                // The file can change during the read, so take its identity again.
+                if note.availability == .available {
+                    try Self.checkIdentity(identity, current: try? StorageFiles.fileResourceID(note.fileURL))
+                }
             }
             return note
         }
@@ -178,17 +191,15 @@ struct FolderScanner: Sendable {
                     snapshots: snapshots, cache: cache.filter { live.contains($0.key) })
     }
 
-    private static func checkIdentity(_ identity: NoteLocationRecord) throws {
-        let url = URL(fileURLWithPath: identity.path)
+    private static func checkIdentity(_ identity: NoteLocationRecord, current: String?) throws {
         // Missing or unreadable files still become unavailable snapshots. A readable
         // replacement must instead wait for a new enumeration and identity decision.
-        if let expected = identity.resource, let current = try? StorageFiles.fileResourceID(url),
-           current != expected { throw NoteOperationError.conflict }
+        if let expected = identity.resource, let current, current != expected { throw NoteOperationError.conflict }
     }
 
-    private static func checkParents(_ parents: [URL: String]) throws {
-        for (url, expected) in parents {
-            if let current = try? StorageFiles.resourceID(url), current != expected {
+    private static func checkParents(_ parents: [String: String]) throws {
+        for (path, expected) in parents {
+            if let current = try? StorageFiles.resourceID(URL(fileURLWithPath: path, isDirectory: true)), current != expected {
                 throw NoteOperationError.conflict
             }
         }
@@ -202,8 +213,8 @@ struct FolderScanner: Sendable {
         for url in children {
             try check()
             // On a metadata error, throw. Don't report the note as deleted.
-            guard try StorageFiles.supported(url) else { continue }
-            candidates.append(FileCandidate(url: url, resource: try StorageFiles.fileResourceID(url), parentResource: parentResource))
+            guard let file = try StorageFiles.noteFile(url) else { continue }
+            candidates.append(FileCandidate(url: url, resource: file.resource, parentResource: parentResource))
         }
         return candidates
     }
@@ -219,20 +230,22 @@ struct FolderScanner: Sendable {
         }
     }
 
+    /// The text of a file whose fresh `stamp` shows that it did not change.
+    /// A rescan must not undo Remove Download or Optimize Mac Storage, so an evicted file keeps its
+    /// cached text and the downloaded stamp. Launch and opening the note still read.
+    private static func cachedBody(_ path: String, stamp: StorageFiles.Stamp, in cache: [String: CachedBody]) -> CachedBody? {
+        guard stamp.isRegularFile, let cached = cache[path],
+              cached.stamp == stamp || stamp.isEvictedCopy(of: cached.stamp) else { return nil }
+        return cached
+    }
+
     /// Takes the stamp before the read. If a write races the read, the stamp is old and
     /// mismatches next time. It never marks newer bytes as unchanged.
     static func read(_ url: URL, cache: inout [String: CachedBody],
                      readBody: @Sendable (URL) throws -> Data,
                      coordinator: NSFileCoordinator? = nil) throws -> (text: String, revision: FileRevision, createdAt: Date?) {
         let stamp = try? StorageFiles.stamp(url)
-        // A symlink put in place of a moved file can have the same stamp. Check the file again.
-        if let stamp, let cached = cache[url.path], cached.stamp == stamp, (try? StorageFiles.supported(url)) == true {
-            return (cached.text, cached.revision, stamp.created)
-        }
-        // A rescan must not undo Remove Download or Optimize Mac Storage. Keep the
-        // cached text and the downloaded stamp. Launch and opening the note still read.
-        if let stamp, let cached = cache[url.path], stamp.isEvictedCopy(of: cached.stamp),
-           (try? StorageFiles.supported(url)) == true {
+        if let stamp, let cached = cachedBody(url.path, stamp: stamp, in: cache) {
             return (cached.text, cached.revision, stamp.created)
         }
         do {
