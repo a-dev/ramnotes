@@ -41,6 +41,24 @@ class BoundaryTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(message, result.stdout)
 
+    def test_ignores_links_inside_code(self):
+        cases = ['Write `[words](address)` for a link.\n',
+                 '```\n[words](address)\n```\n',
+                 '~~~\n[words](missing.md)\n~~~\n']
+        for text in cases:
+            with self.subTest(text):
+                result = self.check('docs/a.md', text)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_still_checks_real_links(self):
+        cases = ['See [words](missing.md).\n',
+                 'See [`code`](missing.md).\n']
+        for text in cases:
+            with self.subTest(text):
+                result = self.check('docs/a.md', text)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('broken link in docs/a.md: missing.md', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

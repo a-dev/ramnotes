@@ -37,13 +37,17 @@ hits=$(grep -rlwE 'NoteStore|CatalogPersistence|RecoveryStore|FolderAccess' ramn
 [ -z "$hits" ] || fail "Presentation uses a store, catalog, recovery, or file-grant type: $hits"
 
 # 4. Relative Markdown links in instruction files and docs resolve.
+# Fenced code blocks and inline code spans are removed first, so examples such as `[words](address)` are not links.
+# A code span inside link text (for example [`x`](y.md)) leaves its destination in place, so that link is still checked.
 while IFS= read -r doc; do
     dir=$(dirname "$doc")
     while IFS= read -r target; do
         path="${target%%#*}"
         [ -z "$path" ] && continue
         [ -e "$dir/$path" ] || fail "broken link in $doc: $target"
-    done < <(grep -oE '\]\([^)[:space:]]+\)' "$doc" | sed -E 's/^\]\((.*)\)$/\1/' | grep -vE '^(https?:|mailto:|#)')
+    done < <(awk '/^[[:space:]]*(```|~~~)/ { fenced = !fenced; next } !fenced' "$doc" \
+        | sed -E 's/`[^`]*`//g' \
+        | grep -oE '\]\([^)[:space:]]+\)' | sed -E 's/^\]\((.*)\)$/\1/' | grep -vE '^(https?:|mailto:|#)')
 done < <(find AGENTS.md README.md docs -name '*.md' 2>/dev/null)
 
 if [ "$failures" -eq 0 ]; then
