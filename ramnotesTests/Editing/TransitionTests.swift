@@ -1,3 +1,4 @@
+import Synchronization
 import ramnotesDomain
 import AppKit
 import XCTest
@@ -390,6 +391,40 @@ extension TransitionTests {
         XCTAssertEqual(saved.fontSize, 1000)
         guard case .collection = values[2] else { return XCTFail("Missing collection") }
         XCTAssertEqual(persistence.pendingCount, 0)
+    }
+
+    private func focusValue(_ order: UInt64) -> MetadataSnapshot {
+        .collection(CollectionMetadata(notes: [NoteID(UUID(uuidString: "11111111-2222-3333-4444-555555555555")!): NoteWindowMetadata(isOpen: true, focusOrder: order)]))
+    }
+
+    private func focusOrders(_ values: [MetadataSnapshot]) -> [UInt64] {
+        values.compactMap { if case let .collection(value) = $0 { value.notes.values.first?.focusOrder } else { nil } }
+    }
+
+    func testDelayedMetadataWritesOnlyTheLastValueOfABurst() async throws {
+        let written = Mutex<[MetadataSnapshot]>([])
+        let persistence = MetadataPersistence(delay: { $0 == .collection ? .milliseconds(50) : .zero }) { value in written.withLock { $0.append(value) } }
+        for order in 1...20 { persistence.submit(focusValue(UInt64(order))) }
+        persistence.submit(.settings(AppSettings()))
+        try await waitUntil { written.withLock { $0.count } == 2 }
+        // The last value arrives without a flush, and other destinations do not wait or end the wait.
+        let values = written.withLock { $0 }
+        guard case .settings = values[0] else { return XCTFail("Settings must not wait") }
+        XCTAssertEqual(focusOrders(values), [20])
+        XCTAssertEqual(persistence.pendingCount, 0)
+    }
+
+    func testFlushAndWriteNowEndTheMetadataDelay() async throws {
+        let written = Mutex<[MetadataSnapshot]>([])
+        let persistence = MetadataPersistence(delay: { _ in .seconds(60) }) { value in written.withLock { $0.append(value) } }
+        persistence.submit(focusValue(1))
+        persistence.submit(focusValue(2))
+        try await persistence.flush()
+        XCTAssertEqual(focusOrders(written.withLock { $0 }), [2])
+        persistence.submit(focusValue(3))
+        persistence.writeNow()
+        try await waitUntil { written.withLock { $0.count } == 2 }
+        XCTAssertEqual(focusOrders(written.withLock { $0 }), [2, 3])
     }
 
     func testMetadataBarrierDoesNotRequireLaterSubmissions() async throws {

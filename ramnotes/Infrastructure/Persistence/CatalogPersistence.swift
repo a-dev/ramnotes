@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Version-one catalog codec and corruption-preserving atomic persistence.
 enum CatalogPersistence {
@@ -18,9 +19,35 @@ enum CatalogPersistence {
         }
     }
     static func save(_ value: CollectionCatalog, at url: URL) throws {
-        try validate(value)
+        try CatalogFile(url: url).save(value)
+    }
+}
+
+/// `collection.json` of one store. Decodes the file only when it differs from the last read or write.
+final class CatalogFile: Sendable {
+    let url: URL
+    private let known = Mutex(StorageFiles.KnownContent<CollectionCatalog>())
+
+    init(url: URL) { self.url = url }
+
+    func load() throws -> CollectionCatalog {
+        try known.withLock { known in
+            if let value = known.value(at: url) { return value }
+            let stamp = try? StorageFiles.stamp(url)
+            let value = try CatalogPersistence.load(at: url)
+            known.record(value, stamp: stamp)
+            return value
+        }
+    }
+
+    func save(_ value: CollectionCatalog) throws {
+        try CatalogPersistence.validate(value)
         // Never overwrite a corrupt file, even one that became corrupt after startup.
-        _ = try Self.load(at: url)
-        try StorageFiles.atomic(JSONEncoder().encode(value), at: url)
+        _ = try load()
+        let data = try JSONEncoder().encode(value)
+        try known.withLock { known in
+            try StorageFiles.atomic(data, at: url)
+            known.record(value, stamp: try? StorageFiles.stamp(url))
+        }
     }
 }

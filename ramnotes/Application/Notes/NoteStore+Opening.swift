@@ -62,7 +62,7 @@ extension NoteStore {
             guard !identities.mapping.isEmpty else { throw error }
             acquired = nil
             accessFailure = NoteFailureMapping.operationError(error)
-            selectedURL = try CatalogPersistence.load(at: folderAccess.selectionURL).defaultFolder?.url ?? folderAccess.defaultURL
+            selectedURL = try folderAccess.catalog.load().defaultFolder?.url ?? folderAccess.defaultURL
         }
         let operationDiagnostics = reconcileLocationOperations()
         let token = CollectionToken()
@@ -85,7 +85,7 @@ extension NoteStore {
         progress?(notes)
         try Task.checkCancellation()
         if let acquired {
-            var catalog = try CatalogPersistence.load(at: folderAccess.selectionURL)
+            var catalog = try folderAccess.catalog.load()
             try commitDefaultAccess(acquired, into: &catalog)
         }
         opened = true

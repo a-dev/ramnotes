@@ -137,7 +137,7 @@ extension NoteStore {
         try Task.checkCancellation()
         // One atomic catalog write saves the new folder and every note to move.
         try fault(.defaultCommit)
-        try CatalogPersistence.save(catalog, at: folderAccess.selectionURL)
+        try folderAccess.catalog.save(catalog)
         installCatalog(catalog)
         if let lease {
             for member in members where !accessLeases[member.id, default: []].contains(where: { $0 === lease }) {

@@ -177,6 +177,80 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(try fileID(), flushed, "A clean map is not written again.")
     }
 
+    private func storedResource(_ prepared: PreparedNote) throws -> String? {
+        try CatalogPersistence.load(at: prepared.fixture.root.appendingPathComponent("collection.json")).notes[prepared.note.id]?.resource
+    }
+
+    func testRepeatedSavesShareOneCatalogWrite() async throws {
+        let prepared = try await makeNote()
+        let catalog = prepared.fixture.root.appendingPathComponent("collection.json")
+        // Each write replaces the file, so the file IDs count the writes.
+        var versions = [try StorageFiles.fileResourceID(catalog)]
+        for revision in 1...6 {
+            let note = await prepared.store.records[prepared.note.id]!
+            guard case .saved = await prepared.store.save(makeEdit(note, collectionToken: prepared.collectionToken,
+                revision: UInt64(revision), text: "saved \(revision)")) else { return XCTFail("Save should succeed") }
+            versions.append(try StorageFiles.fileResourceID(catalog))
+            // A rescan leaves the scheduled write alone.
+            try await prepared.store.reconcile(collectionToken: prepared.collectionToken)
+            versions.append(try StorageFiles.fileResourceID(catalog))
+        }
+        XCTAssertEqual(Set(versions).count, 1, "Saves and rescans must not write the catalog")
+
+        try await prepared.store.flushForQuit()
+        XCTAssertEqual(try storedResource(prepared), try StorageFiles.fileResourceID(prepared.note.fileURL), "Quit writes the deferred file ID")
+    }
+
+    func testDeferredCatalogWriteRunsWithoutFlush() async throws {
+        let prepared = try await makeNote(timing: StoreTiming(catalogDelay: .milliseconds(20)))
+        guard case .saved = await prepared.store.save(makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: 1, text: "saved")) else {
+            return XCTFail("Save should succeed")
+        }
+        let current = try StorageFiles.fileResourceID(prepared.note.fileURL)
+        let root = prepared.fixture.root, id = prepared.note.id
+        try await waitUntil { (try? CatalogPersistence.load(at: root.appendingPathComponent("collection.json")))?.notes[id]?.resource == current }
+    }
+
+    func testCrashBeforeDeferredCatalogWriteKeepsIdentityTextAndAccess() async throws {
+        let prepared = try await makeNote()
+        for revision in 1...3 {
+            let note = await prepared.store.records[prepared.note.id]!
+            guard case .saved = await prepared.store.save(makeEdit(note, collectionToken: prepared.collectionToken,
+                revision: UInt64(revision), text: "saved \(revision)")) else { return XCTFail("Save should succeed") }
+        }
+        let draft = await prepared.store.submit(makeEdit(await prepared.store.records[prepared.note.id]!,
+            collectionToken: prepared.collectionToken, revision: 4, text: "typed before the crash"))
+        XCTAssertEqual(draft, .pending(EditRevision(rawValue: 4)))
+        await prepared.store.session.cancelSaves()
+        XCTAssertNotEqual(try storedResource(prepared), try StorageFiles.fileResourceID(prepared.note.fileURL), "The catalog must still have the old file ID")
+
+        let reopened = try NoteStore(support: prepared.fixture.root, clock: prepared.fixture.clock)
+        let selection = try await reopened.openSelectedFolder()
+        XCTAssertEqual(selection.notes.map(\.id), [prepared.note.id])
+        XCTAssertEqual(selection.notes.first?.text, "typed before the crash")
+        XCTAssertEqual(selection.notes.first?.availability, .available)
+        let retained = await reopened.retainedRecovery().edits
+        XCTAssertTrue(retained.isEmpty)
+    }
+
+    func testCrashBeforeDeferredCatalogWriteKeepsFollowingTheFileOutOfTheFolder() async throws {
+        let prepared = try await makeNote()
+        guard case .saved = await prepared.store.save(makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: 1, text: "saved")) else {
+            return XCTFail("Save should succeed")
+        }
+        let reopened = try NoteStore(support: prepared.fixture.root, clock: prepared.fixture.clock)
+        let selection = try await reopened.openSelectedFolder()
+        let outside = prepared.fixture.root.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let moved = outside.appendingPathComponent("Moved.txt")
+        try FileManager.default.moveItem(at: prepared.note.fileURL, to: moved)
+        try await reopened.reconcile(collectionToken: selection.collectionToken)
+        let followed = await reopened.records[prepared.note.id]
+        XCTAssertEqual(followed?.fileURL.lastPathComponent, "Moved.txt")
+        XCTAssertEqual(followed?.availability, .available)
+        XCTAssertEqual(followed?.text, "saved")
+    }
+
     func testReconcileReadsOnlyBodiesWhoseStatChanged() async throws {
         let fixture = try TestFixture()
         let reads = BodyReads()

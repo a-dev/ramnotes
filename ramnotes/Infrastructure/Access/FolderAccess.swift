@@ -81,9 +81,13 @@ final class FolderAccess: Sendable {
     let support: URL
     let hooks: FolderAccessHooks
     var defaultURL: URL { support.appendingPathComponent("Notes", isDirectory: true) }
-    var selectionURL: URL { support.appendingPathComponent("collection.json") }
+    let catalog: CatalogFile
 
-    init(support: URL, hooks: FolderAccessHooks = FolderAccessHooks()) { self.support = support; self.hooks = hooks }
+    init(support: URL, hooks: FolderAccessHooks = FolderAccessHooks()) {
+        self.support = support
+        self.hooks = hooks
+        catalog = CatalogFile(url: support.appendingPathComponent("collection.json"))
+    }
 
     func acquire(_ url: URL) throws -> FolderLease {
         let canonical = url.standardizedFileURL
@@ -208,7 +212,7 @@ final class FolderAccess: Sendable {
     }
 
     func restore() throws -> FolderLease {
-        try restore(from: CatalogPersistence.load(at: selectionURL)).lease
+        try restore(from: self.catalog.load()).lease
     }
 
     /// Resolves the default folder from an already-loaded catalog. `current` is true when the
@@ -230,7 +234,7 @@ final class FolderAccess: Sendable {
             scope: bookmark == nil ? .appContainer : .folder)
         guard catalog.defaultFolder != descriptor else { return }
         catalog.defaultFolder = descriptor
-        try CatalogPersistence.save(catalog, at: selectionURL)
+        try self.catalog.save(catalog)
     }
 
     @MainActor static func chooseFolder(startInDocuments: Bool = false) -> URL? {

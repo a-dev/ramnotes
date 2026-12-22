@@ -131,6 +131,18 @@ enum StorageFiles {
         }
     }
 
+    /// The value that a file held at its last read or write, valid while the stamp of the file is unchanged.
+    struct KnownContent<Value> {
+        private var entry: (stamp: Stamp, value: Value)?
+
+        func value(at url: URL) -> Value? {
+            guard let entry, let current = try? stamp(url), current == entry.stamp else { return nil }
+            return entry.value
+        }
+        /// Take the stamp before a read. A write by another process then invalidates the value.
+        mutating func record(_ value: Value, stamp: Stamp?) { entry = stamp.map { ($0, value) } }
+    }
+
     static func isDataless(_ url: URL) -> Bool {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return false }

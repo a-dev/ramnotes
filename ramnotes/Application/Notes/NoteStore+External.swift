@@ -257,7 +257,7 @@ extension NoteStore {
     /// The folder itself can move while the app runs. Refreshes its bookmark but keeps the collection token.
     private func refreshFolder() throws {
         // One catalog read per pass. Recreate the bookmark only when it is stale or the folder moved.
-        var catalog = try CatalogPersistence.load(at: folderAccess.selectionURL)
+        var catalog = try folderAccess.catalog.load()
         if catalog.defaultFolder != nil {
             do {
                 let (restored, current) = try folderAccess.restore(from: catalog)

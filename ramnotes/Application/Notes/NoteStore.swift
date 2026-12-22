@@ -97,10 +97,9 @@ actor NoteStore {
         journals = JournalWriter(store: recovery)
         try StorageFiles.createDirectory(support.appendingPathComponent("Notes"))
         try StorageFiles.createDirectory(support.appendingPathComponent("Recovery"))
-        let catalogURL = support.appendingPathComponent("collection.json")
-        let loaded = try CatalogPersistence.load(at: catalogURL)
+        let loaded = try folderAccess.catalog.load()
         let pruned = loaded.pruningOrphans().pruningFinished()
-        if pruned != loaded { try? CatalogPersistence.save(pruned, at: catalogURL) }
+        if pruned != loaded { try? folderAccess.catalog.save(pruned) }
         identities = IdentityMap(catalog: pruned)
         notices = Array(identities.catalog.recoveryLinks.values)
     }
@@ -195,11 +194,13 @@ actor NoteStore {
         let relocated = Set(mapping.filter { $0.availability == .available && identities.identity($0.id)?.path != $0.path }.map(\.id))
         // A file bookmark lets us find a moved note after a restart without guessing
         // from its name or text. A bookmark resolves by path first, so one made at an earlier path
-        // can lead to another note's file. Replace it.
+        // can lead to another note's file. Replace it. A replaced file also needs a new one: the old one
+        // names a file that is gone, so it cannot follow the note out of the folder.
         let unmarked = mapping.indices.filter { index in
             guard mapping[index].availability == .available,
                   accessFailures[mapping[index].id] == nil || relocated.contains(mapping[index].id) else { return false }
             guard let stored = mapping[index].fileAccess else { return true }
+            guard identities.identity(mapping[index].id)?.resource == mapping[index].resource else { return true }
             let url = URL(fileURLWithPath: mapping[index].path)
             return stored.url.path != url.path && !StorageFiles.sameFile(stored.url, url)
                 && (try? StorageFiles.fileResourceID(url)) == mapping[index].resource
@@ -210,7 +211,8 @@ actor NoteStore {
             mapping[index].fileAccess = NoteAccessDescriptor(url: URL(fileURLWithPath: mapping[index].path), bookmark: bookmark, scope: .file)
         }
         _ = updated.set(mapping, parentResource: discovery.folderIdentity)
-        guard updated.catalog.notes != identities.catalog.notes || identitiesDirty else { return }
+        // A scheduled write already covers a deferred change. Without one, the last write failed.
+        guard updated.catalog.notes != identities.catalog.notes || (identitiesDirty && identityWrite == nil) else { return }
         try writeIdentities(updated)
         for id in relocated { accessFailures[id] = nil }
         for note in dropped { forget(note.id, path: note.path, keepingNotice: true) }
@@ -234,13 +236,15 @@ actor NoteStore {
         identities.identity(id)?.resource
     }
 
-    /// Skips the write if nothing changed. Use `deferred` after an atomic replacement,
-    /// which always changes the file ID. A deferred change defers the catalog checkpoint.
-    /// The scheduled write or a flush persists the new identity.
+    /// Skips the write if nothing changed. Use `deferred` around an atomic replacement,
+    /// which always changes the file ID. The scheduled write or a flush then persists the new
+    /// file ID and bookmark. A new path or folder is still written at once, because launch needs
+    /// them to find the note.
     func rememberIdentity(_ note: NoteSnapshot, deferred: Bool = false) throws {
         guard folder != nil else { throw NoteOperationError.unavailable }
         var updated = identities
-        var identity = identities.identity(note.id) ?? NoteLocationRecord(id: note.id, resource: nil, path: note.fileURL.path)
+        let previous = identities.identity(note.id)
+        var identity = previous ?? NoteLocationRecord(id: note.id, resource: nil, path: note.fileURL.path)
         if identity.path != note.fileURL.path { identity.revision.advance() }
         if let bookmark = try? folderAccess.hooks.bookmark(note.fileURL) {
             identity.fileAccess = NoteAccessDescriptor(url: note.fileURL, bookmark: bookmark, scope: .file)
@@ -248,6 +252,7 @@ actor NoteStore {
         identity.resource = try StorageFiles.fileResourceID(note.fileURL)
         identity.path = note.fileURL.path
         identity.parentResource = try StorageFiles.resourceID(note.fileURL.deletingLastPathComponent())
+        let deferred = deferred && previous?.path == identity.path && previous?.parentResource == identity.parentResource
         // A non-deferred call also writes any pending deferred change.
         guard updated.remember(identity) || (!deferred && identitiesDirty) else { return }
         guard deferred else { return try writeIdentities(updated) }
@@ -259,8 +264,9 @@ actor NoteStore {
         identities = updated
         identitiesDirty = true
         guard identityWrite == nil else { return }
+        let delay = timing.catalogDelay
         identityWrite = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             await self?.writeIdentitiesIfDirty()
         }
     }
@@ -284,14 +290,13 @@ actor NoteStore {
     /// Installs `updated` only after it is on disk. A failed write keeps the old map.
     /// A note that only vanished from disk keeps the notice of its recovery note. `removedByUser` keeps nothing.
     func writeIdentities(_ updated: IdentityMap, removedByUser: Set<NoteID> = []) throws {
-        let url = support.appendingPathComponent("collection.json")
-        let disk = try CatalogPersistence.load(at: url)
+        let disk = try folderAccess.catalog.load()
         // A note dropped from the map is forgotten everywhere in the catalog, not only in `notes`.
         let dropped = Set(disk.notes.keys).subtracting(updated.catalog.notes.keys)
         let removed = removedByUser.union(unwrittenRemovals)
         var catalog = disk.forgetting(dropped.union(removed), keepingNoticesOf: dropped.subtracting(removed))
         catalog.notes = updated.catalog.notes
-        try CatalogPersistence.save(catalog, at: url)
+        try folderAccess.catalog.save(catalog)
         identities = IdentityMap(catalog: catalog)
         identitiesDirty = false
         unwrittenRemovals.removeAll()
@@ -313,10 +318,10 @@ actor NoteStore {
     /// Installs only after the save succeeds. A load failure leaves a corrupt catalog untouched.
     /// Keep `mutate` synchronous: no suspension may split the load, save, and install.
     func checkpointDiskCatalog(_ mutate: (inout CollectionCatalog) throws -> Void) throws {
-        var catalog = try CatalogPersistence.load(at: folderAccess.selectionURL)
+        var catalog = try folderAccess.catalog.load()
         catalog.notes = identities.catalog.notes
         try mutate(&catalog)
-        try CatalogPersistence.save(catalog, at: folderAccess.selectionURL)
+        try folderAccess.catalog.save(catalog)
         installCatalog(catalog)
     }
 
@@ -325,7 +330,7 @@ actor NoteStore {
     func checkpointMemoryCatalog(_ mutate: (inout CollectionCatalog) throws -> Void) throws {
         var catalog = identities.catalog
         try mutate(&catalog)
-        try CatalogPersistence.save(catalog, at: folderAccess.selectionURL)
+        try folderAccess.catalog.save(catalog)
         installCatalog(catalog)
     }
 

@@ -124,6 +124,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         observeResumeTriggers()
     }
     private var resumeObservers: [NSObjectProtocol] = []
+    private var pauseObservers: [NSObjectProtocol] = []
     /// Activation and volume mounts can make a lost folder or an interrupted default-folder move workable again.
     private func observeResumeTriggers() {
         let resume: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.resumeInterruptedWork() } }
@@ -133,6 +134,17 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { self?.resumeAfterMount() }
             }
         ]
+        let pause: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.writeDeferredState() } }
+        pauseObservers = [
+            NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: pause),
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: pause)
+        ]
+    }
+    /// Catalog and window metadata writes that wait for more changes. Hiding the notes, leaving the app, and sleep end the wait.
+    private func writeDeferredState() {
+        metadataDelivery?.writeNow()
+        guard let store else { return }
+        Task { await store.writeIdentitiesIfDirty() }
     }
     /// A mounted volume can also hold custom-path notes. Reconnect so they become available
     /// and their retained edits are saved, even when the default folder never went away.
@@ -289,6 +301,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 self?.list.hide()
                 self?.revealIncludesList = false
                 self?.lifecycle.cancelPendingReveal()
+                self?.writeDeferredState()
             }
             coordinator.createNote = { [weak self] in self?.newNote(nil) }
             coordinator.showList = { [weak self] in self?.showList(nil) }

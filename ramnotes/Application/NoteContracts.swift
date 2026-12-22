@@ -8,6 +8,9 @@ struct StoreTiming: Sendable {
     /// journals every edit. Saves, flushes, Quit, and folder changes write a deferred
     /// journal at once, so a crash loses at most this much typing.
     var journalDebounce: Duration = .zero
+    /// The longest time that a new file ID or bookmark of a saved note stays only in memory.
+    /// Launch finds the note by its path when the catalog has the old ones.
+    var catalogDelay: Duration = .seconds(15)
 
     /// The app's timing: journal at most every 250 ms per note.
     static let app = StoreTiming(journalDebounce: .milliseconds(250))

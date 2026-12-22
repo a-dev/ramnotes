@@ -21,6 +21,7 @@ actor MetadataStore {
 
     private let root: URL
     private let fileManager: FileManager
+    private var known: [URL: StorageFiles.KnownContent<any Sendable>] = [:]
     init(root: URL, fileManager: FileManager = .default) {
         self.root = root
         self.fileManager = fileManager
@@ -63,9 +64,11 @@ actor MetadataStore {
         return try decoder.decode(Envelope<Value>.self, from: data).value
     }
 
-    private func save<Value: Codable>(_ value: Value, to url: URL) throws {
+    private func save<Value: Codable & Equatable & Sendable>(_ value: Value, to url: URL) throws {
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fileManager.fileExists(atPath: url.path) {
+        if let current = known[url]?.value(at: url) as? Value {
+            if current == value { return }
+        } else if fileManager.fileExists(atPath: url.path) {
             // A corrupt or newer-version file is the only copy. Never overwrite it silently.
             let raw = try Data(contentsOf: url)
             do { _ = try decode(Value.self, from: raw) }
@@ -74,5 +77,6 @@ actor MetadataStore {
             }
         }
         try JSONEncoder().encode(Envelope(version: 1, value: value)).write(to: url, options: .atomic)
+        known[url, default: .init()].record(value, stamp: try? StorageFiles.stamp(url))
     }
 }

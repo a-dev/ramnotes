@@ -71,7 +71,7 @@ Startup cleanup then detaches an unregistered note's journal that has no reserve
 
 ### Catalog checkpoints
 
-NoteStore reads, saves, and installs a catalog without suspension. A failed save preserves the disk catalog. CatalogPersistence rejects corrupt catalogs. An edit or location revision above `RevisionLimit.maximum` fails to decode, so its catalog, journal, or window metadata counts as corrupt. A window focus order above that limit resets to 0, and the rest of the window metadata stays.
+NoteStore reads, saves, and installs a catalog without suspension. A failed save preserves the disk catalog. CatalogPersistence rejects corrupt catalogs. `CatalogFile` keeps the last catalog that it read or wrote, and decodes `collection.json` again only when the file stamp differs. A file that another process changed or damaged is therefore still read and checked before each write. An edit or location revision above `RevisionLimit.maximum` fails to decode, so its catalog, journal, or window metadata counts as corrupt. A window focus order above that limit resets to 0, and the rest of the window metadata stays.
 
 | Path | Starts from | Failure semantics |
 | --- | --- | --- |
@@ -82,6 +82,9 @@ NoteStore reads, saves, and installs a catalog without suspension. A failed save
 | Default-folder commit | A catalog the workflow built during the step | Installs only after the save. |
 | `FolderAccess.commit` | `collection.json` | Writes the default-folder grant only. Kept separate because its authorization differs. |
 | Startup link pruning | `collection.json` | A failure keeps the links for the next pass. |
+
+Each save in the default folder replaces the file, so the file ID and the bookmark of the note change. Only these two changes wait: `rememberIdentity(_:deferred:)` keeps them in memory and schedules one catalog write for all saves of the next 15 seconds (`StoreTiming.catalogDelay`). The write runs earlier when the user closes a note, hides the notes, leaves the app, changes the folder, or quits, and before sleep. Every other catalog write also includes them. A new note, path, or folder, a save outside the default folder, and each move, recovery, or removal step is written at once.
+After a crash in that time, launch finds the note by its path and folder and stores the new file ID and bookmark. The text is in the note file or the journal, so it does not depend on the catalog. If the file is also renamed or moved outside RAMnotes before the next launch, RAMnotes cannot connect it to the note and lists it as a new note.
 
 Window metadata never determines collection membership. The coordinator prunes it against the store.
 Catalogs and window metadata contain no note bodies. Version-two journals store metadata, a SHA-256 checksum, and UTF-8 text.
@@ -94,6 +97,7 @@ A summary names who still acts on the text: `live` (an edit of this session), `w
 `StorageTests` includes literal version-one catalog and journal fixtures.
 
 `MetadataStore` (`Infrastructure/Persistence/`) writes atomically. `MetadataPersistence` (`Application/`) serializes writes and keeps the latest pending snapshot per destination.
+Window metadata waits 500 ms, so a burst of moves, resizes, or focus changes makes one write. Hiding the notes, leaving the app, sleep, and a flush end the wait. `MetadataStore` skips a value that the file already holds.
 Failures retain that snapshot for retry. An older failure cannot replace a newer snapshot.
 A flush waits for earlier submissions. A newer persisted snapshot satisfies an older flush target.
 
@@ -154,7 +158,7 @@ Export over an existing file stages and flushes the bytes in the item replacemen
 Custom-note writes use `NSDocument.writeSafely` with autosaving and versions disabled.
 They do not create arbitrary siblings or sync the parent directory.
 Custom saves verify bytes and checkpoint the renewed identity and bookmark under the same coordination.
-A failed catalog checkpoint retains the pending edit and journal. Default-folder identity updates become durable on explicit flush.
+A failed catalog checkpoint retains the pending edit and journal. Default-folder identity updates become durable as described in [Catalog checkpoints](#catalog-checkpoints).
 
 A promotion also publishes the finished edit revision with the source note, so a later editor starts above it. `submit` refuses text below the store's revision, and other text at that revision. Only the editor then holds the text, so it blocks Close, Quit, Restore File Access, Locate File, and Remove from List. Close Without Saving drops only the refused text and keeps the store's draft. A conflict from the reconcile after an accepted edit blocks nothing. A clean editor that adopts a snapshot continues above the revision of that snapshot.
 

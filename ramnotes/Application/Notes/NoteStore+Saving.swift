@@ -231,7 +231,7 @@ extension NoteStore {
                     externalEvent(collectionToken: collectionToken)
                     throw NoteOperationError.unavailable
                 }
-                try rememberIdentity(note)
+                try rememberIdentity(note, deferred: true)
             }
             session.knownLocations[edit.id] = note.fileURL
             let saved: (text: String, revision: FileRevision, stamp: StorageFiles.Stamp?)

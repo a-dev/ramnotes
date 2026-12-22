@@ -675,6 +675,31 @@ extension StorageTests {
         XCTAssertEqual(try Data(contentsOf: url), corruptBytes)
     }
 
+    func testCatalogFileReadsChangesOfAnotherWriterAndPreservesCorruptFile() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("collection.json")
+        let file = CatalogFile(url: url)
+        XCTAssertEqual(try file.load().notes, [:])
+        func catalog(_ name: String) -> CollectionCatalog {
+            let id = NoteID()
+            return CollectionCatalog(notes: [id: NoteLocationRecord(id: id, resource: name, path: "/notes/\(name).txt")])
+        }
+        let first = catalog("First"), second = catalog("Second")
+        try file.save(first)
+        XCTAssertEqual(try file.load(), first)
+        XCTAssertEqual(try CatalogPersistence.load(at: url), first)
+        try CatalogPersistence.save(second, at: url)
+        XCTAssertEqual(try file.load(), second)
+
+        // Same size and the same file: only the dates tell it apart.
+        var corrupt = try Data(contentsOf: url)
+        corrupt[0] = UInt8(ascii: "[")
+        try corrupt.write(to: url)
+        XCTAssertThrowsError(try file.save(first))
+        XCTAssertThrowsError(try file.load())
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+    }
+
     func testCollectionRestartPreservesIdentityAndMetadataAcrossThreeParents() async throws {
         let fixture = try TestFixture()
         let metadata = MetadataStore(root: fixture.root)
