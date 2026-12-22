@@ -18,6 +18,7 @@ final class TestRecoveryHost: RecoveryHost {
     init(store: NoteStore) { recoveryNotes = store }
     func showMessage(_ text: String) { messages.append(text) }
     func refreshList() {}
+    func noteTextChanged() {}
     func showList() {}
     func revealNote(_ id: NoteID) { revealed.append(id) }
     var persistCount = 0

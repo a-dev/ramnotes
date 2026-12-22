@@ -16,6 +16,8 @@ protocol RecoveryHost: AnyObject {
     var recoveryBlocked: Bool { get }
     func showMessage(_ text: String)
     func refreshList()
+    /// An editor's text changed. Comes once per keystroke.
+    func noteTextChanged()
     func showList()
     func revealNote(_ id: NoteID)
     func persistMetadata()
@@ -185,7 +187,7 @@ final class RecoveryController {
         controller.editor.contentChanged = { [weak self] note in
             guard note.collectionToken == self?.folder?.collectionToken else { return }
             self?.host?.folderState.apply(.changed(note))
-            self?.refreshList()
+            self?.host?.noteTextChanged()
         }
         if let store {
             Task { [weak controller] in

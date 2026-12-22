@@ -117,6 +117,8 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         didSet { if indexing != oldValue { runQuery() } }
     }
     var isPresented: () -> Bool = { true }
+    /// Runs before the list acts on user input, so a delayed update is applied first.
+    var willAct: () -> Void = {}
     private(set) var queryCount = 0
     private(set) var lastAppliedQueryGeneration = 0
     private var needsQuery = true
@@ -377,13 +379,12 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
             return
         }
         deferredUpdate = nil
-        // Compare UUIDs, not strings, to skip two allocations per comparison.
-        let latest = notes.sorted { $0.id.rawValue < $1.id.rawValue }
-        guard self.notes != latest || sourceAvailability != availability || self.captures != captures || needsQuery else { return }
+        // Not sorted first: the search orders its results, and a sort here cost most of each refresh in large collections.
+        guard self.notes != notes || sourceAvailability != availability || self.captures != captures || needsQuery else { return }
         let availabilityChanged = sourceAvailability != availability
         sourceAvailability = availability
         if availabilityChanged { table.reloadData() }
-        self.notes = latest
+        self.notes = notes
         self.captures = captures
         runQuery()
         notesChanged()
@@ -393,7 +394,10 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         else if needsQuery { runQuery() }
         refreshTones()
     }
-    func controlTextDidChange(_ obj: Notification) { runQuery() }
+    func controlTextDidChange(_ obj: Notification) {
+        willAct()
+        runQuery()
+    }
     private func runQuery() {
         needsQuery = true
         task?.cancel()
@@ -591,6 +595,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
             func addBatch(_ title: String, action: @escaping ([NoteSnapshot]) -> Void) {
                 let item = NoteRowMenuItem(title: title) { [weak self] in
                     guard let self, self.actionsAllowed() else { return }
+                    self.willAct()
                     let current = captured.compactMap { old in self.notes.first { $0.id == old.id && $0.collectionToken == old.collectionToken } }
                     guard current.count == captured.count, current.allSatisfy({ self.availability(of: $0) == .available }) else { return }
                     action(current)
@@ -605,6 +610,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
                 menu.addItem(.separator())
                 let item = NoteRowMenuItem(title: String(localized: "Remove \(problems.count) Notes from List", comment: "Note list context menu: remove several selected unavailable notes from the list without deleting files")) { [weak self] in
                     guard let self, self.actionsAllowed() else { return }
+                    self.willAct()
                     let current = problems.compactMap { old in self.notes.first { $0.id == old.id && $0.collectionToken == old.collectionToken } }
                         .filter { self.availability(of: $0) != .available }
                     guard !current.isEmpty else { return }
@@ -620,6 +626,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         menu.autoenablesItems = false
         func add(_ title: String, toolTip: String? = nil, availableOnly: Bool = false, unavailableOnly: Bool = false, _ action: @escaping (NoteSnapshot) -> Void) {
             let item = NoteRowMenuItem(title: title) { [weak self] in
+                self?.willAct()
                 guard let self, self.actionsAllowed(),
                       let current = self.notes.first(where: { $0.id == note.id && $0.collectionToken == note.collectionToken }),
                       !availableOnly || self.availability(of: current) == .available,
@@ -665,6 +672,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         sortPicker.selectItem(at: 0)
         sort = selection < 2 ? .updated : selection < 4 ? .created : .alphabetical
         ascending = selection == 1 || selection == 3 || selection == 4
+        willAct()
         runQuery()
     }
     /// A double-click on empty space leaves the selection, which must not open.
@@ -672,6 +680,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         if table.clickedRow >= 0 { openSelected() }
     }
     private func openSelected() {
+        willAct()
         guard actionsAllowed() else { Log.windows.notice("ignored open: commands are not allowed now"); return }
         let selected = selectedNotes.filter { availability(of: $0) == .available }
         if selected.isEmpty { Log.windows.notice("ignored open: no available note is selected") }
@@ -682,6 +691,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         handleCommand(commandSelector)
     }
     private func handleCommand(_ commandSelector: Selector) -> Bool {
+        willAct()
         if commandSelector == #selector(NSResponder.insertNewline(_:)) { openSelected(); return true }
         if commandSelector == #selector(NSResponder.moveDown(_:)) || commandSelector == #selector(NSResponder.moveUp(_:)) {
             guard !results.isEmpty else { return true }

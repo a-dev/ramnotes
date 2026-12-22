@@ -38,6 +38,8 @@ Presentation consumes application capabilities. Views hold no store, catalog, jo
 
 The format conversion confirmation runs on the main actor after candidate discovery finishes.
 
+`ListRefreshSchedule` coalesces note list refreshes, because each one searches every note. A user action refreshes on the next main-queue turn. Typing and note events share one delayed refresh, at most 250 ms ahead, and a later event does not postpone it. Search, sort, and row commands apply a pending refresh before they act. Typing schedules nothing while the list is hidden, and showing the list refreshes it.
+
 ## Stored files
 
 These paths are inside the app container's Application Support directory.

@@ -1716,6 +1716,7 @@ private final class RemovalHost: NoteFileActionsHost {
         (self.store, self.folderState, self.folder) = (store, folderState, folder)
     }
     func refreshList() {}
+    func noteTextChanged() {}
     func refreshListNow() {}
     func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) { adopted = edits }
 }

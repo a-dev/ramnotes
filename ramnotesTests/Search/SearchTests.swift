@@ -256,6 +256,55 @@ final class SearchTests: XCTestCase {
     }
 
     @MainActor
+    func testManyListRequestsRefreshOnceAndContinuousRequestsStillRefresh() async throws {
+        let schedule = ListRefreshSchedule()
+        schedule.interval = .milliseconds(100)
+        var text = "", shown: [String] = []
+        schedule.perform = { shown.append(text) }
+        for number in 1...100 {
+            text = "edit \(number)"
+            schedule.later()
+        }
+        try await waitUntil { !shown.isEmpty }
+        schedule.flush()
+        XCTAssertEqual(shown, ["edit 100"], "One refresh with the last text, and none left pending")
+
+        // Requests arrive more often than the interval. A debounce would never refresh.
+        try await waitUntil {
+            schedule.later()
+            return shown.count >= 3
+        }
+    }
+
+    @MainActor
+    func testSearchInputAndUserChangesDoNotWaitForTheDelayedRefresh() async throws {
+        let controller = ListWindowController()
+        let list = controller.discovery
+        list.isPresented = { true }
+        let note = snapshot(filename: "note.txt", text: "before")
+        var latest = note
+        var refreshes = 0
+        controller.refresh.interval = .seconds(60)
+        controller.refresh.perform = { refreshes += 1; list.update([latest]) }
+        list.update([note])
+
+        latest = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
+            fileRevision: note.fileRevision, text: "typed just now", availability: .available)
+        controller.refresh.later()
+        list.search.stringValue = "typed"
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        XCTAssertEqual(refreshes, 1)
+        try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
+        XCTAssertEqual(list.results.map(\.note.text), ["typed just now"])
+
+        controller.refresh.later()
+        controller.refresh.soon()
+        try await waitUntil { refreshes == 2 }
+        controller.refresh.flush()
+        XCTAssertEqual(refreshes, 2, "The user change replaced the delayed refresh")
+    }
+
+    @MainActor
     func testHiddenUpdatesCoalesceAndRevealUsesLatestQueryAndFolder() async throws {
         let list = NoteListController()
         var visible = false

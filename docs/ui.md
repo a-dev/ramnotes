@@ -48,7 +48,7 @@ Recovery windows show selectable, read-only text with an Export button. Discardâ
 
 ## Note list
 
-Search and sort controls stay above the rows. Sort by update time, file creation time, or title in either direction. Notes without text come first from A to Z, and last from Z to A. Unknown creation dates sort as oldest. An unsaved edit uses its edit time. Each row shows a preview or search match, location, date, and any tint.
+Search and sort controls stay above the rows. Sort by update time, file creation time, or title in either direction. Notes without text come first from A to Z, and last from Z to A. Unknown creation dates sort as oldest. An unsaved edit uses its edit time. Each row shows a preview or search match, location, date, and any tint. While you type in a note, the open list updates a few times a second and once more when you stop. Searching, sorting, and row commands use the latest text.
 
 Arrow keys select rows. Command-click toggles a row. Shift-click or Shift-arrow extends a range. Return opens available notes in list order and focuses the last one. Right-click opens actions for that row. Shift-F10 opens actions for the selection.
 

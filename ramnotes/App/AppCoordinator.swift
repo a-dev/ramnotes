@@ -58,6 +58,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         fileActions.host = self
         recovery.saveCopy = { [weak self] note, _ in self?.fileActions.saveCopy(note) }
         list.recovery = recovery
+        list.refresh.perform = { [weak self] in self?.performRefresh() }
         recovery.allowFolderAccess = { [weak self] in self?.fileActions.allowFolderAccess($0) }
         recovery.showLocation = { [weak self] note, onDismiss in self?.fileActions.showLocation(note, onDismiss: onDismiss) }
         settingsCoordinator.host = self
@@ -383,14 +384,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.adoptSaved(note)
             refreshRetainedText(of: note.id)
-            refreshList()
+            list.refresh.later()
         case let .rebound(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
             windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.applyRebinding(note)
             refreshRetainedText()
-            refreshList()
+            list.refresh.later()
         case let .discovered(note), let .changed(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
@@ -398,14 +399,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.applyExternal(note)
             refreshRetainedText(of: note.id)
-            refreshList()
+            list.refresh.later()
         case let .removed(id, token):
             guard token == folder?.collectionToken else { return }
             folderState.apply(event)
             defaultFolderCheckStale = true
             windows?.noteRemoved(id)
             refreshRetainedText()
-            refreshList()
+            list.refresh.later()
         case .notice:
             // The store holds the notice before it emits. Re-read its list rather than keep a copy.
             // Before the first load ends, the note view is empty and every notice looks stale. The load projects them.
@@ -456,7 +457,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 #endif
                 NSApp.reply(toApplicationShouldTerminate: true)
             }
-            catch { terminating = false; let reason = error.localizedDescription.trimmingCharacters(in: .punctuationCharacters); diagnostic.stringValue = String(localized: "Quit blocked: \(reason). Try again, or export unsaved text.", comment: "Shown when quitting fails; value is the system error"); list.showFailure(diagnostic.stringValue) { self.performRefresh() }; NSApp.reply(toApplicationShouldTerminate: false) }
+            catch { terminating = false; let reason = error.localizedDescription.trimmingCharacters(in: .punctuationCharacters); diagnostic.stringValue = String(localized: "Quit blocked: \(reason). Try again, or export unsaved text.", comment: "Shown when quitting fails; value is the system error"); list.showFailure(diagnostic.stringValue) { self.list.refresh.now() }; NSApp.reply(toApplicationShouldTerminate: false) }
         }
         return .terminateLater
     }
@@ -564,19 +565,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             return
         }
         let sourceNoteID = windows?.windows.first { $0.value.window === NSApp.keyWindow }?.key
-        list.present(focusing: sourceNoteID) { refreshList() }
+        // Now, not on the next turn: a hidden list skips typing, and the rows must be current when shown.
+        list.present(focusing: sourceNoteID) { list.refresh.now() }
     }
-    private var refreshScheduled = false
-    /// Runs at most once per main-queue turn. Otherwise each keystroke and each scan event
-    /// would re-index every snapshot.
-    func refreshList() {
-        guard !refreshScheduled else { return }
-        refreshScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            refreshScheduled = false
-            performRefresh()
-        }
+    /// For changes the user asked for. Typing and note events use `list.refresh.later()`,
+    /// because each refresh searches every note.
+    func refreshList() { list.refresh.soon() }
+    func noteTextChanged() {
+        // Showing the list refreshes it.
+        if list.isVisible { list.refresh.later() }
     }
     private func performRefresh() {
         var captures: [NoteID: NoteListEditCapture] = [:]
@@ -792,7 +789,7 @@ extension AppCoordinator: NoteFileActionsHost {
     var locationWorkflow: LocationWorkflow? { locations }
     var fileActionsBlocked: Bool { terminating || lifecycle.busy }
     var noteListWindow: NSWindow? { list.window }
-    func refreshListNow() { performRefresh() }
+    func refreshListNow() { list.refresh.now() }
     func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) { recovery.retainedEdits = edits }
 }
 
