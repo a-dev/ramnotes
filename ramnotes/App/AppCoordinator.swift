@@ -318,13 +318,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             loadingToken = UUID()
             discovery.indexing = false
+            // Loaded before `folder` is set, so no note event is compared with empty window state and saved over the file.
+            let loadedCollection = await metadata.loadCollection()
+            coordinator.metadata = loadedCollection.value
             folder = selection
             retryBatchID = await store.retryableDefaultFolderBatch()?.id
             folderID = await store.activeFolderIdentity
             folderState.replace(with: Dictionary(uniqueKeysWithValues: selection.notes.map { ($0.id, $0) }))
-            let loadedCollection = await metadata.loadCollection()
             try await store.reconcile(collectionToken: selection.collectionToken)
-            coordinator.metadata = loadedCollection.value
             adopt(await store.collectionReadSnapshot(), .initialRestoration)
             diagnostic.stringValue = (selection.recoveryDiagnostics + [loadedCollection.diagnostic?.localizedDescription, loaded.diagnostic?.localizedDescription].compactMap { $0 }).joined(separator: "\n")
 #if DEBUG
@@ -379,14 +380,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         case let .saved(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
-            windows?.acceptFileObservation(note)
+            windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.adoptSaved(note)
             refreshRetainedText(of: note.id)
             refreshList()
         case let .rebound(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
-            windows?.acceptFileObservation(note)
+            windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.applyRebinding(note)
             refreshRetainedText()
             refreshList()
@@ -394,7 +395,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
             defaultFolderCheckStale = true
-            windows?.acceptFileObservation(note)
+            windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.applyExternal(note)
             refreshRetainedText(of: note.id)
             refreshList()
@@ -630,7 +631,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             windows.metadata = pruned
             metadataDelivery?.submit(.collection(pruned))
         }
-        if adoption == .initialRestoration { for note in notes.values { windows?.acceptFileObservation(note) } }
+        if adoption == .initialRestoration { windows?.acceptFileObservations(notes.values) }
         windows?.adoptRetainedEdits(snapshot.retainedEdits)
         recovery.project(snapshot.recoveryNotices)
         recovery.retainedEdits = snapshot.retainedRecovery

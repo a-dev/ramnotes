@@ -260,6 +260,8 @@ Folder-change locks also cover editors opened during the transaction.
 While an editor is locked, Undo and Redo are disabled, also when a header button has the focus. The history stays for the end of the lock.
 Startup callers share one load task. Failed loads permit retry on activation or volume mount.
 Startup loads settings, recovery links, storage, recovery, and window metadata before reveal.
+Window metadata is loaded before note events can change it, so an early event cannot save partial window state over the file.
+`WindowCoordinator` applies the file facts of a batch of notes and reports at most one metadata change. Startup passes all notes as one batch.
 One transaction at a time owns the store and the editors: a reconnection, a folder change (from its preparation on), a format conversion, or Quit. Others are rejected, and a reveal waits for the end. Hiding notes needs no transaction and cancels a waiting reveal. A recovery notice opens the note list during any transaction except Quit.
 Quit waits until startup and the running transaction end. From the request until a failure, no other transaction can start. A failed Quit can be requested again.
 Folder changes and Quit lock editors and flush edits. They wait for consumers to apply all published store events. Then they capture positions and persist metadata before commit.

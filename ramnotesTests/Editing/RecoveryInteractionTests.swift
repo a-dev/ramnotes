@@ -1262,7 +1262,7 @@ extension RecoveryInteractionTests {
             let note = try XCTUnwrap(found)
             let coordinator = WindowCoordinator(store: store)
             coordinator.folderState.apply(.changed(note))
-            coordinator.acceptFileObservation(note)
+            coordinator.acceptFileObservations([note])
             let position = EditorPosition(selections: [.init(location: 4, length: 0)], scrollX: 0, scrollY: 0,
                 hasActiveCaret: true, fileModifiedAt: note.fileRevision?.modifiedAt)
             coordinator.metadata.notes[note.id]?.editorPosition = position
@@ -1275,11 +1275,11 @@ extension RecoveryInteractionTests {
                 if case .failed(nil, .cancelled) = event { break }
                 if case let .changed(changed) = event {
                     coordinator.folderState.apply(event)
-                    coordinator.acceptFileObservation(changed)
+                    coordinator.acceptFileObservations([changed])
                 }
             }
             let current = await store.records[note.id]
-            coordinator.acceptFileObservation(try XCTUnwrap(current))
+            coordinator.acceptFileObservations([try XCTUnwrap(current)])
             let metadata = try XCTUnwrap(coordinator.metadata.notes[note.id])
             XCTAssertEqual(metadata.externalChangeNoticeAt != nil, outsideEdit, "outsideEdit=\(outsideEdit)")
             XCTAssertEqual(metadata.editorPosition?.selections, outsideEdit ? [] : position.selections)
@@ -1400,7 +1400,7 @@ extension RecoveryInteractionTests {
         editor.capture()
         coordinator.folderState.apply(.changed(NoteSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
             fileURL: prepared.note.fileURL, fileRevision: prepared.note.fileRevision, text: "", availability: .trashed)))
-        coordinator.acceptFileObservation(try XCTUnwrap(coordinator.notes[prepared.note.id]))
+        coordinator.acceptFileObservations([try XCTUnwrap(coordinator.notes[prepared.note.id])])
         try await waitUntil { refreshed == ["typed before Trash"] }
         XCTAssertNil(coordinator.windows[prepared.note.id])
     }

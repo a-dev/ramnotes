@@ -115,6 +115,43 @@ final class WindowTests: XCTestCase {
         XCTAssertFalse(coordinator.autoHideCountdownRunning, "hiding the group cancels it")
     }
 
+    func testBatchFileObservationReportsOneChangeWithTheResultOfPerNoteCalls() async throws {
+        let prepared = try await makeWindowNotes(count: 1)
+        let token = prepared.notes[0].collectionToken
+        let accepted = Date(timeIntervalSince1970: 1_000), observed = accepted.addingTimeInterval(60)
+        var before = CollectionMetadata()
+        let notes = (0..<8).map { index in
+            var note = NoteSnapshot(id: NoteID(), collectionToken: token, fileURL: URL(fileURLWithPath: "/tmp/\(index).txt"),
+                fileRevision: FileRevision(fingerprint: "\(index)", modifiedAt: observed), text: "", availability: index == 7 ? .trashed : .available)
+            note.fileObservation = index.isMultiple(of: 2) ? .disk : .ownWrite
+            // Cover new, changed, already current, and trashed entries.
+            if index > 1 {
+                var saved = NoteWindowMetadata(isOpen: index == 7)
+                saved.acceptedFileModifiedAt = index == 6 ? observed : accepted
+                saved.editorPosition = EditorPosition(selections: [], scrollX: 0, scrollY: 40, hasActiveCaret: false, fileModifiedAt: saved.acceptedFileModifiedAt)
+                before.notes[note.id] = saved
+            }
+            return note
+        }
+        func observe(_ batches: [[NoteSnapshot]], from metadata: CollectionMetadata) -> (CollectionMetadata, reports: Int) {
+            let coordinator = WindowCoordinator(store: prepared.store)
+            coordinator.metadata = metadata
+            var reports = 0
+            coordinator.changed = { reports += 1 }
+            for batch in batches { coordinator.acceptFileObservations(batch) }
+            return (coordinator.metadata, reports)
+        }
+        let single = observe(notes.map { [$0] }, from: before)
+        let batch = observe([notes], from: before)
+        XCTAssertEqual(batch.0, single.0)
+        XCTAssertEqual(batch.reports, 1)
+        XCTAssertEqual(batch.0.notes[notes[0].id]?.acceptedFileModifiedAt, observed)
+        XCTAssertEqual(batch.0.notes[notes[2].id]?.externalChangeNoticeAt, observed)
+        XCTAssertEqual(batch.0.notes[notes[3].id]?.editorPosition?.fileModifiedAt, observed)
+        XCTAssertEqual(batch.0.notes[notes[7].id]?.isOpen, false)
+        XCTAssertEqual(observe([notes], from: batch.0).reports, 0, "nothing changed, so nothing to persist")
+    }
+
     func testTrashObservationClosesWindowAndClearsOpenState() async throws {
         let prepared = try await makeWindowNotes(count: 1)
         let shared = FolderState()
@@ -125,7 +162,7 @@ final class WindowTests: XCTestCase {
         let note = NoteSnapshot(id: original.id, collectionToken: original.collectionToken,
             fileURL: original.fileURL, fileRevision: original.fileRevision, text: "", availability: .trashed)
         shared.apply(.changed(note))
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertNil(coordinator.windows[note.id])
         XCTAssertEqual(shared.notes[note.id]?.availability, .trashed)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.isOpen, false)
@@ -133,7 +170,7 @@ final class WindowTests: XCTestCase {
         coordinator.open(note, focus: false)
         XCTAssertNil(coordinator.windows[note.id])
         shared.apply(.changed(original))
-        coordinator.acceptFileObservation(original)
+        coordinator.acceptFileObservations([original])
         XCTAssertEqual(shared.notes[note.id]?.availability, .available)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.isOpen, false)
         coordinator.open(original, focus: false)
@@ -165,7 +202,7 @@ final class WindowTests: XCTestCase {
                 fileURL: original.fileURL, fileRevision: original.fileRevision, text: "", availability: .trashed)
             // No suspension: the newest delivery has not reached the storage actor.
             coordinator.folderState.apply(.changed(trashed))
-            coordinator.acceptFileObservation(trashed)
+            coordinator.acceptFileObservations([trashed])
             XCTAssertNotNil(coordinator.windows[original.id], "Disposal must wait for durable acknowledgement")
             for _ in 0..<1000 where coordinator.windows[original.id] != nil { await Task.yield() }
             XCTAssertNil(coordinator.windows[original.id])
@@ -187,7 +224,7 @@ final class WindowTests: XCTestCase {
         let trashed = NoteSnapshot(id: note.id, collectionToken: note.collectionToken,
             fileURL: note.fileURL, fileRevision: note.fileRevision, text: "", availability: .trashed)
         coordinator.folderState.apply(.changed(trashed))
-        coordinator.acceptFileObservation(trashed)
+        coordinator.acceptFileObservations([trashed])
         for _ in 0..<1000 where coordinator.closing.contains(note.id) { await Task.yield() }
         XCTAssertFalse(coordinator.closing.contains(note.id))
         XCTAssertTrue(coordinator.windows[note.id]?.editor === editor)
@@ -231,7 +268,7 @@ final class WindowTests: XCTestCase {
         let coordinator = WindowCoordinator(store: prepared.store)
         var note = prepared.note
         note.fileObservation = .disk
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         coordinator.open(note, focus: false)
         defer { coordinator.perform(.hide) }
         let controller = try XCTUnwrap(coordinator.windows[note.id])
@@ -241,7 +278,7 @@ final class WindowTests: XCTestCase {
                 fileRevision: FileRevision(fingerprint: "external", modifiedAt: date), text: note.text,
                 availability: .available, fileObservation: .disk)
         }
-        coordinator.acceptFileObservation(external(stamp))
+        coordinator.acceptFileObservations([external(stamp)])
         XCTAssertTrue(controller.externalChangeFooter.stringValue.hasPrefix("Changed outside • "))
         XCTAssertTrue(controller.externalChangeFooter.toolTip?.contains("Changed outside RAMnotes") == true)
         XCTAssertEqual(controller.externalChangeFooter.accessibilityValue(), controller.externalChangeFooter.toolTip)
@@ -253,7 +290,7 @@ final class WindowTests: XCTestCase {
         controller.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
         controller.editor.capture()
         note.fileObservation = .ownWrite
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, stamp)
         controller.editor.textView.string += " local"
         controller.editor.capture()
@@ -261,15 +298,15 @@ final class WindowTests: XCTestCase {
         controller.display(.failed(revision, .permissionDenied, journaled: false))
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, stamp)
         let newer = stamp.addingTimeInterval(30)
-        coordinator.acceptFileObservation(external(newer))
+        coordinator.acceptFileObservations([external(newer)])
         var saved = note
         saved.editRevision = revision
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, newer)
         controller.editor.textView.string += " newer edit"
         controller.editor.capture()
         saved.editRevision = controller.editor.state.currentRevision
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertNil(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt)
         XCTAssertTrue(controller.externalChangeFooter.superview?.isHidden == true)
         try await controller.editor.flush()
@@ -296,14 +333,14 @@ final class WindowTests: XCTestCase {
         controller.editor.capture()
         var saved = prepared.note
         saved.fileObservation = .ownWrite
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertEqual(coordinator.metadata.notes[id]?.externalChangeNoticeAt, stamp)
         saved.editRevision = controller.editor.state.currentRevision
         saved.locationRevision = LocationRevision(rawValue: saved.locationRevision.rawValue + 1)
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertEqual(coordinator.metadata.notes[id]?.externalChangeNoticeAt, stamp)
         saved.locationRevision = prepared.note.locationRevision
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertNil(coordinator.metadata.notes[id]?.externalChangeNoticeAt)
         try await controller.editor.flush()
     }
@@ -397,27 +434,27 @@ final class WindowTests: XCTestCase {
         let coordinator = WindowCoordinator(store: prepared.store)
         var note = prepared.note
         note.fileObservation = .disk
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertNil(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt)
         let original = try XCTUnwrap(note.fileRevision)
         let timestamp = original.modifiedAt.addingTimeInterval(-60)
         note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
             fileRevision: FileRevision(fingerprint: original.fingerprint, modifiedAt: timestamp), text: note.text,
             availability: .available, fileObservation: .disk)
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertTrue(coordinator.windows.isEmpty)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, timestamp)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.editorPosition?.hasActiveCaret, false)
         let clicked = EditorPosition(selections: [.init(location: 1, length: 0)], scrollX: 0, scrollY: 10,
             hasActiveCaret: true, fileModifiedAt: timestamp)
         coordinator.metadata.notes[note.id]?.editorPosition = clicked
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.editorPosition, clicked)
         note.fileObservation = nil
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.editorPosition, clicked)
         note.fileObservation = .ownWrite
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, timestamp)
     }
 

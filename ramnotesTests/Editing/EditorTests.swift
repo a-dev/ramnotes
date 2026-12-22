@@ -1275,12 +1275,12 @@ extension EditorTests {
         coordinator.open(prepared.note, focus: false)
         var baseline = prepared.note
         baseline.fileObservation = .disk
-        coordinator.acceptFileObservation(baseline)
+        coordinator.acceptFileObservations([baseline])
         let controller = try XCTUnwrap(coordinator.windows[prepared.note.id])
         let view = controller.editor.textView
         view.setMarkedText("abc", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 8, length: 0))
         let change = external(prepared.note, text: "external")
-        coordinator.acceptFileObservation(change)
+        coordinator.acceptFileObservations([change])
         XCTAssertFalse(controller.editor.applyExternal(change))
         XCTAssertTrue(controller.externalChangeFooter.superview?.isHidden == true, "The editor still shows the earlier text")
 

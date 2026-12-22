@@ -40,7 +40,7 @@ final class TrashTests: XCTestCase {
             editor.textView.string = "latest live buffer"
             editor.capture()
             coordinator.folderState.apply(.changed(trashed))
-            coordinator.acceptFileObservation(trashed)
+            coordinator.acceptFileObservations([trashed])
             editor.applyExternal(trashed)
             XCTAssertNotNil(coordinator.windows[note.id])
             for _ in 0..<1000 where coordinator.windows[note.id] != nil { await Task.yield() }
@@ -350,7 +350,7 @@ final class TrashTests: XCTestCase {
                     coordinator.noteRemoved(removed)
                 case let .discovered(note)?, let .changed(note)?:
                     coordinator.folderState.apply(.changed(note))
-                    coordinator.acceptFileObservation(note)
+                    coordinator.acceptFileObservations([note])
                     coordinator.windows[note.id]?.editor.applyExternal(note)
                     if note.id == id, note.availability == .trashed {
                         try await waitUntil { coordinator.windows[id] == nil }

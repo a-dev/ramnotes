@@ -74,30 +74,51 @@ final class WindowCoordinator: LifecycleEditors {
     private var presentationGeneration = UUID()
     private var noticeEdits: [NoteID: (revision: EditRevision, token: CollectionToken, location: LocationRevision)] = [:]
 
-    func acceptFileObservation(_ note: NoteSnapshot) {
-        if note.availability == .trashed {
-            guard let controller = windows[note.id],
-                  controller.editor.state.hasUnsavedEdits || controller.editor.textView.hasMarkedText() ||
-                    controller.editor.textView.isWritingToolsActive || !controller.editor.textView.nativeString.hasSameBytes(as: controller.editor.note.text) else {
-                closeTrashedWindow(note.id)
-                return
+    /// Applies the file facts of each note, then reports the changes once, or not at all. `changed` keeps a
+    /// copy of `metadata`, so a report per note would copy the whole dictionary per note.
+    func acceptFileObservations(_ observed: some Sequence<NoteSnapshot>) {
+        var metadataChanged = false, openStateDirty = false
+        for note in observed {
+            guard note.availability == .trashed else {
+                if recordFileObservation(note) { metadataChanged = true }
+                continue
             }
-            guard closing.insert(note.id).inserted else { return }
-            Task {
-                defer { closing.remove(note.id) }
-                do {
-                    try await controller.editor.retainForExternalTrash()
-                    guard windows[note.id] === controller, notes[note.id]?.availability == .trashed else { return }
-                    closeTrashedWindow(note.id)
-                    // The text is now only in recovery, so the note list must show it there.
-                    notesChanged?()
-                } catch { controller.showBlocker(error) }
+            if let controller = windows[note.id],
+               controller.editor.state.hasUnsavedEdits || controller.editor.textView.hasMarkedText() ||
+                controller.editor.textView.isWritingToolsActive || !controller.editor.textView.nativeString.hasSameBytes(as: controller.editor.note.text) {
+                retainThenCloseTrashedWindow(note.id, controller)
+            } else if closeTrashedWindow(note.id) {
+                metadataChanged = true
+                openStateDirty = true
             }
-            return
         }
+        if openStateDirty { openStateChanged?() }
+        if metadataChanged { changed?() }
+    }
+
+    private func retainThenCloseTrashedWindow(_ id: NoteID, _ controller: NoteWindowController) {
+        guard closing.insert(id).inserted else { return }
+        Task {
+            defer { closing.remove(id) }
+            do {
+                try await controller.editor.retainForExternalTrash()
+                guard windows[id] === controller, notes[id]?.availability == .trashed else { return }
+                if closeTrashedWindow(id) {
+                    openStateChanged?()
+                    changed?()
+                }
+                // The text is now only in recovery, so the note list must show it there.
+                notesChanged?()
+            } catch { controller.showBlocker(error) }
+        }
+    }
+
+    /// Returns true if the saved window state changed.
+    private func recordFileObservation(_ note: NoteSnapshot) -> Bool {
         guard let provenance = note.fileObservation, note.availability == .available,
-              let timestamp = note.fileRevision?.modifiedAt else { return }
-        var value = metadata.notes[note.id] ?? NoteWindowMetadata(isOpen: false)
+              let timestamp = note.fileRevision?.modifiedAt else { return false }
+        let saved = metadata.notes[note.id]
+        var value = saved ?? NoteWindowMetadata(isOpen: false)
         if let baseline = value.acceptedFileModifiedAt, baseline != timestamp, provenance == .disk {
             value.editorPosition = EditorPosition(selections: [], scrollX: 0, scrollY: 0,
                 hasActiveCaret: false, fileModifiedAt: timestamp)
@@ -115,9 +136,10 @@ final class WindowCoordinator: LifecycleEditors {
             noticeEdits[note.id] = nil
         }
         value.acceptedFileModifiedAt = timestamp
-        metadata.notes[note.id] = value
         windows[note.id]?.setExternalChangeNotice(value.externalChangeNoticeAt)
-        changed?()
+        guard saved != value else { return false }
+        metadata.notes[note.id] = value
+        return true
     }
 
     func openVerified(_ note: NoteSnapshot, focus: Bool = true) async {
@@ -176,7 +198,7 @@ final class WindowCoordinator: LifecycleEditors {
                 Log.windows.notice("dropped open: the note changed during verification")
                 return false
             }
-            acceptFileObservation(verified)
+            acceptFileObservations([verified])
             windows[note.id]?.editor.applyExternal(verified)
             present(verified, focus: focus)
             return true
@@ -226,18 +248,20 @@ final class WindowCoordinator: LifecycleEditors {
             results = Dictionary(ordered.map { ($0.id, .failure(error)) }, uniquingKeysWith: { lhs, _ in lhs })
         }
         guard presentationGeneration == generation else { return false }
+        var rejected: [NoteSnapshot] = []
         let presentable = guards.filter { note, _, _ in
             if restored.contains(note.id) { return canPresent(notes[note.id] ?? note) }
             if flushFailures[note.id] != nil { return windows[note.id] != nil }
             switch results[note.id] {
             case .success(let verified):
                 if canPresent(verified) { return true }
-                acceptFileObservation(verified)
+                rejected.append(verified)
                 return false
             case .failure: return windows[note.id] != nil
             case nil: return false
             }
         }
+        acceptFileObservations(rejected)
         guard let selected = presentable.last?.0 else { showList?(); return true }
         requestedFocus = nil
         for (note, revision, positionRevision) in presentable {
@@ -423,15 +447,18 @@ final class WindowCoordinator: LifecycleEditors {
         }
     }
     func captureGeometry(_ id: NoteID) {
+        if recordGeometry(id) { changed?() }
+    }
+    @discardableResult private func recordGeometry(_ id: NoteID) -> Bool {
         // A window kept for unsaved edits after `.removed` must not write its entry back.
-        guard notes[id] != nil, let window = windows[id]?.window else { return }
+        guard notes[id] != nil, let window = windows[id]?.window else { return false }
         if let position = windows[id]?.editor.editorPosition,
            metadata.notes[id]?.acceptedFileModifiedAt == nil || position.fileModifiedAt == metadata.notes[id]?.acceptedFileModifiedAt {
             metadata.notes[id]?.editorPosition = position
         }
         metadata.notes[id]?.frame = window.frame
         metadata.notes[id]?.displayID = displayID(window.screen)
-        changed?()
+        return true
     }
     func captureAllGeometry() { for id in windows.keys { geometryTasks[id]?.cancel(); captureGeometry(id) } }
     func displaysChanged() {
@@ -536,7 +563,7 @@ final class WindowCoordinator: LifecycleEditors {
                 retainedEdits[id] = nil
                 if saved.collectionToken == notes[id]?.collectionToken {
                     folderState.apply(.changed(saved))
-                    if saved.availability == .available { acceptFileObservation(saved) }
+                    if saved.availability == .available { acceptFileObservations([saved]) }
                 }
                 await finishClose(id, controller)
                 notesChanged?()
@@ -555,17 +582,18 @@ final class WindowCoordinator: LifecycleEditors {
         openStateChanged?()
         changed?()
     }
-    private func closeTrashedWindow(_ id: NoteID) {
-        captureGeometry(id)
+    /// Returns true if a window closed or the saved open state changed. The caller reports it.
+    private func closeTrashedWindow(_ id: NoteID) -> Bool {
+        let hadWindow = windows[id] != nil, wasOpen = metadata.notes[id]?.isOpen == true
+        recordGeometry(id)
         geometryTasks[id]?.cancel()
         geometryTasks[id] = nil
         windows[id]?.window?.orderOut(nil)
         windows[id] = nil
-        metadata.notes[id]?.isOpen = false
+        if wasOpen { metadata.notes[id]?.isOpen = false }
         retainedEdits[id] = nil
         noticeEdits[id] = nil
-        openStateChanged?()
-        changed?()
+        return hadWindow || wasOpen
     }
 
     /// Handles the store's `.removed`. Window state always goes; a window with unsaved edits
