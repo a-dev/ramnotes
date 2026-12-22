@@ -390,6 +390,64 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(binary.text, "")
     }
 
+    func testSparseFileOverTheSizeLimitIsUnavailableAndNotLoaded() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        try makeSparseFile(folder.appendingPathComponent("Huge.md"), size: 1 << 40)
+        try makeSparseFile(folder.appendingPathComponent("Over.md"), size: StorageFiles.noteSizeLimit + 1)
+        try makeSparseFile(folder.appendingPathComponent("Limit.md"), size: StorageFiles.noteSizeLimit)
+
+        let notes = try await store.discover(in: folder, collectionToken: CollectionToken())
+
+        XCTAssertEqual(notes.count, 3)
+        for name in ["Huge.md", "Over.md"] {
+            let note = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == name })
+            XCTAssertEqual(note.availability, .unavailable(reason: NoteOperationError.fileTooLarge.localizedDescription))
+            XCTAssertEqual(note.accessFailure?.reason, .fileTooLarge)
+            XCTAssertEqual(note.text, "")
+            let cached = await store.bodyCache[note.fileURL.path]
+            XCTAssertNil(cached)
+            XCTAssertThrowsError(try StorageFiles.coordinatedRead(note.fileURL)) { XCTAssertEqual($0 as? NoteOperationError, .fileTooLarge) }
+            XCTAssertThrowsError(try StorageFiles.locationRevision(note.fileURL)) { XCTAssertEqual($0 as? NoteOperationError, .fileTooLarge) }
+        }
+        let limit = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == "Limit.md" })
+        XCTAssertEqual(limit.availability, .available)
+        XCTAssertEqual(limit.text.utf8.count, StorageFiles.noteSizeLimit)
+    }
+
+    func testReadRefusesSymlinkOrPipeSwappedInAfterTheTypeCheck() throws {
+        let fixture = try TestFixture()
+        let secret = fixture.root.appendingPathComponent("Secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        let url = fixture.root.appendingPathComponent("Note.txt")
+        let swaps: [@Sendable () throws -> Void] = [
+            { try FileManager.default.createSymbolicLink(at: url, withDestinationURL: secret) },
+            { XCTAssertEqual(mkfifo(url.path, 0o600), 0) },
+        ]
+        for swap in swaps {
+            try Data("note".utf8).write(to: url)
+            // `readBody` runs after the check of the path.
+            XCTAssertThrowsError(try StorageFiles.read(url, readBody: { claimed in
+                try FileManager.default.removeItem(at: url)
+                try swap()
+                return try StorageFiles.readNote(claimed)
+            })) { XCTAssertEqual($0 as? NoteOperationError, .unavailable) }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func testReadNoteKeepsTheErrorsOfMissingAndUnreadableFiles() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("Note.txt")
+        XCTAssertThrowsError(try StorageFiles.readNote(url)) { XCTAssertEqual(NoteFailureMapping.accessFailure($0).reason, .missingFile) }
+        try Data("note".utf8).write(to: url)
+        XCTAssertEqual(try StorageFiles.readNote(url), Data("note".utf8))
+        XCTAssertEqual(chmod(url.path, 0), 0)
+        XCTAssertThrowsError(try StorageFiles.readNote(url)) { XCTAssertEqual(NoteFailureMapping.accessFailure($0).reason, .permission) }
+        XCTAssertEqual(chmod(url.path, 0o600), 0)
+    }
+
     func testCreateRetriesOccupiedShortNameWithoutOverwriting() async throws {
         let fixture = try TestFixture()
         let entropy = FilenameEntropySequence()
@@ -1009,4 +1067,10 @@ extension StorageTests {
         XCTAssertEqual(read.text, "new")
         XCTAssertEqual(read.revision.modifiedAt, new)
     }
+}
+
+/// Claims `size` bytes without using disk space.
+private func makeSparseFile(_ url: URL, size: Int) throws {
+    try Data().write(to: url)
+    guard truncate(url.path, off_t(size)) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 }

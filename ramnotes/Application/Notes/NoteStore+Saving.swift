@@ -345,6 +345,8 @@ extension NoteStore {
                 case .unsupportedEncoding: throw NoteOperationError.unsupportedEncoding
                 case .unchanged: break
                 case .replace:
+                    // The file keeps its text. The edit stays pending and journaled.
+                    try StorageFiles.requireNoteSize(data)
                     guard try StorageFiles.fileResourceID(safeURL) == expectedResource else { throw NoteOperationError.conflict }
                     if isCustom { try StorageFiles.saveAuthorizedFile(data, at: safeURL) }
                     else { try writeBody(data, safeURL) }
@@ -511,11 +513,11 @@ extension NoteStore: EditorNotes, NoteNotifications, RecoveryNotes {
 private extension NoteOperationError {
     var shouldRetrySave: Bool {
         switch self {
-        case .permissionDenied, .unavailable, .conflict:
+        case .permissionDenied, .unavailable, .conflict, .fileTooLarge:
             return false
         case let .accessFailure(failure):
             switch failure.reason {
-            case .permission, .folderAuthorization, .staleBookmark: return false
+            case .permission, .folderAuthorization, .staleBookmark, .fileTooLarge: return false
             case .missingFile, .unavailableVolume, .cloudPlaceholder, .unsupportedEncoding, .unknown: return true
             }
         default:

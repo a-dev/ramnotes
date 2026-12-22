@@ -153,7 +153,64 @@ enum StorageFiles {
         return (try? file.read(upToCount: 4)) == Data([0x00, 0x05, 0x16, 0x07])
     }
 
-    static func read(_ url: URL, readBody: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) },
+    /// The largest note file that the app reads or writes, in bytes. A sparse file can claim any size, and
+    /// the scan at launch reads every note, so a larger file must never reach memory.
+    static let noteSizeLimit = 20_000_000
+
+    /// Refuses bytes that `readNote` could not read back. Call before the app writes a note file.
+    static func requireNoteSize(_ data: Data) throws {
+        guard data.count <= noteSizeLimit else { throw NoteOperationError.fileTooLarge }
+    }
+
+    /// The bytes of a note file. One descriptor gives the type, the size, and the bytes, so a symlink or
+    /// another file swapped in at the path cannot pass the checks of the first one. Does not coordinate.
+    static func readNote(_ url: URL) throws -> Data {
+        var descriptor: Int32
+        // O_NONBLOCK: opening a FIFO without a writer would never return.
+        repeat { descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+        while descriptor < 0 && errno == EINTR
+        guard descriptor >= 0 else { throw readFailure(errno, at: url) }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw readFailure(errno, at: url) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw NoteOperationError.unavailable }
+        guard info.st_size <= noteSizeLimit else { throw NoteOperationError.fileTooLarge }
+        // A regular file is read with normal blocking, as a file provider can still have to supply bytes.
+        guard fcntl(descriptor, F_SETFL, 0) == 0 else { throw readFailure(errno, at: url) }
+        // One spare byte finds the end of the file, or shows that the file grew.
+        var data = Data(count: Int(info.st_size) + 1), count = 0
+        while true {
+            if count == data.count {
+                guard count <= noteSizeLimit else { throw NoteOperationError.fileTooLarge }
+                data.count = min(count * 2, noteSizeLimit + 1)
+            }
+            let received = data.withUnsafeMutableBytes {
+                Darwin.read(descriptor, $0.baseAddress!.advanced(by: count), $0.count - count)
+            }
+            if received < 0, errno == EINTR { continue }
+            guard received >= 0 else { throw readFailure(errno, at: url) }
+            if received == 0 { break }
+            count += received
+        }
+        data.count = count
+        return data
+    }
+
+    /// The same errors as `Data(contentsOf:)` for a missing file and for denied access.
+    private static func readFailure(_ code: Int32, at url: URL) -> Error {
+        let underlying = NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        let cocoa: Int
+        switch code {
+        case ELOOP: return NoteOperationError.unavailable
+        case ENOENT: cocoa = NSFileReadNoSuchFileError
+        case EACCES, EPERM: cocoa = NSFileReadNoPermissionError
+        default: return underlying
+        }
+        return NSError(domain: NSCocoaErrorDomain, code: cocoa,
+                       userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: underlying])
+    }
+
+    static func read(_ url: URL, readBody: @Sendable (URL) throws -> Data = readNote,
                      startDownload: (URL) throws -> Void = startDownloading,
                      isPlaceholder: (URL) throws -> Bool = isPlaceholder) throws -> (text: String, revision: FileRevision) {
         guard try supported(url) else { throw NoteOperationError.unavailable }
@@ -192,7 +249,7 @@ enum StorageFiles {
     }
 
     static func coordinatedRead(_ url: URL) throws -> Data {
-        try coordinateReading(url) { try Data(contentsOf: $0) }
+        try coordinateReading(url, work: readNote)
     }
 
     /// Runs `work` on a supported file under one coordinated read claim.

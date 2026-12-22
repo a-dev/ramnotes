@@ -73,7 +73,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
                 recovery.insertArrangedSubview(ActionButton(String(localized: "Restore File Access…", comment: "Button that asks the user to grant access to the notes folder again")) { [weak self] in self?.close(); allowAccess() }, at: 0)
             case .missingFile:
                 break
-            case .unavailableVolume, .cloudPlaceholder, .permission, .unsupportedEncoding, .unknown:
+            case .unavailableVolume, .cloudPlaceholder, .permission, .unsupportedEncoding, .fileTooLarge, .unknown:
                 break
             }
         }

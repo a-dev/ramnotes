@@ -80,7 +80,7 @@ actor NoteStore {
     /// Notes the user removed while the catalog could not be written. The next write forgets them completely.
     var unwrittenRemovals: Set<NoteID> = []
 
-    init(support: URL, clock: any Clock = SystemClock(), timing: StoreTiming = StoreTiming(), fault: @escaping StorageFault = { _ in }, trashService: TrashService = TrashService(), folderAccessHooks: FolderAccessHooks = FolderAccessHooks(), readBody: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }, filenameGenerator: NoteFilenameGenerator? = nil, writeBody: @escaping @Sendable (Data, URL) throws -> Void = { try StorageFiles.atomic($0, at: $1) }) throws {
+    init(support: URL, clock: any Clock = SystemClock(), timing: StoreTiming = StoreTiming(), fault: @escaping StorageFault = { _ in }, trashService: TrashService = TrashService(), folderAccessHooks: FolderAccessHooks = FolderAccessHooks(), readBody: @escaping @Sendable (URL) throws -> Data = StorageFiles.readNote, filenameGenerator: NoteFilenameGenerator? = nil, writeBody: @escaping @Sendable (Data, URL) throws -> Void = { try StorageFiles.atomic($0, at: $1) }) throws {
         self.writeBody = writeBody
         self.readBody = readBody
         scanner = FolderScanner(readBody: readBody)

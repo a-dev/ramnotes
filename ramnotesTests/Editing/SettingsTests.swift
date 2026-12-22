@@ -1268,7 +1268,7 @@ final class DisplayNameTests: XCTestCase {
             .accessFailure(NoteAccessFailure(reason: .staleBookmark, domain: "test", code: 1, message: "Bookmark stale")),
             .destinationOccupied, .invalidFilename, .locationOperationPending, .conflict,
             .notOriginalFile, .originalNotMissing, .permissionDenied, .unavailable,
-            .unsupportedEncoding, .moveInterrupted(underlying: "Disk full"),
+            .unsupportedEncoding, .fileTooLarge, .moveInterrupted(underlying: "Disk full"),
             .locationChangeInterrupted(underlying: nil),
             .locationChangeInterrupted(underlying: "Read-only"),
             .cancelled, .staleLocation, .staleCollection,

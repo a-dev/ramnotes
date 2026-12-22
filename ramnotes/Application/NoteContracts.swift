@@ -58,6 +58,8 @@ enum NoteOperationError: Error, Equatable, Sendable {
     case permissionDenied
     case unavailable
     case unsupportedEncoding
+    /// The file, or the text to save, is over the note size limit.
+    case fileTooLarge
     /// Display text resolves in the presentation locale. Infrastructure supplies a resource, never a formatted string.
     case inputOutput(LocalizedStringResource)
     /// A move to `destination` is still pending; finish it before choosing another location.

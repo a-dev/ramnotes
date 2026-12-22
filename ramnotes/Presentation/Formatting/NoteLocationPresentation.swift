@@ -36,6 +36,7 @@ enum NoteLocationPresentation {
         case .missingFile: String(localized: "File not located…", comment: "Row title for a note whose file could not be found")
         case .cloudPlaceholder: String(localized: "Download required", comment: "Row title for a note stored in iCloud that has not been downloaded")
         case .unsupportedEncoding: String(localized: "Unsupported text encoding", comment: "Row title for a note whose text is not valid UTF-8")
+        case .fileTooLarge: String(localized: "File too large", comment: "Row title for a note whose file is over the size limit")
         case .unavailableVolume: String(localized: "Storage unavailable", comment: "Row title for a note on a disk or volume that is not connected")
         case .permission: String(localized: "File permission denied", comment: "Row title for a note the app is not allowed to read")
         default: String(localized: "File unavailable…", comment: "Row title for a note whose file cannot be used")

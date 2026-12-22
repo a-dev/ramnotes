@@ -290,6 +290,8 @@ The scan runs outside the `NoteStore` actor, so saves continue. `NoteStore` uses
 
 All other notes resolve their bookmarks. This includes custom-path notes and notes with missing or duplicate file identities.
 
+`StorageFiles.readNote` reads note bodies for scans, saves, moves, and registration. It opens the file once without following a symlink, checks the type and the size on that descriptor, and reads at most `noteSizeLimit` plus one byte. `requireNoteSize` applies the same limit before a write. Do not read note files with `Data(contentsOf:)`.
+
 The scanner checks each file identity after it reads the text, and the folder identity before and after the scan.
 `NoteStore` advances `scanEpoch` when the records, identities, default folder, or access failures change.
 If a file identity or the epoch changes during the scan, `NoteStore` discards the results and scans again. After three discarded scans, the last pass runs on the actor, so continuous changes cannot postpone it.

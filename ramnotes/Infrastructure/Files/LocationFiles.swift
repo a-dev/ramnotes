@@ -48,7 +48,9 @@ enum LocationFiles {
     /// restored copy keeps the bytes, so both must differ.
     private static func isSourceReplaced(_ operation: LocationOperation, revision: FileRevision, at url: URL) throws -> Bool {
         guard try evidence(url) != operation.source.resource ?? missingFileID else { return false }
-        return try !StorageFiles.supported(url) || StorageFiles.locationRevision(url).fingerprint != revision.fingerprint
+        do { return try !StorageFiles.supported(url) || StorageFiles.locationRevision(url).fingerprint != revision.fingerprint }
+        // The bytes of the original were read, so a file over the limit has other bytes.
+        catch NoteOperationError.fileTooLarge { return true }
     }
 
     /// True when both URLs lead to one file. Two spellings can do that on a volume that ignores case.
@@ -205,7 +207,7 @@ extension StorageFiles {
         guard try supported(url) else { throw NoteOperationError.unavailable }
         let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.contentModificationDateKey, .ubiquitousItemDownloadingStatusKey])
         guard values.ubiquitousItemDownloadingStatus != .notDownloaded else { throw NoteOperationError.unavailable }
-        return FileRevision(fingerprint: digest(try Data(contentsOf: url)), modifiedAt: values.contentModificationDate ?? .distantPast)
+        return FileRevision(fingerprint: digest(try readNote(url)), modifiedAt: values.contentModificationDate ?? .distantPast)
     }
 
     static func volume(_ url: URL) throws -> String {
@@ -265,6 +267,7 @@ import Foundation
 /// collection registration after these write and verification steps succeed.
 enum SaveCopyFiles {
     static func write(_ data: Data, to url: URL) throws {
+        try StorageFiles.requireNoteSize(data)
         try StorageFiles.saveAuthorizedFile(data, at: url)
     }
 

@@ -784,7 +784,7 @@ final class SavingTests: XCTestCase {
     func testTypedAccessFailuresUseExpectedRetryPolicy() async throws {
         let cases: [(NoteAccessFailureReason, Bool)] = [
             (.folderAuthorization, false), (.permission, false), (.missingFile, true),
-            (.unavailableVolume, true), (.cloudPlaceholder, true), (.unsupportedEncoding, true), (.unknown, true)
+            (.unavailableVolume, true), (.cloudPlaceholder, true), (.unsupportedEncoding, true), (.fileTooLarge, false), (.unknown, true)
         ]
         for (reason, retryable) in cases {
             let faults = FaultController()
@@ -800,6 +800,48 @@ final class SavingTests: XCTestCase {
                 XCTAssertEqual(count, retryable ? attempt : nil, "Unexpected retry policy for \(reason)")
             }
         }
+    }
+
+    func testTextOverTheSizeLimitStaysJournaledAndNeverReachesTheFile() async throws {
+        let prepared = try await makeNote()
+        let url = prepared.note.fileURL
+        let large = makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: 1,
+                             text: String(repeating: "a", count: StorageFiles.noteSizeLimit + 1))
+        guard case .failed(.fileTooLarge) = await prepared.store.save(large) else { return XCTFail("Expected a size failure") }
+        XCTAssertEqual(try Data(contentsOf: url), Data("original".utf8))
+        let status = await prepared.store.status(prepared.note.id)
+        XCTAssertEqual(status, .failed(large.revision, .fileTooLarge, journaled: true))
+        let retries = await prepared.store.session.retryCounts[prepared.note.id]
+        XCTAssertNil(retries, "The same text can never be saved")
+
+        // Quit needs only the journal, and the next launch gets the text back.
+        try await prepared.store.flushForQuit()
+        let journal = try XCTUnwrap(RecoveryStore(root: prepared.fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).load().records.first)
+        XCTAssertTrue(journal.text == large.text)
+
+        // Export has no limit. A copy joins the collection, so it has one.
+        let export = prepared.fixture.root.appendingPathComponent("Export.txt")
+        try await prepared.store.exportText(prepared.note.id, text: large.text + "b", to: export)
+        XCTAssertEqual(try Data(contentsOf: export).count, StorageFiles.noteSizeLimit + 2)
+        let copy = prepared.fixture.root.appendingPathComponent("Copy.txt")
+        XCTAssertThrowsError(try SaveCopyFiles.write(Data(large.text.utf8), to: copy)) { XCTAssertEqual($0 as? NoteOperationError, .fileTooLarge) }
+        XCTAssertFalse(StorageFiles.exists(copy))
+
+        let shorter = makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: 2, text: "shorter")
+        guard case .saved = await prepared.store.save(shorter) else { return XCTFail("Shorter text should save") }
+        XCTAssertEqual(try Data(contentsOf: url), Data("shorter".utf8))
+    }
+
+    func testConflictOverTheSizeLimitCreatesNoRecoveryNote() async throws {
+        let prepared = try await makeNote()
+        try Data("external".utf8).write(to: prepared.note.fileURL)
+        let large = makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: 1,
+                             text: String(repeating: "a", count: StorageFiles.noteSizeLimit + 1))
+        guard case .failed(.fileTooLarge) = await prepared.store.save(large) else { return XCTFail("Expected a size failure") }
+        XCTAssertEqual(try StorageFiles.childNames(prepared.folder), [prepared.note.fileURL.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("external".utf8))
+        let status = await prepared.store.status(prepared.note.id)
+        XCTAssertEqual(status, .failed(large.revision, .fileTooLarge, journaled: true))
     }
 
     func testNewEditSavesAfterPermissionRepair() async throws {

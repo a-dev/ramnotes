@@ -7,6 +7,7 @@ enum RecoveryFiles {
     static func createOrVerify(_ record: RecoveryRecord) throws -> String? {
         guard let promoted = record.promotionURL else { throw NoteOperationError.unavailable }
         let data = Data(record.text.utf8)
+        try StorageFiles.requireNoteSize(data)
         var occupied = false
         if record.promotionResource == nil {
             do { try StorageFiles.create(data, at: promoted) }
@@ -17,7 +18,10 @@ enum RecoveryFiles {
             let resource = try StorageFiles.fileResourceID(claimed)
             // Once creation is checkpointed, matching bytes cannot substitute for identity.
             if let recorded = record.promotionResource, resource != recorded { throw NoteOperationError.conflict }
-            guard try Data(contentsOf: claimed) == data else {
+            let found: Data?
+            do { found = try StorageFiles.readNote(claimed) }
+            catch NoteOperationError.fileTooLarge { found = nil }
+            guard found == data else {
                 if occupied { throw NoteOperationError.destinationOccupied }
                 throw NoteOperationError.inputOutput(LocalizedStringResource("Recovery verification failed", comment: "Error when a recovery file does not match the saved text"))
             }
