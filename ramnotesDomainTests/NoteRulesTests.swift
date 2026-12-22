@@ -2,6 +2,32 @@ import XCTest
 import ramnotesDomain
 
 final class NoteRulesTests: XCTestCase {
+    func testDecodingRejectsImplausibleRevisions() {
+        for value in [RevisionLimit.maximum + 1, UInt64.max] {
+            let data = Data("{\"rawValue\":\(value)}".utf8)
+            XCTAssertThrowsError(try JSONDecoder().decode(EditRevision.self, from: data)) { assertDataCorrupted($0) }
+            XCTAssertThrowsError(try JSONDecoder().decode(LocationRevision.self, from: data)) { assertDataCorrupted($0) }
+        }
+    }
+
+    func testRevisionsAtTheMaximumKeepTheirEncoding() throws {
+        for value in [0, RevisionLimit.maximum] {
+            let data = Data("{\"rawValue\":\(value)}".utf8)
+            let edit = try JSONDecoder().decode(EditRevision.self, from: data)
+            let location = try JSONDecoder().decode(LocationRevision.self, from: data)
+            XCTAssertEqual(edit.rawValue, value)
+            XCTAssertEqual(location.rawValue, value)
+            XCTAssertEqual(try JSONEncoder().encode(edit), data)
+            XCTAssertEqual(try JSONEncoder().encode(location), data)
+        }
+    }
+
+    private func assertDataCorrupted(_ error: Error, file: StaticString = #filePath, line: UInt = #line) {
+        guard case DecodingError.dataCorrupted = error else {
+            return XCTFail("Unexpected error: \(error)", file: file, line: line)
+        }
+    }
+
     func testAccessRenewalRequiresVerifiedFileIdentity() {
         XCTAssertTrue(NoteFileIdentityPolicy.permitsRenewal(tracked: "volume:file", selected: "volume:file"))
         XCTAssertFalse(NoteFileIdentityPolicy.permitsRenewal(tracked: "volume:file", selected: "other:file"))

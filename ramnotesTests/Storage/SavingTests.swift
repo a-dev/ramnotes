@@ -1153,6 +1153,29 @@ extension SavingTests {
         XCTAssertEqual(try Data(contentsOf: store.url(record.noteID)), truncated)
     }
 
+    func testJournalWithImplausibleRevisionIsReportedAndKept() throws {
+        let fixture = try TestFixture()
+        let store = RecoveryStore(root: fixture.root, fault: { _ in })
+        let record = journalRecord(text: "draft")
+        // The checksum is valid, so only the revision makes this journal unreadable.
+        let implausible = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
+            originalURL: record.originalURL, baseRevision: record.baseRevision, editRevision: EditRevision(rawValue: .max),
+            text: record.text, createdAt: record.createdAt, reason: record.reason, promotedNoteID: nil)
+        let data = try RecoveryStore.encode(implausible)
+        try data.write(to: store.url(record.noteID))
+
+        XCTAssertThrowsError(try RecoveryStore.decode(data)) { error in
+            guard case DecodingError.dataCorrupted = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        let loaded = store.load()
+        XCTAssertEqual(loaded.records, [])
+        XCTAssertEqual(loaded.diagnostics.count, 1)
+        XCTAssertThrowsError(try store.persist(record))
+        XCTAssertThrowsError(try store.remove(record.noteID, through: record.editRevision, session: record.collectionToken, recordID: record.id))
+        try store.forget(record.noteID)
+        XCTAssertEqual(try Data(contentsOf: store.url(record.noteID)), data)
+    }
+
     func testTypingJournalsCoalesceWithinDebounceAndFlushWritesNewest() async throws {
         let fixture = try TestFixture()
         let clock = ManualClock()
