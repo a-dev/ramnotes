@@ -25,6 +25,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     private var outbox: [Delivery] = []
     /// The last delivery started or continued a composition, so the store still waits for its end.
     private var composing = false
+    /// The store refused this revision, so the text is only in this editor.
+    private var refusedRevision: EditRevision?
     /// Store calls not sent yet. Holds at most one edit between writing-state changes.
     var queuedDeliveryCount: Int { outbox.count }
     private var lastCapturedText: String
@@ -51,7 +53,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
 
     init(note: NoteSnapshot, store: any EditorNotes, settings: AppSettings = AppSettings(), restoredEdit: EditSnapshot? = nil, flushNote: (@MainActor () async throws -> Void)? = nil) {
         // Drop a buffer the store already saved. Restoring it would reuse old revision numbers.
-        let restoredEdit = restoredEdit.flatMap { $0.locationRevision == note.locationRevision && $0.revision > note.editRevision ? $0 : nil }
+        let restoredEdit = restoredEdit.flatMap { $0.continues(note) ? $0 : nil }
         self.note = restoredEdit.map { NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
             fileRevision: $0.baseRevision, text: note.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: note.editRevision, locationRevision: note.locationRevision, createdAt: note.createdAt) } ?? note
         self.state = NoteSaveState(savedRevision: note.editRevision, currentRevision: restoredEdit?.revision)
@@ -300,15 +302,35 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         case let .edit(edit, composing: true):
             try? await store.setWriting(true, for: edit.id)
             let status = await store.submit(edit)
+            var failure: NoteOperationError?
+            if case let .failed(_, error, _) = status { failure = error }
+            await noteAcceptance(of: edit, failure: failure)
             // A result for an earlier binding says nothing about the file shown now.
             if edit.locationRevision == note.locationRevision { statusChanged?(status) }
         case let .edit(edit, composing: false):
-            do { try await store.finishWriting(edit) }
+            do {
+                try await store.finishWriting(edit)
+                await noteAcceptance(of: edit, failure: nil)
+            }
             catch where edit.locationRevision != note.locationRevision {}
-            catch { statusChanged?(.failed(edit.revision, NoteFailureMapping.operationError(error), journaled: false)) }
+            catch {
+                let failure = NoteFailureMapping.operationError(error)
+                await noteAcceptance(of: edit, failure: failure)
+                statusChanged?(.failed(edit.revision, failure, journaled: false))
+            }
         }
     }
 
+    /// A conflict can also come from the reconcile after the store took the text. That is no refusal.
+    private func noteAcceptance(of edit: EditSnapshot, failure: NoteOperationError?) async {
+        if failure == nil { refusedRevision = nil }
+        else if failure == .conflict { refusedRevision = await store.holds(edit) ? nil : edit.revision }
+    }
+    private var holdsRefusedText: Bool { state.hasUnsavedEdits && refusedRevision == state.currentRevision }
+    /// The store cannot save or journal text that it refused, so its flush says nothing about it.
+    private func requireAcceptedText() throws {
+        guard !holdsRefusedText else { throw NoteOperationError.conflict }
+    }
 
     private func finishInteraction() {
         guard !rebinding else { return }
@@ -350,7 +372,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         case let .saved(revision): completed = revision
         default: completed = nil
         }
-        if let completed {
+        // At a refused revision, the store saved other text.
+        if let completed, completed != refusedRevision {
             state.completedSave(.saved(revision: completed, fileRevision: note.fileRevision ?? FileRevision(fingerprint: "", modifiedAt: .distantPast)))
         }
         statusChanged?(status)
@@ -363,8 +386,32 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         guard saved.id == note.id, saved.collectionToken == note.collectionToken,
               saved.locationRevision.rawValue >= note.locationRevision.rawValue,
               !state.hasUnsavedEdits, saved.editRevision >= note.editRevision else { return }
+        guard saved.editRevision <= state.currentRevision else {
+            // Not this editor's save: the store replayed a journal. Show its text.
+            applyExternal(saved)
+            return
+        }
         // Leave the text view alone, so newline or BOM fixes on disk don't clear Undo.
         note = saved
+        documentStateChanged?()
+    }
+
+    /// The store replayed a journal and could not save it yet. Continue that text, because an edit of
+    /// the text shown before would replace the draft.
+    func adoptReplayedEdit(_ edit: EditSnapshot) {
+        guard edit.id == note.id, edit.collectionToken == note.collectionToken, edit.continues(note),
+              !state.hasUnsavedEdits, textView.string == lastCapturedText, !textView.isComposing,
+              edit.revision > state.currentRevision else { return }
+        note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
+            fileRevision: edit.baseRevision, text: note.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: note.editRevision, locationRevision: note.locationRevision, createdAt: note.createdAt)
+        state = NoteSaveState(savedRevision: state.savedRevision, currentRevision: edit.revision)
+        textView.string = edit.text
+        textView.undoManager?.removeAllActions()
+        lastCapturedText = edit.text
+        hasRecoverableBuffer = true
+        updateEditability()
+        contentChanged?(NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
+            fileRevision: note.fileRevision, text: edit.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: edit.revision, locationRevision: note.locationRevision, createdAt: note.createdAt))
         documentStateChanged?()
     }
 
@@ -451,6 +498,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         updateEditability()
         lastCapturedText = updated.text
         note = updated
+        // The next edit must be above what the store finished, or the store refuses it.
+        state = NoteSaveState(savedRevision: max(state.currentRevision, updated.editRevision))
         deferredReload = nil
         // The unavailable warning came from this editor, not from a save, so clear it here.
         if becameAvailable { statusChanged?(.saved(state.savedRevision)) }
@@ -479,6 +528,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         textView.unmarkText()
         if textView.string != lastCapturedText { capture() }
         await delivery?.value
+        // The new binding replaces the text here, and the store has no copy to detach.
+        try requireAcceptedText()
     }
 
     func move(to url: URL) async throws -> NoteMoveResult {
@@ -525,7 +576,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         if textView.string != lastCapturedText { capture() }
         await delivery?.value
         try Task.checkCancellation()
-        try await store.discardEdits(note.id, through: state.currentRevision)
+        // The store has no part of refused text. Its pending draft is another text that the user did not see.
+        if !holdsRefusedText { try await store.discardEdits(note.id, through: state.currentRevision) }
         var saved = note
         if let current = try? await store.read(note.id, collectionToken: note.collectionToken) {
             saved = current
@@ -595,6 +647,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         defer { endEditingLock(lock) }
         await delivery?.value
         try Task.checkCancellation()
+        try requireAcceptedText()
     }
 
     func flush() async throws {
@@ -603,6 +656,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         defer { endEditingLock(lock) }
         await delivery?.value
         try Task.checkCancellation()
+        try requireAcceptedText()
         try await flushNote()
         try Task.checkCancellation()
         guard await store.canDispose(note.id) else { throw NoteOperationError.unavailable }

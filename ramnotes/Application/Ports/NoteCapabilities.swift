@@ -6,6 +6,8 @@ protocol NoteEditing: Sendable {
     func submit(_ edit: EditSnapshot) async -> StorageSaveStatus
     func setWriting(_ active: Bool, for id: NoteID) async throws
     func finishWriting(_ edit: EditSnapshot) async throws
+    /// False if the store refused this text, so only the editor has it.
+    func holds(_ edit: EditSnapshot) async -> Bool
     func flush(_ id: NoteID) async throws
     func flush() async throws
     /// Quit can proceed after a failed save if the journal contains the exact revision.
@@ -31,6 +33,7 @@ protocol NoteLocations: Sendable {
 }
 
 protocol EditorNotes: NoteEditing, NoteLocations {
+    func restorableEdits(known: Set<NoteID>) async -> [NoteID: EditSnapshot]
     func retainForExternalTrash(_ edit: EditSnapshot) async throws
     func verifyForPresentation(_ note: NoteSnapshot) async throws -> NoteSnapshot
     func verifyForPresentation(_ notes: [NoteSnapshot]) async throws -> [NoteID: Result<NoteSnapshot, Error>]
@@ -49,6 +52,8 @@ protocol RecoveryNotes: NoteTrashing {
     func read(_ id: NoteID, collectionToken: CollectionToken) async throws -> NoteSnapshot
     func forgetRecoveryNotices(_ recoveryURLs: Set<URL>) async throws
     func retainedRecovery() async -> (edits: [RetainedEditSummary], diagnostics: [String])
+    /// Deletes exactly this text. Throws if the record changed, or if an edit of this session owns it.
+    func discardRetainedEdit(_ edit: RetainedEditSummary) async throws
 }
 
 /// Recovery presentation exports preserved text through this capability. Composition supplies

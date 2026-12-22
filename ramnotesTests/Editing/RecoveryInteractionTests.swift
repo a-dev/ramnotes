@@ -1,5 +1,6 @@
 import ramnotesDomain
 import AppKit
+import Synchronization
 import XCTest
 @testable import ramnotes
 
@@ -401,7 +402,7 @@ final class RecoveryInteractionTests: XCTestCase {
         let replacement = try await prepared.store.adopt(prepared.note.fileURL)
         let host = TestRecoveryHost(store: prepared.store)
         host.folderState.replace(with: [moved.id: moved, replacement.id: replacement, recovery.id: recovery])
-        let windows = WindowCoordinator(store: prepared.store)
+        let windows = WindowCoordinator(store: prepared.store, folderState: host.folderState)
         host.windows = windows
         defer { windows.perform(.hide) }
         windows.open(recovery, focus: false)
@@ -410,6 +411,7 @@ final class RecoveryInteractionTests: XCTestCase {
         owner.configureRecovery(controller)
         controller.setRecoveryNotice(notice)
         controller.originalRequested?()
+        try await waitUntil { windows.windows[moved.id] != nil }
         XCTAssertEqual(windows.windows[moved.id]?.editor.note.fileURL, target)
         XCTAssertNil(windows.windows[replacement.id])
         owner.recoveryNotices = [recovery.fileURL: notice]
@@ -1087,6 +1089,614 @@ extension RecoveryInteractionTests {
         XCTAssertGreaterThan(message.frame.height, oneLine * 1.5, "The long file name should wrap onto more lines")
     }
 
+}
+
+private final class Flag: Sendable {
+    private let state: Mutex<Bool>
+    init(_ value: Bool) { state = Mutex(value) }
+    var value: Bool { state.withLock { $0 } }
+    func set(_ value: Bool) { state.withLock { $0 = value } }
+}
+
+/// A custom-path note whose draft, at revision 50, waits in the store with no editor.
+@MainActor
+private final class ClosedDraft {
+    let fixture: TestFixture
+    let store: NoteStore
+    let coordinator: WindowCoordinator
+    let file: URL
+    let note: NoteSnapshot
+    /// The file cannot be written.
+    let failing = Flag(true)
+
+    init() async throws {
+        let fixture = try TestFixture()
+        self.fixture = fixture
+        let denied = Flag(false), failing = failing
+        let folder = fixture.root.appendingPathComponent("Custom", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("Closed.txt")
+        self.file = file
+        try Data("original".utf8).write(to: file)
+        let hooks = FolderAccessHooks(bookmark: { Data($0.path.utf8) }, resolve: { data in
+            let url = URL(fileURLWithPath: String(decoding: data, as: UTF8.self))
+            if url == file, denied.value { throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError) }
+            return (url, false)
+        }, start: { _ in true }, stop: { _ in })
+        func makeStore() throws -> NoteStore {
+            try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)), fault: {
+                if $0 == .destination, failing.value { throw NoteOperationError.permissionDenied }
+            }, folderAccessHooks: hooks)
+        }
+        let first = try makeStore()
+        let selection = try await first.openSelectedFolder()
+        let registered = try await first.registerFile(file, collectionToken: selection.collectionToken)
+        _ = await first.submit(EditSnapshot(id: registered.id, collectionToken: selection.collectionToken, revision: EditRevision(rawValue: 50),
+            baseRevision: registered.fileRevision, text: "closed draft", locationRevision: registered.locationRevision))
+        denied.set(true)
+        store = try makeStore()
+        let reopened = try await store.openSelectedFolder()
+        note = try XCTUnwrap(reopened.notes.first { $0.id == registered.id })
+        coordinator = WindowCoordinator(store: store)
+        let snapshot = await store.collectionReadSnapshot()
+        coordinator.folderState.replace(with: snapshot.notes)
+        coordinator.adoptRetainedEdits(snapshot.retainedEdits)
+        denied.set(false)
+    }
+
+    func renewAccess() async throws {
+        _ = try? await LocationWorkflow(notes: store).renewAccess(note, at: file)
+        coordinator.folderState.replace(with: await store.records)
+    }
+
+    func open() async throws -> NoteEditorController {
+        await coordinator.openVerified(try XCTUnwrap(coordinator.notes[note.id]), focus: false)
+        return try XCTUnwrap(coordinator.windows[note.id]?.editor)
+    }
+}
+
+extension RecoveryInteractionTests {
+    func testTypingAfterClosedDraftBecameARecoveryNoteIsSaved() async throws {
+        let closed = try await ClosedDraft()
+        defer { closed.coordinator.perform(.hide) }
+        XCTAssertNotEqual(closed.note.availability, .available)
+        try Data("outside edit".utf8).write(to: closed.file)
+        closed.failing.set(false)
+        try await closed.renewAccess()
+        let pending = await closed.store.pending[closed.note.id]
+        XCTAssertNil(pending, "The conflict moves the draft to a recovery note")
+        XCTAssertEqual(closed.coordinator.notes[closed.note.id]?.editRevision, EditRevision(rawValue: 50))
+
+        let editor = try await closed.open()
+        XCTAssertEqual(editor.textView.string, "outside edit")
+        editor.textView.string = "typed after the conflict"
+        editor.capture()
+        try await editor.flush()
+        XCTAssertEqual(try String(contentsOf: closed.file, encoding: .utf8), "typed after the conflict")
+    }
+
+    func testDraftOpensAfterTheSaveOfARenewalFailed() async throws {
+        let closed = try await ClosedDraft()
+        defer { closed.coordinator.perform(.hide) }
+        try await closed.renewAccess()
+        let pending = await closed.store.pending[closed.note.id]
+        XCTAssertEqual(pending?.revision, EditRevision(rawValue: 50))
+
+        let editor = try await closed.open()
+        XCTAssertEqual(editor.textView.string, "closed draft")
+        closed.failing.set(false)
+        editor.textView.string = "closed draft and more"
+        editor.capture()
+        try await editor.flush()
+        XCTAssertEqual(try String(contentsOf: closed.file, encoding: .utf8), "closed draft and more")
+    }
+
+    func testDraftOpensRightAfterItsMoveWasRetried() async throws {
+        let fixture = try TestFixture()
+        let failing = Flag(false)
+        let hooks = FolderAccessHooks(bookmark: { Data($0.path.utf8) },
+            resolve: { (URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)), false) }, start: { _ in true }, stop: { _ in })
+        let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)), fault: {
+            if $0 == .moveCatalog, failing.value { throw NoteOperationError.permissionDenied }
+        }, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+        let folder = fixture.root.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("Moved.txt")
+        failing.set(true)
+        let interrupted = await store.moveNote(note.id, to: target, collectionToken: note.collectionToken,
+            locationRevision: note.locationRevision, editRevision: nil)
+        guard case let .interrupted(operation) = interrupted.outcome else { return XCTFail("Expected interruption") }
+        _ = await store.submit(EditSnapshot(id: note.id, collectionToken: note.collectionToken, revision: EditRevision(rawValue: 9),
+            baseRevision: note.fileRevision, text: "closed draft", locationRevision: note.locationRevision))
+        let coordinator = WindowCoordinator(store: store)
+        defer { coordinator.perform(.hide) }
+        coordinator.adoptRetainedEdits(await store.retainedEdits())
+        failing.set(false)
+        guard case .moved = try await store.retryLocationOperation(operation).outcome else { return XCTFail("Retry failed") }
+        coordinator.folderState.replace(with: await store.records)
+
+        await coordinator.openVerified(try XCTUnwrap(coordinator.notes[note.id]), focus: false)
+        let editor = try XCTUnwrap(coordinator.windows[note.id]?.editor)
+        XCTAssertEqual(editor.textView.string, "closed draft")
+        try await editor.flush()
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "closed draft")
+    }
+
+    func testStoreRefusesTextBelowItsRevisionAndTheEditorKeepsIt() async throws {
+        let prepared = try await makeRecoveryNote()
+        _ = await prepared.store.save(EditSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+            revision: EditRevision(rawValue: 5), baseRevision: prepared.note.fileRevision, text: "saved"))
+        let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+        var failures = 0
+        editor.statusChanged = { if case .failed = $0 { failures += 1 } }
+        editor.textView.string = "typed below the store's revision"
+        editor.capture()
+        do { try await editor.flush(); XCTFail("The store does not hold this text, so the note must not close") }
+        catch { XCTAssertEqual(error as? NoteOperationError, .conflict) }
+        XCTAssertGreaterThan(failures, 0)
+        XCTAssertTrue(editor.state.hasUnsavedEdits)
+        let status = await prepared.store.submit(EditSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+            revision: EditRevision(rawValue: 5), baseRevision: prepared.note.fileRevision, text: "saved"))
+        XCTAssertEqual(status, .saved(EditRevision(rawValue: 5)), "A repeated delivery is not an error")
+    }
+
+    func testMoveToACoarseDateDiskIsNoExternalChange() async throws {
+        for outsideEdit in [false, true] {
+            let fixture = try TestFixture()
+            let folder = fixture.root.appendingPathComponent("Destination", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let target = folder.appendingPathComponent("Moved.txt")
+            let hooks = FolderAccessHooks(bookmark: { Data($0.path.utf8) },
+                resolve: { (URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)), false) }, start: { _ in true }, stop: { _ in })
+            let store = try NoteStore(support: fixture.root, fault: {
+                guard $0 == .moveCatalog else { return }
+                if outsideEdit { try Data("outside edit".utf8).write(to: target) }
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: target.path)
+            }, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            try Data("text to keep".utf8).write(to: selection.url.appendingPathComponent("Source.txt"))
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            let found = await store.records.values.first
+            let note = try XCTUnwrap(found)
+            let coordinator = WindowCoordinator(store: store)
+            coordinator.folderState.apply(.changed(note))
+            coordinator.acceptFileObservation(note)
+            let position = EditorPosition(selections: [.init(location: 4, length: 0)], scrollX: 0, scrollY: 0,
+                hasActiveCaret: true, fileModifiedAt: note.fileRevision?.modifiedAt)
+            coordinator.metadata.notes[note.id]?.editorPosition = position
+            var events = await store.events().makeAsyncIterator()
+            guard case .moved = await store.moveNote(note.id, to: target, collectionToken: note.collectionToken,
+                locationRevision: note.locationRevision, editRevision: nil).outcome else { return XCTFail("Move failed") }
+            try await store.reconcile(collectionToken: note.collectionToken)
+            await store.emit(.failed(nil, .cancelled))
+            while let event = await events.next() {
+                if case .failed(nil, .cancelled) = event { break }
+                if case let .changed(changed) = event {
+                    coordinator.folderState.apply(event)
+                    coordinator.acceptFileObservation(changed)
+                }
+            }
+            let current = await store.records[note.id]
+            coordinator.acceptFileObservation(try XCTUnwrap(current))
+            let metadata = try XCTUnwrap(coordinator.metadata.notes[note.id])
+            XCTAssertEqual(metadata.externalChangeNoticeAt != nil, outsideEdit, "outsideEdit=\(outsideEdit)")
+            XCTAssertEqual(metadata.editorPosition?.selections, outsideEdit ? [] : position.selections)
+            XCTAssertEqual(metadata.editorPosition?.fileModifiedAt, current?.fileRevision?.modifiedAt)
+        }
+    }
+
+    private func footerMessages(_ owner: RecoveryController) -> [FooterMessage] {
+        let stack = NSStackView()
+        owner.render(in: stack, height: nil)
+        return stack.arrangedSubviews.compactMap { $0 as? FooterMessage }
+    }
+
+    func testEveryDetachedDraftIsListedAndOpensItsOwnText() async throws {
+        let prepared = try await makeRecoveryNote()
+        for (index, text) in ["first draft", "second draft"].enumerated() {
+            try await prepared.store.recovery.retain(RecoveryRecord(id: UUID(), noteID: prepared.note.id, collectionToken: prepared.collectionToken,
+                originalURL: prepared.note.fileURL, baseRevision: nil, editRevision: EditRevision(rawValue: 1), text: text,
+                createdAt: Date(timeIntervalSince1970: Double(index)), reason: .saveFailure))
+        }
+        // The note is linked to a file again, or its Trash was emptied and it has no row.
+        for listed in [true, false] {
+            let host = TestRecoveryHost(store: prepared.store)
+            if listed { host.folderState.apply(.changed(prepared.note)) }
+            let owner = RecoveryController(host: host)
+            defer { owner.recoveryWindows.values.forEach { $0.close() } }
+            owner.retainedEdits = await prepared.store.retainedRecovery().edits
+            let messages = footerMessages(owner)
+            XCTAssertEqual(messages.count, 2, "listed=\(listed)")
+            messages.forEach { $0.press() }
+            try await waitUntil { owner.recoveryWindows.count == 2 }
+            XCTAssertEqual(Set(owner.recoveryWindows.values.map(\.textView.string)), ["first draft", "second draft"])
+            if listed { XCTAssertNil(owner.cardIssue(for: prepared.note.id), "The original is available") }
+        }
+    }
+
+    func testDiscardDeletesOnlyTheShownDetachedDraft() async throws {
+        let prepared = try await makeRecoveryNote(failDestination: true)
+        for text in ["keep", "discard"] {
+            try await prepared.store.recovery.retain(RecoveryRecord(id: UUID(), noteID: prepared.note.id, collectionToken: prepared.collectionToken,
+                originalURL: prepared.note.fileURL, baseRevision: nil, editRevision: EditRevision(rawValue: 1), text: text,
+                createdAt: .distantPast, reason: .saveFailure))
+        }
+        _ = await prepared.store.save(EditSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+            revision: EditRevision(rawValue: 1), baseRevision: prepared.note.fileRevision, text: "live"))
+        let host = TestRecoveryHost(store: prepared.store)
+        host.folderState.apply(.changed(prepared.note))
+        let owner = RecoveryController(host: host)
+        owner.retainedEdits = await prepared.store.retainedRecovery().edits
+        for record in owner.retainedEdits { owner.openRetained(record) }
+        try await waitUntil { owner.recoveryWindows.count == 3 }
+        let windows = Array(owner.recoveryWindows.values)
+        defer { windows.forEach { $0.close() } }
+        let live = try XCTUnwrap(windows.first { $0.textView.string == "live" })
+        XCTAssertTrue(live.discardButton.isHidden, "The note itself discards its live draft")
+        let edits = owner.retainedEdits
+        let record = try XCTUnwrap(edits.first { $0.text == "live" })
+        do { try await prepared.store.discardRetainedEdit(record); XCTFail("A live draft must stay") }
+        catch { XCTAssertEqual(error as? NoteOperationError, .conflict) }
+
+        let shown = try XCTUnwrap(windows.first { $0.textView.string == "discard" })
+        XCTAssertFalse(shown.discardButton.isHidden)
+        await shown.discardText(try XCTUnwrap(edits.first { $0.text == "discard" }))
+        XCTAssertEqual(shown.window?.isVisible, false)
+        XCTAssertEqual(Set(owner.retainedEdits.map(\.text)), ["keep", "live"])
+        XCTAssertEqual(footerMessages(owner).count, 1)
+        let stored = await prepared.store.recovery.load().records.map(\.text)
+        XCTAssertEqual(Set(stored), ["keep", "live"])
+    }
+
+    func testRemoveFromListAsksBeforeItDeletesADraftAndKeepsDetachedText() async throws {
+        let closed = try await ClosedDraft()
+        try await closed.store.recovery.retain(RecoveryRecord(id: UUID(), noteID: closed.note.id, collectionToken: closed.note.collectionToken,
+            originalURL: closed.file, baseRevision: nil, editRevision: EditRevision(rawValue: 1), text: "detached",
+            createdAt: .distantPast, reason: .saveFailure))
+        let host = RemovalHost(store: closed.store, folderState: closed.coordinator.folderState, folder: FolderSelection(url: closed.fixture.root,
+            collectionToken: closed.note.collectionToken, notes: [closed.note], recoveryDiagnostics: []))
+        let actions = NoteFileActions(discovery: NoteListController())
+        actions.host = host
+        var asked = 0, answer = false
+        actions.confirmRemoval = { asked += 1; return answer }
+
+        actions.removeUnavailable(closed.note)
+        try await waitUntil { asked == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        let kept = await closed.store.pending[closed.note.id]?.text
+        XCTAssertEqual(kept, "closed draft")
+
+        answer = true
+        actions.removeUnavailable(closed.note)
+        try await waitUntil { host.adopted != nil }
+        XCTAssertEqual(asked, 2)
+        let removed = await closed.store.records[closed.note.id]
+        XCTAssertNil(removed)
+        XCTAssertEqual(host.adopted?.map(\.text), ["detached"])
+    }
+
+    func testDraftOfAListedNoteStaysOnItsCard() async throws {
+        let prepared = try await makeRecoveryNote(failDestination: true)
+        _ = await prepared.store.save(EditSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+            revision: EditRevision(rawValue: 1), baseRevision: prepared.note.fileRevision, text: "waiting"))
+        let host = TestRecoveryHost(store: prepared.store)
+        host.folderState.apply(.changed(prepared.note))
+        let owner = RecoveryController(host: host)
+        owner.retainedEdits = await prepared.store.retainedRecovery().edits
+        XCTAssertNotNil(owner.retainedEdit(for: prepared.note.id))
+        XCTAssertTrue(footerMessages(owner).isEmpty, "The note itself still saves or discards this text")
+    }
+
+    func testTextDetachedByExternalTrashRefreshesTheRecoveryList() async throws {
+        let prepared = try await makeRecoveryNote()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        var refreshed: [String] = []
+        coordinator.notesChanged = { Task { refreshed = await prepared.store.retainedRecovery().edits.map(\.text) } }
+        coordinator.open(prepared.note, focus: false)
+        let editor = try XCTUnwrap(coordinator.windows[prepared.note.id]?.editor)
+        editor.textView.string = "typed before Trash"
+        editor.capture()
+        coordinator.folderState.apply(.changed(NoteSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+            fileURL: prepared.note.fileURL, fileRevision: prepared.note.fileRevision, text: "", availability: .trashed)))
+        coordinator.acceptFileObservation(try XCTUnwrap(coordinator.notes[prepared.note.id]))
+        try await waitUntil { refreshed == ["typed before Trash"] }
+        XCTAssertNil(coordinator.windows[prepared.note.id])
+    }
+
+    // MARK: Text that the store did not accept
+
+    private func edit(_ prepared: RecoveryPreparedNote, _ revision: UInt64, _ text: String) -> EditSnapshot {
+        EditSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken, revision: EditRevision(rawValue: revision),
+            baseRevision: prepared.note.fileRevision, text: text, locationRevision: prepared.note.locationRevision)
+    }
+    /// Types until the editor's revision is `revision`.
+    private func type(_ text: String, upTo revision: UInt64, in editor: NoteEditorController) async throws {
+        while editor.state.currentRevision.rawValue < revision {
+            editor.textView.string = "\(text) \(editor.state.currentRevision.rawValue + 1)"
+            editor.capture()
+        }
+        try await waitUntil { editor.queuedDeliveryCount == 0 }
+    }
+    private func assertConflict(_ message: String, _ body: () async throws -> Void) async {
+        do { try await body(); XCTFail(message) }
+        catch { XCTAssertEqual(error as? NoteOperationError, .conflict, message) }
+    }
+
+    func testStoreRefusesDifferentTextAtItsRevision() async throws {
+        let saved = try await makeRecoveryNote()
+        try Data("one\r\ntwo".utf8).write(to: saved.note.fileURL)
+        try await saved.store.reconcile(collectionToken: saved.collectionToken)
+        let disk = await saved.store.records[saved.note.id]
+        let first = EditSnapshot(id: saved.note.id, collectionToken: saved.collectionToken, revision: EditRevision(rawValue: 5),
+            baseRevision: disk?.fileRevision, text: "one\nsaved")
+        guard case .saved = await saved.store.save(first) else { return XCTFail("Save failed") }
+        let repeated = await saved.store.submit(first)
+        XCTAssertEqual(repeated, .saved(first.revision), "The file has other line endings, but this text is saved")
+        try await saved.store.finishWriting(first)
+        let other = await saved.store.submit(edit(saved, 5, "other"))
+        XCTAssertEqual(other, .failed(first.revision, .conflict, journaled: false))
+        await assertConflict("Only the editor holds this text") { try await saved.store.finishWriting(self.edit(saved, 5, "other")) }
+
+        let failing = try await makeRecoveryNote(failDestination: true)
+        _ = await failing.store.submit(edit(failing, 5, "draft"))
+        let replaced = await failing.store.submit(edit(failing, 5, "other"))
+        XCTAssertEqual(replaced, .failed(first.revision, .conflict, journaled: false))
+        await assertConflict("The store holds another draft") { try await failing.store.finishWriting(self.edit(failing, 5, "other")) }
+        try await failing.store.finishWriting(edit(failing, 5, "draft"))
+        let pending = await failing.store.pending[failing.note.id]?.text
+        XCTAssertEqual(pending, "draft")
+        let journals = await failing.store.recovery.load().records.map(\.text)
+        XCTAssertEqual(journals, ["draft"])
+    }
+
+    func testDetachingTextKeepsAnotherDraftWithTheSameRevision() async throws {
+        let prepared = try await makeRecoveryNote()
+        func record(_ text: String) -> RecoveryRecord {
+            RecoveryRecord(id: UUID(), noteID: prepared.note.id, collectionToken: prepared.collectionToken, originalURL: prepared.note.fileURL,
+                baseRevision: nil, editRevision: EditRevision(rawValue: 5), text: text, createdAt: Date(), reason: .saveFailure)
+        }
+        let recovery = await prepared.store.recovery
+        try recovery.persist(record("draft"))
+        try recovery.detach(record("typed"))
+        XCTAssertEqual(Set(recovery.load().records.map(\.text)), ["draft", "typed"])
+    }
+
+    func testRefusedTextStaysInTheEditorAtEveryExit() async throws {
+        let prepared = try await makeRecoveryNote()
+        _ = await prepared.store.save(edit(prepared, 5, "saved"))
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.note, focus: false)
+        let editor = try XCTUnwrap(coordinator.windows[prepared.note.id]?.editor)
+        try await type("typed", upTo: 5, in: editor)
+
+        await assertConflict("Quit") { try await coordinator.flushForQuit() }
+        await assertConflict("Close") { try await editor.flush() }
+        editor.receive(.saved(EditRevision(rawValue: 5)))
+        XCTAssertTrue(editor.state.hasUnsavedEdits, "The store saved other text at this revision")
+        let target = prepared.fixture.root.appendingPathComponent("target.txt")
+        try Data("another file".utf8).write(to: target)
+        try FileManager.default.removeItem(at: prepared.note.fileURL)
+        let file = try await prepared.store.acquireFile(target)
+        await assertConflict("Locate File") { _ = try await editor.relink(file: file) }
+        XCTAssertEqual(editor.textView.string, "typed 5")
+
+        editor.textView.string = "typed 6"
+        editor.capture()
+        try await coordinator.flushForQuit()
+    }
+
+    func testExportAndCloseWithoutSavingActOnTheRefusedText() async throws {
+        let prepared = try await makeRecoveryNote(failDestination: true)
+        _ = await prepared.store.submit(edit(prepared, 5, "draft"))
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.note, focus: false)
+        let editor = try XCTUnwrap(coordinator.windows[prepared.note.id]?.editor)
+        try await type("typed", upTo: 5, in: editor)
+        let target = prepared.fixture.root.appendingPathComponent("export.txt")
+        try await editor.export(to: target)
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "typed 5", "Export writes the displayed text")
+        coordinator.closeWithoutSaving(prepared.note.id)
+        try await waitUntil { coordinator.windows[prepared.note.id] == nil }
+        let pending = await prepared.store.pending[prepared.note.id]?.text
+        XCTAssertEqual(pending, "draft", "The user discarded only the text of the window")
+        let journals = await prepared.store.recovery.load().records.map(\.text)
+        XCTAssertEqual(journals, ["draft"])
+    }
+
+    func testReconcileConflictAfterAcceptedTextDoesNotBlockCloseOrQuit() async throws {
+        let changing = Flag(false)
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)), readBody: { url in
+            let data = try Data(contentsOf: url)
+            // Another app replaces this file during every scan.
+            if changing.value, url.lastPathComponent == "Other.txt" { try data.write(to: url, options: .atomic) }
+            return data
+        })
+        let selection = try await store.openSelectedFolder()
+        for name in ["Note.txt", "Other.txt"] { try Data("original".utf8).write(to: selection.url.appendingPathComponent(name)) }
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let found = await store.records.values.first { $0.fileURL.lastPathComponent == "Note.txt" }
+        let note = try XCTUnwrap(found)
+        let editor = NoteEditorController(note: note, store: store)
+        var failures: [NoteOperationError] = []
+        editor.statusChanged = { if case let .failed(_, error, _) = $0 { failures.append(error) } }
+        try await store.setWriting(true, for: note.id)
+        changing.set(true)
+        try Data("changed".utf8).write(to: selection.url.appendingPathComponent("Other.txt"))
+        editor.textView.string = "typed"
+        editor.capture()
+        try await waitUntil { !failures.isEmpty }
+        XCTAssertEqual(failures, [.conflict])
+        changing.set(false)
+        try await editor.deliverForQuit()
+        try await editor.flush()
+        XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "typed")
+    }
+
+    func testOpenCleanEditorContinuesAboveAReplayedDraft() async throws {
+        for afterSave in [true, false] {
+            let prepared = try await makeRecoveryNote()
+            let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+            _ = await prepared.store.save(edit(prepared, 50, "replayed draft"))
+            let current = await prepared.store.records[prepared.note.id]
+            let saved = try XCTUnwrap(current)
+            if afterSave { editor.adoptSaved(saved) } else { editor.applyExternal(saved) }
+            XCTAssertEqual(editor.textView.string, "replayed draft")
+            XCTAssertEqual(editor.state.currentRevision, EditRevision(rawValue: 50))
+            editor.textView.string = "replayed draft and more"
+            editor.capture()
+            try await editor.flush()
+            XCTAssertEqual(try String(contentsOf: prepared.note.fileURL, encoding: .utf8), "replayed draft and more")
+        }
+    }
+
+    func testOpenCleanEditorContinuesAReplayedDraftThatIsNotSavedYet() async throws {
+        let prepared = try await makeRecoveryNote()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.note, focus: false)
+        let editor = try XCTUnwrap(coordinator.windows[prepared.note.id]).editor
+        _ = await prepared.store.submit(edit(prepared, 50, "replayed draft"))
+        coordinator.adoptRetainedEdits(await prepared.store.retainedEdits())
+        XCTAssertEqual(editor.textView.string, "replayed draft")
+        XCTAssertTrue(editor.state.hasUnsavedEdits)
+        editor.textView.string = "replayed draft and more"
+        editor.capture()
+        try await editor.flush()
+        XCTAssertEqual(try String(contentsOf: prepared.note.fileURL, encoding: .utf8), "replayed draft and more")
+
+        // An editor with its own later text keeps it.
+        editor.textView.string = "typed"
+        editor.capture()
+        coordinator.adoptRetainedEdits([prepared.note.id: edit(prepared, 90, "other")])
+        XCTAssertEqual(editor.textView.string, "typed")
+    }
+
+    // MARK: Opening without verification
+
+    func testOpenCurrentChecksTheNoteAndTheRequestAfterItsWait() async throws {
+        let prepared = try await makeRecoveryNote()
+        let other = try await prepared.store.create(in: prepared.folder, collectionToken: prepared.collectionToken)
+        let interruptions: [(String, @MainActor (WindowCoordinator) -> Void)] = [
+            ("removed", { $0.remove(prepared.note.id) }),
+            ("hidden", { $0.perform(.hide) }),
+            ("newer navigation", { $0.open(other, focus: false) }),
+            ("another collection", { $0.folderState.replace(with: [prepared.note.id: NoteSnapshot(id: prepared.note.id,
+                collectionToken: CollectionToken(), fileURL: prepared.note.fileURL, fileRevision: nil, text: "", availability: .available)]) })
+        ]
+        for (name, interrupt) in interruptions {
+            let coordinator = WindowCoordinator(store: prepared.store)
+            defer { coordinator.perform(.hide) }
+            coordinator.folderState.apply(.changed(prepared.note))
+            // Runs up to the store call before `interrupt`.
+            let opening = Task.immediate { await coordinator.openCurrent(prepared.note) }
+            interrupt(coordinator)
+            _ = await opening.value
+            XCTAssertNil(coordinator.windows[prepared.note.id], name)
+            if name == "removed" { XCTAssertNil(coordinator.notes[prepared.note.id]) }
+        }
+    }
+
+    func testOpenRecoveryShowsItsUnsavedText() async throws {
+        let prepared = try await makeRecoveryNote(failDestination: true)
+        let source = try await prepared.store.create(in: prepared.folder, collectionToken: prepared.collectionToken)
+        _ = await prepared.store.submit(edit(prepared, 5, "draft of the recovery note"))
+        let host = TestRecoveryHost(store: prepared.store)
+        host.folder = FolderSelection(url: prepared.folder, collectionToken: prepared.collectionToken, notes: [], recoveryDiagnostics: [])
+        let windows = WindowCoordinator(store: prepared.store, folderState: host.folderState)
+        defer { windows.perform(.hide) }
+        host.windows = windows
+        windows.open(source, focus: false)
+        let controller = try XCTUnwrap(windows.windows[source.id])
+        let owner = RecoveryController(host: host)
+        owner.configureRecovery(controller)
+        controller.setRecoveryNotice(RecoveryNotice(originalURL: source.fileURL, recoveryURL: prepared.note.fileURL, originalMissing: false,
+            recoveryNoteID: prepared.note.id, sourceNoteID: source.id))
+        controller.recoveryRequested?()
+        try await waitUntil { windows.windows[prepared.note.id] != nil }
+        XCTAssertEqual(windows.windows[prepared.note.id]?.editor.textView.string, "draft of the recovery note")
+    }
+
+    // MARK: Preserved text list
+
+    func testSaveInProgressIsNoRecoveryWarning() async throws {
+        let prepared = try await makeRecoveryNote(failDestination: true)
+        _ = await prepared.store.submit(edit(prepared, 1, "being saved"))
+        let host = TestRecoveryHost(store: prepared.store)
+        host.folderState.apply(.changed(prepared.note))
+        let owner = RecoveryController(host: host)
+        var announced: [String] = []
+        owner.announcements.deliver = { message, _ in announced.append(message) }
+        owner.retainedEdits = await prepared.store.retainedRecovery().edits
+        XCTAssertEqual(owner.retainedEdits.map(\.custody), [.live])
+        XCTAssertNil(owner.cardIssue(for: prepared.note.id))
+        XCTAssertEqual(announced, [])
+
+        host.folderState.apply(.changed(NoteSnapshot(id: prepared.note.id, collectionToken: prepared.collectionToken,
+            fileURL: prepared.note.fileURL, fileRevision: nil, text: "", availability: .unavailable(reason: "gone"))))
+        owner.retainedEdits = await prepared.store.retainedRecovery().edits
+        XCTAssertNotNil(owner.cardIssue(for: prepared.note.id))
+        XCTAssertEqual(announced.count, 1)
+    }
+
+    func testDiscardKeepsTextThatTheWindowDidNotShow() async throws {
+        let prepared = try await makeRecoveryNote()
+        let id = UUID()
+        func record(_ text: String) -> RecoveryRecord {
+            RecoveryRecord(id: id, noteID: prepared.note.id, collectionToken: CollectionToken(), originalURL: prepared.note.fileURL,
+                baseRevision: nil, editRevision: EditRevision(rawValue: 1), text: text, createdAt: .distantPast, reason: .saveFailure)
+        }
+        let recovery = await prepared.store.recovery
+        try recovery.write(record("shown first"))
+        let host = TestRecoveryHost(store: prepared.store)
+        host.folderState.apply(.changed(prepared.note))
+        let owner = RecoveryController(host: host)
+        owner.retainedEdits = await prepared.store.retainedRecovery().edits
+        let shown = try XCTUnwrap(owner.retainedEdits.first)
+        owner.openRetained(shown)
+        try await waitUntil { owner.recoveryWindows[id] != nil }
+        let window = try XCTUnwrap(owner.recoveryWindows[id])
+        defer { window.close() }
+
+        // The record changes while the confirmation is open.
+        try recovery.write(record("newer text"))
+        await window.discardText(shown)
+        XCTAssertEqual(recovery.load().records.map(\.text), ["newer text"])
+        XCTAssertEqual(window.window?.isVisible, true)
+
+        // The detached copy of the same record holds other text.
+        try recovery.retain(record("detached text"))
+        let edits = await prepared.store.retainedRecovery().edits
+        XCTAssertEqual(edits.map(\.text), ["newer text"])
+        await window.discardText(try XCTUnwrap(edits.first))
+        XCTAssertEqual(owner.retainedEdits.map(\.text), ["detached text"])
+        XCTAssertEqual(footerMessages(owner).count, 1)
+        await window.discardText(try XCTUnwrap(owner.retainedEdits.first))
+        XCTAssertTrue(recovery.load().records.isEmpty)
+    }
+}
+
+@MainActor
+private final class RemovalHost: NoteFileActionsHost {
+    let store: NoteStore?
+    let folderState: FolderState
+    let folder: FolderSelection?
+    var windows: WindowCoordinator? { nil }
+    var defaultNewFileFormat: NoteFileExtension { .text }
+    var locationWorkflow: LocationWorkflow? { store.map { LocationWorkflow(notes: $0) } }
+    var noteListWindow: NSWindow? { nil }
+    var fileActionsBlocked: Bool { false }
+    private(set) var adopted: [RetainedEditSummary]?
+    init(store: NoteStore, folderState: FolderState, folder: FolderSelection) {
+        (self.store, self.folderState, self.folder) = (store, folderState, folder)
+    }
+    func refreshList() {}
+    func refreshListNow() {}
+    func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) { adopted = edits }
 }
 
 private func recoveryRecord(_ prepared: RecoveryPreparedNote) -> RecoveryRecord {

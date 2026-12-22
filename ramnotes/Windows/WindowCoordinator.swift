@@ -15,13 +15,21 @@ final class WindowCoordinator: LifecycleEditors {
     var defaultFolder: URL? {
         didSet { for controller in windows.values { controller.defaultFolder = defaultFolder } }
     }
-    /// A one-shot handoff of `NoteStore.retainedEdits()`: an editor takes its buffer once, at
-    /// creation, and later opens read the store. Replaced whole only through
-    /// `adoptRetainedEdits(_:)` after every reload; never persisted. The store's journals stay
-    /// the durable copy.
+    /// A one-shot handoff of the store's unsaved text: an editor takes its buffer once, at creation.
+    /// Replaced whole through `adoptRetainedEdits(_:)` after every reload, and read again before a closed
+    /// note opens, because a renewal, a move, or a late save changes it. Never persisted. The store's
+    /// journals stay the durable copy.
     private(set) var retainedEdits: [NoteID: EditSnapshot] = [:]
     /// The one entry point that replaces the handoff, always with the store's whole map.
-    func adoptRetainedEdits(_ edits: [NoteID: EditSnapshot]) { retainedEdits = edits }
+    func adoptRetainedEdits(_ edits: [NoteID: EditSnapshot]) {
+        retainedEdits = edits
+        // A reconnection can replay a draft of a note that is already open.
+        for (id, edit) in edits { windows[id]?.editor.adoptReplayedEdit(edit) }
+    }
+    private func refreshRetainedEdits() async {
+        let edits = await store.restorableEdits(known: Set(retainedEdits.keys))
+        retainedEdits = edits.filter { windows[$0.key] == nil }
+    }
     var listVisible: () -> Bool = { false }
     var hideList: (() -> Void)?
     private(set) var requestedFocus: NoteID?
@@ -81,6 +89,8 @@ final class WindowCoordinator: LifecycleEditors {
                     try await controller.editor.retainForExternalTrash()
                     guard windows[note.id] === controller, notes[note.id]?.availability == .trashed else { return }
                     closeTrashedWindow(note.id)
+                    // The text is now only in recovery, so the note list must show it there.
+                    notesChanged?()
                 } catch { controller.showBlocker(error) }
             }
             return
@@ -93,6 +103,10 @@ final class WindowCoordinator: LifecycleEditors {
                 hasActiveCaret: false, fileModifiedAt: timestamp)
             value.externalChangeNoticeAt = timestamp
             noticeEdits[note.id] = nil
+        }
+        // Our write or move only gave the same text a new date.
+        if provenance == .ownWrite, let accepted = value.acceptedFileModifiedAt, value.editorPosition?.fileModifiedAt == accepted {
+            value.editorPosition?.fileModifiedAt = timestamp
         }
         if provenance == .ownWrite, let edit = noticeEdits[note.id],
            edit.token == note.collectionToken, edit.location == note.locationRevision,
@@ -125,12 +139,16 @@ final class WindowCoordinator: LifecycleEditors {
     }
 
     private func verifyAndOpen(_ note: NoteSnapshot, focus: Bool, generation: UUID) async {
-        let editor = windows[note.id]?.editor
-        if hasRestoredEdit(note.id) {
+        if windows[note.id] == nil {
+            await refreshRetainedEdits()
             guard presentationGeneration == generation else { return }
-            present(note, focus: focus)
-            return
+            let current = notes[note.id] ?? note
+            if hasRestoredEdit(current) {
+                present(current, focus: focus)
+                return
+            }
         }
+        let editor = windows[note.id]?.editor
         let revision = editor?.state.currentRevision
         let positionRevision = editor?.positionRevision
         let result: Result<NoteSnapshot, Error>
@@ -190,16 +208,20 @@ final class WindowCoordinator: LifecycleEditors {
             guard let editor = windows[note.id]?.editor, editor.state.hasUnsavedEdits else { continue }
             do { try await editor.flush() } catch { flushFailures[note.id] = error }
         }
+        await refreshRetainedEdits()
+        guard presentationGeneration == generation else { return false }
+        // Decide once. A save during verification makes the text of the note current instead.
+        let restored = Set(ordered.map(\.id).filter { hasRestoredEdit(notes[$0]) })
         let results: [NoteID: Result<NoteSnapshot, Error>]
         do {
-            results = try await store.verifyForPresentation(ordered.filter { flushFailures[$0.id] == nil && !hasRestoredEdit($0.id) })
+            results = try await store.verifyForPresentation(ordered.filter { flushFailures[$0.id] == nil && !restored.contains($0.id) })
         } catch {
             guard presentationGeneration == generation else { return false }
             results = Dictionary(ordered.map { ($0.id, .failure(error)) }, uniquingKeysWith: { lhs, _ in lhs })
         }
         guard presentationGeneration == generation else { return false }
         let presentable = guards.filter { note, _, _ in
-            if hasRestoredEdit(note.id) { return canPresent(notes[note.id] ?? note) }
+            if restored.contains(note.id) { return canPresent(notes[note.id] ?? note) }
             if flushFailures[note.id] != nil { return windows[note.id] != nil }
             switch results[note.id] {
             case .success(let verified):
@@ -214,7 +236,7 @@ final class WindowCoordinator: LifecycleEditors {
         requestedFocus = nil
         for (note, revision, positionRevision) in presentable {
             guard presentationGeneration == generation else { return false }
-            if hasRestoredEdit(note.id) {
+            if restored.contains(note.id) {
                 present(notes[note.id] ?? note, focus: note.id == selected.id)
                 continue
             }
@@ -229,7 +251,23 @@ final class WindowCoordinator: LifecycleEditors {
 
     /// A journal restored at launch is a pending edit with no editor yet. Verification refuses
     /// pending edits, so the editor takes the retained text first.
-    private func hasRestoredEdit(_ id: NoteID) -> Bool { windows[id] == nil && retainedEdits[id] != nil }
+    private func hasRestoredEdit(_ note: NoteSnapshot?) -> Bool {
+        guard let note, windows[note.id] == nil else { return false }
+        return retainedEdits[note.id]?.continues(note) == true
+    }
+
+    /// Opens a note without verifying its file, but with its unsaved text. Returns false if the note is
+    /// gone, or if Hide or newer navigation cancelled the request.
+    @discardableResult
+    func openCurrent(_ note: NoteSnapshot) async -> Bool {
+        let generation = UUID()
+        presentationGeneration = generation
+        if windows[note.id] == nil { await refreshRetainedEdits() }
+        guard presentationGeneration == generation, let current = notes[note.id],
+              current.collectionToken == note.collectionToken else { return false }
+        open(current)
+        return true
+    }
 
     func open(_ note: NoteSnapshot, new: Bool = false, focus: Bool = true) {
         presentationGeneration = UUID()
@@ -237,7 +275,7 @@ final class WindowCoordinator: LifecycleEditors {
     }
 
     private func canPresent(_ note: NoteSnapshot) -> Bool {
-        note.availability != .trashed && (note.availability == .available || retainedEdits[note.id] != nil)
+        note.availability != .trashed && (note.availability == .available || hasRestoredEdit(note))
     }
 
     private func present(_ note: NoteSnapshot, new: Bool = false, focus: Bool = true) {

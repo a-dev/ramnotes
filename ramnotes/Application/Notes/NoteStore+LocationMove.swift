@@ -372,6 +372,8 @@ extension NoteStore {
         if folder != nil {
             var note = snapshot(id: location.id, url: target, collectionToken: collectionToken)
             note.editRevision = session.completions[location.id]?.revision ?? operation.expectedEditRevision
+            // The move can change the date, for example on FAT. The same bytes are not an outside edit.
+            if note.fileRevision?.fingerprint == operation.expectedFileRevision?.fingerprint { note.fileObservation = .ownWrite }
             records[location.id] = note
             session.knownLocations[location.id] = target
             bodyCache[operation.source.path] = nil

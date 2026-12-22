@@ -17,7 +17,7 @@ Use these terms consistently in code, UI, and documentation.
 | Location revision | A per-note counter that advances after a move or relink. |
 | Edit revision | A per-editor counter that advances with each edit. |
 | File revision | A fingerprint and modification time for comparison with the editor's base. |
-| Detached record | Journal text in `Recovery/Retained/` that replay never writes to a note. Remove from List deletes it. |
+| Detached record | Journal text in `Recovery/Retained/` that replay never writes to a note. The note list footer lists it, and only Discard deletes it. |
 | Retained edit | Unsaved text preserved in the editor or a recovery journal when saving cannot safely complete. |
 | Retained edit summary | `RetainedEditSummary`: the application view of a retained edit (identity, original location, text, revision, date, reason). Recovery presentation uses it instead of the journal record. |
 | Note list item | A `NoteListItem` holds the verified snapshot, searchable text, update time, and file availability for one row. |

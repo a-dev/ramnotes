@@ -5759,6 +5759,147 @@
         }
       }
     },
+    "Discard" : {
+      "comment" : "Destructive button that confirms deleting preserved text",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwerfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "破棄"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃"
+          }
+        }
+      }
+    },
+    "Discard preserved text?" : {
+      "comment" : "Title of the confirmation before preserved text is deleted",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد حذف النص المحفوظ؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufbewahrten Text verwerfen?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar el texto conservado?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer le texte conservé ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持されたテキストを破棄しますか？"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar o texto preservado?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要丢弃保留的文本吗？"
+          }
+        }
+      }
+    },
+    "Discard…" : {
+      "comment" : "Button that deletes preserved text after a confirmation",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حذف…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwerfen …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "破棄…"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丢弃…"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "comment" : "Button that hides the recovery warning in a note window",
       "localizations" : {
@@ -14285,6 +14426,53 @@
         }
       }
     },
+    "Preserved text: %@" : {
+      "comment" : "Note list footer line and VoiceOver announcement about text that is no longer part of a note. A click opens it. The value is the original file name",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "النص المحفوظ: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufbewahrter Text: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texto conservado: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texte conservé : %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持されたテキスト：%@"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texto preservado: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留的文本：%@"
+          }
+        }
+      }
+    },
     "Previous note" : {
       "comment" : "Settings: name of the shortcut that moves to the previous note",
       "localizations" : {
@@ -20663,6 +20851,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Markdown 格式 (.md)"
+          }
+        }
+      }
+    },
+    "Text that was never saved to a file will be lost. To keep it, use Export or Save a Copy first." : {
+      "comment" : "Message of the confirmation before preserved text is deleted. Export and Save a Copy must match the translated buttons",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيضيع النص الذي لم يُحفظ في أي ملف. للاحتفاظ به، استخدم «تصدير» أو «حفظ نسخة» أولاً."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text, der nie in einer Datei gesichert wurde, geht verloren. Wenn Sie ihn behalten möchten, wählen Sie zuerst „Exportieren“ oder „Kopie sichern“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se perderá el texto que nunca se ha guardado en un archivo. Para no perderlo, usa antes «Exportar» o «Guardar una copia»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le texte jamais enregistré dans un fichier sera perdu. Pour le conserver, utilisez d’abord « Exporter » ou « Enregistrer une copie »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルに一度も保存されていないテキストは失われます。残したい場合は、先に「書き出す」か「コピーを保存」を使用してください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O texto que nunca foi salvo em um arquivo será perdido. Para não perdê-lo, use antes Exportar ou Salvar uma Cópia."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从未存储到文件的文本将会丢失。若要保留，请先使用“导出”或“存储副本”。"
           }
         }
       }

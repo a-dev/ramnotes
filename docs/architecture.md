@@ -53,7 +53,7 @@ AppCoordinator requires a user-selected folder before exposing the collection. N
 
 Removal first commits `CollectionCatalog.forgetting(_:)`, which removes all catalog references to the note.
 Without suspending, `NoteStore.forget` clears session state and publishes removal. Journal cleanup failures trigger an error.
-Only Remove from List deletes a note's detached records. Trash, and cleanup after Trash is emptied, remove the session's finished journal and keep detached records and unreplayed drafts. A trashed note with pending text stays registered until that text reaches a recovery note.
+Only Discard in a recovery window deletes a detached record. Remove from List deletes the draft in the active slot, after a confirmation, and keeps detached records. Trash, and cleanup after Trash is emptied, remove the session's finished journal and keep detached records and unreplayed drafts. A trashed note with pending text stays registered until that text reaches a recovery note.
 
 ### Journal ownership
 
@@ -65,7 +65,7 @@ A revision counts as journaled only when the active slot holds that exact revisi
 Detaching writes the `Retained/` record before it empties the slot.
 
 Startup replays journals before it cleans up unregistered notes. Discovery can drop a missing note whose journal holds the only copy of its text. Replay promotes that text to a recovery note.
-Startup cleanup then detaches an unregistered note's journal that has no reserved promotion and names no folder. While the default folder is available, it also detaches one that names another folder. Detached text stays listed in Recovery, and cleanup never deletes text. All other journals stay in their slots for a later replay.
+Startup cleanup then detaches an unregistered note's journal that has no reserved promotion and names no folder. While the default folder is available, it also detaches one that names another folder. Detached text stays listed in the note list footer until the user discards it, and cleanup never deletes text. All other journals stay in their slots for a later replay.
 
 ### Catalog checkpoints
 
@@ -86,6 +86,7 @@ Catalogs and window metadata contain no note bodies. Version-two journals store 
 The store reads version-one journals and upgrades them on the next write. It preserves corrupt or unsupported journals found on disk. A damaged copy of a journal that the same session wrote does not block newer text.
 Invalid settings load defaults without overwriting the file. Catalog decoding checks IDs, path bindings, operations, and batch sources.
 Recovery presentation reads summaries. Only the store writes journals and recovery links.
+A summary names who still acts on the text: `live` (an edit of this session), `waiting` (a journal for a later replay), or `detached`. The footer lists detached text, text without a row, and a waiting journal whose note is available. A live edit of an available note is a save in progress and gives no warning. The store discards only a record with the shown text, and never a live one. If the active and the detached copy of a record differ, Discard keeps the text that the user did not see.
 
 `CollectionRegistration` checks live registration. The decoder independently checks untrusted records.
 `StorageTests` includes literal version-one catalog and journal fixtures.
@@ -152,6 +153,8 @@ They do not create arbitrary siblings or sync the parent directory.
 Custom saves verify bytes and checkpoint the renewed identity and bookmark under the same coordination.
 A failed catalog checkpoint retains the pending edit and journal. Default-folder identity updates become durable on explicit flush.
 
+A promotion also publishes the finished edit revision with the source note, so a later editor starts above it. `submit` refuses text below the store's revision, and other text at that revision. Only the editor then holds the text, so it blocks Close, Quit, Restore File Access, Locate File, and Remove from List. Close Without Saving drops only the refused text and keeps the store's draft. A conflict from the reconcile after an accepted edit blocks nothing. A clean editor that adopts a snapshot continues above the revision of that snapshot.
+
 Recovery promotion records its destination and identity before creation.
 It verifies the file, records adoption, and commits the catalog link before journal cleanup.
 Retries reuse completed work only for the same revision and text. Newer text receives a new promotion identity.
@@ -209,7 +212,7 @@ File-only moves copy before removing the source, even on the same volume. A case
 The transaction checkpoints the new file bookmark after destination verification and before source removal.
 A crash before that checkpoint can require selecting the destination again. The recorded operation remains available for verified retry.
 Access leases remain active through effects, persistence, and observer updates.
-After catalog commit, the workflow rebinds journals and pending edits before completion. A journal keeps its reserved recovery file.
+After catalog commit, the workflow rebinds journals and pending edits before completion. It publishes the moved note as an own write if its bytes are the expected ones, so a new file date is no external change and the saved position stays. A journal keeps its reserved recovery file.
 The committed location is final. An outside edit, a deletion, or a lost disk does not stop completion. A moved note keeps only its file grant.
 
 Moves flush destination files. Parent syncing requires folder access, so file-only moves cannot promise directory durability across power loss.
@@ -263,7 +266,7 @@ Failure releases only that transaction's lock. Successful Quit retains its lock 
 
 Group reveal flushes dirty editors and verifies all open notes with one reconciliation pass.
 Per-note guards still apply. Hide or newer navigation cancels remaining presentation.
-A note with a retained edit and no editor skips verification, because verification refuses pending edits. Its new editor takes the retained text.
+Before a closed note opens, the coordinator reads the store's unsaved text again, because a renewal, a move, or a late save changes it. A note whose text continues its current snapshot (same location revision, later edit revision) skips verification, because verification refuses pending edits. Its new editor takes that text. Any other note is verified. Move to Trash, Open Original, and Open Recovery skip verification but read the unsaved text in the same way. They open nothing if the note is gone, or if Hide or newer navigation came during the read.
 A note that leaves the Dock during a reveal can become key. `WindowCoordinator` does not record that handoff as focus and returns the keyboard to the selected note.
 Batch Open uses one presentation generation and focuses the last selected note.
 `NoteListController` preserves selection by NoteID across updates and defers sorting while hidden.

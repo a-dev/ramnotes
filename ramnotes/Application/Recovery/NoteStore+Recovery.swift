@@ -50,6 +50,14 @@ extension NoteStore {
     /// The edit lives on in a recovery note. Its journal record goes even if journal removal fails.
     func finishRecovered(_ edit: EditSnapshot, summary: RetainedEditSummary) {
         edits.completeRecovered(edit, summary: summary, session: &session)
+        // An editor opened later must start above this revision, or the store refuses its text.
+        if var note = records[edit.id], note.editRevision < edit.revision,
+           identities.identity(edit.id)?.availability == .available {
+            note.editRevision = edit.revision
+            note.fileObservation = nil
+            records[edit.id] = note
+            emit(.changed(note))
+        }
         try? removeJournal(edit.id, through: edit.revision)
         session.journalRecords[edit.id] = nil
     }

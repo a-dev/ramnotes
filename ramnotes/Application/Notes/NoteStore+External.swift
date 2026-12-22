@@ -155,9 +155,7 @@ extension NoteStore {
         let result = submit(edit)
         // The composition is over whatever `submit` decided. A leftover entry would block every flush.
         session.writing.remove(edit.id)
-        let captured = pending[edit.id]?.revision == edit.revision
-        let alreadySaved = (session.completions[edit.id]?.revision).map { $0 >= edit.revision } == true
-        guard captured || alreadySaved else {
+        guard holds(edit) else {
             if case let .failed(_, error, _) = result { throw error }
             throw NoteOperationError.unavailable
         }

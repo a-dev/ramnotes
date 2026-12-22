@@ -11,7 +11,7 @@ struct EditorPosition: Codable, Equatable, Sendable {
     let scrollX: Double
     let scrollY: Double
     let hasActiveCaret: Bool
-    let fileModifiedAt: Date?
+    var fileModifiedAt: Date?
     /// The unsaved edit this position belongs to, or nil when the editor matched the file.
     /// A journal restored at launch reopens that edit, so its position can be restored too.
     let unsavedRevision: EditRevision?

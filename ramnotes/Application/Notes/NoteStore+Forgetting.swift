@@ -2,8 +2,21 @@ import ramnotesDomain
 import Foundation
 
 extension NoteStore {
+    /// The user confirmed that this text may be lost.
+    func discardRetainedEdit(_ edit: RetainedEditSummary) throws {
+        guard let current = retainedRecovery().edits.first(where: { $0.id == edit.id }) else { return }
+        guard current.custody != .live, current.text == edit.text else { throw NoteOperationError.conflict }
+        try journals.discard(edit.id, of: edit.noteID, text: edit.text)
+    }
+
+    /// True when Remove from List would delete unsaved text of this note.
+    func removalDeletesText(_ id: NoteID) -> Bool {
+        retainedBuffer(id) != nil || recovery.active(id)?.trackingRemoved == false
+    }
+
     /// Forgets an unavailable note completely: catalog entries (see
-    /// `CollectionCatalog.forgetting`), recovery journals, and buffers. Deletes no note file.
+    /// `CollectionCatalog.forgetting`), its draft, and buffers. Detached records stay listed in the
+    /// note list until the user discards them. Deletes no note file.
     func removeUnavailableNote(_ id: NoteID, collectionToken token: CollectionToken, locationRevision: LocationRevision) throws {
         try validate(token)
         guard identities.identity(id)?.revision.matches(locationRevision) == true else { throw NoteOperationError.staleLocation }
@@ -31,16 +44,16 @@ extension NoteStore {
         var updated = identities
         updated.remove(id)
         try writeIdentities(updated, removedByUser: [id])
-        forget(id, path: location.path, discardingRetainedText: true)
+        forget(id, path: location.path, discardingDraft: true)
     }
 
     /// Clear session state after catalog removal. Journal cleanup errors still permit the removal event.
-    /// Only Remove from List discards retained text. Other callers drop this session's finished journal
-    /// and keep detached records and unreplayed drafts. `keepingNotice` is for a source that vanished
+    /// Only Remove from List discards the draft, after a confirmation. Other callers drop this session's finished
+    /// journal and keep unreplayed drafts. Detached records always stay. `keepingNotice` is for a source that vanished
     /// from disk: its recovery note stays, so the notice stays too.
-    func forget(_ id: NoteID, path: String? = nil, discardingRetainedText: Bool = false, keepingNotice: Bool = false) {
+    func forget(_ id: NoteID, path: String? = nil, discardingDraft: Bool = false, keepingNotice: Bool = false) {
         do {
-            if discardingRetainedText { try journals.forget(id) }
+            if discardingDraft { try journals.forget(id) }
             else { try removeJournal(id, through: EditRevision(rawValue: .max)) }
         } catch { emit(.failed(id, NoteFailureMapping.operationError(error))) }
         notices.removeAll { $0.recoveryNoteID == id || (!keepingNotice && $0.sourceNoteID == id) }

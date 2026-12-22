@@ -302,11 +302,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             coordinator.changed = { [weak self] in self?.persistMetadata() }
             coordinator.notesChanged = { [weak self] in
                 self?.refreshList()
-                Task { [weak self] in
-                    let edits = await store.retainedRecovery().edits
-                    guard let self, self.store === store else { return }
-                    recovery.retainedEdits = edits
-                }
+                self?.refreshRetainedText()
             }
             let selection: FolderSelection
             if let initialSelection {
@@ -363,6 +359,18 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         metadataDelivery?.submit(.collection(value))
     }
     @objc private func displaysChanged() { windows?.displaysChanged() }
+    private func refreshRetainedText() {
+        guard let store else { return }
+        Task { [weak self] in
+            let edits = await store.retainedRecovery().edits
+            guard let self, self.store === store else { return }
+            recovery.retainedEdits = edits
+        }
+    }
+    /// The note may have saved, detached, or moved to recovery the journal that the list still holds.
+    private func refreshRetainedText(of id: NoteID) {
+        if recovery.retainedEdits.contains(where: { $0.noteID == id && $0.custody != .detached }) { refreshRetainedText() }
+    }
     private func receive(_ event: NoteEvent) {
         switch event {
         case let .saveStatus(id, token, status):
@@ -373,12 +381,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             folderState.apply(event)
             windows?.acceptFileObservation(note)
             windows?.windows[note.id]?.editor.adoptSaved(note)
+            refreshRetainedText(of: note.id)
             refreshList()
         case let .rebound(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
             windows?.acceptFileObservation(note)
             windows?.windows[note.id]?.editor.applyRebinding(note)
+            refreshRetainedText()
             refreshList()
         case let .discovered(note), let .changed(note):
             guard note.collectionToken == folder?.collectionToken else { return }
@@ -386,17 +396,20 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             defaultFolderCheckStale = true
             windows?.acceptFileObservation(note)
             windows?.windows[note.id]?.editor.applyExternal(note)
+            refreshRetainedText(of: note.id)
             refreshList()
         case let .removed(id, token):
             guard token == folder?.collectionToken else { return }
             folderState.apply(event)
             defaultFolderCheckStale = true
             windows?.noteRemoved(id)
+            refreshRetainedText()
             refreshList()
         case .notice:
             // The store holds the notice before it emits. Re-read its list rather than keep a copy.
             // Before the first load ends, the note view is empty and every notice looks stale. The load projects them.
             guard folder != nil, let store else { return }
+            refreshRetainedText()
             Task { [weak self] in
                 while let self, self.store === store {
                     let generation = recovery.projectionGeneration
@@ -812,8 +825,11 @@ extension AppCoordinator: NoteListDelegate {
     }
     func trash(_ note: NoteSnapshot) {
         guard actionsAllowed(), notes[note.id]?.availability == .available else { return }
-        windows?.open(note)
-        (windows?.windows[note.id]?.window as? GroupWindow)?.deleteRequested?()
+        Task {
+            // The note or the app state can change during the wait.
+            guard await windows?.openCurrent(note) == true, actionsAllowed(), notes[note.id]?.availability == .available else { return }
+            (windows?.windows[note.id]?.window as? GroupWindow)?.deleteRequested?()
+        }
     }
     func trashBatch(_ notes: [NoteSnapshot]) {
         guard actionsAllowed(), let window = list.window, window.attachedSheet == nil else { return }

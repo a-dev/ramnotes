@@ -14,8 +14,13 @@ extension NoteStore {
             try validate(edit.collectionToken)
             try validateLocation(edit)
             guard let note = knownNote(edit.id) else { throw NoteOperationError.unavailable }
-            guard edit.revision > (session.completions[edit.id]?.revision ?? EditRevision(rawValue: 0)),
-                  edit.revision >= (pending[edit.id]?.revision ?? EditRevision(rawValue: 0)) else {
+            let completed = session.completions[edit.id]?.revision ?? EditRevision(rawValue: 0)
+            // Editors number their text above ours. Below or at our revision, other text is not in the store.
+            // Never report it as saved, and never let it replace a pending draft.
+            guard edit.revision > max(completed, pending[edit.id]?.revision ?? completed) || holds(edit) else {
+                return .failed(edit.revision, .conflict, journaled: false)
+            }
+            guard edit.revision > completed else {
                 return statuses[edit.id] ?? .saved(session.completions[edit.id]?.revision ?? edit.revision)
             }
             pending[edit.id] = edit
@@ -28,6 +33,14 @@ extension NoteStore {
             schedule(edit, delay: timing.saveDebounce)
         } catch { return .failed(edit.revision, NoteFailureMapping.operationError(error), journaled: false) }
         return statuses[edit.id]!
+    }
+
+    /// The store has exactly this text at this revision: as the pending edit, or as the finished one.
+    func holds(_ edit: EditSnapshot) -> Bool {
+        if let pending = pending[edit.id], pending.revision == edit.revision { return pending.text == edit.text }
+        let completed = session.completions[edit.id]
+        guard edit.revision == completed?.revision ?? EditRevision(rawValue: 0) else { return false }
+        return completed?.text == edit.text || knownNote(edit.id)?.text == edit.text
     }
 
     func journal(for edit: EditSnapshot, url: URL, verifiedRelocation: Bool = false) -> RecoveryRecord {
@@ -484,7 +497,8 @@ extension NoteStore: EditorNotes, NoteNotifications, RecoveryNotes {
             text: retained?.text ?? journal?.text ?? note.text)
     }
     func exportText(_ id: NoteID, text: String, to url: URL) async throws {
-        if pending[id] != nil { try export(id, to: url) }
+        // Releases the pending edit only if the exported text is that edit.
+        if pending[id]?.text == text { try export(id, to: url) }
         else {
             let data = Data(text.utf8)
             try await Task.detached {

@@ -7,8 +7,8 @@ typealias StorageFault = @Sendable (StorageStage) throws -> Void
 /// NoteStore calls this synchronously, so a journal and its save never interleave.
 ///
 /// `<noteID>.json` is the note's active slot: unsaved text that replay may write back.
-/// `Retained/<record ID>.json` holds detached text. Replay ignores it, and only an explicit
-/// removal by the user deletes it.
+/// `Retained/<record ID>.json` holds detached text. Replay ignores it, and only the user's Discard
+/// deletes it.
 struct RecoveryStore: Sendable {
     let root: URL
     let fault: StorageFault
@@ -130,26 +130,36 @@ struct RecoveryStore: Sendable {
         try removeActive(id)
     }
 
-    /// Deletes the active and every retained journal of the note. Only for text the user discards.
+    /// Deletes the draft in the note's active slot. Only for text the user discards.
     func forget(_ id: NoteID) throws {
         try forget([id]).first.map { throw $0.value }
     }
 
-    /// Deletes the active and retained journals of each note, reading the journals once.
-    /// Returns the failure of each note whose files could not be removed; the others are still cleaned.
+    /// Deletes the draft in the active slot of each note and keeps detached text.
+    /// Returns the failure of each note whose slot could not be emptied; the others are still cleaned.
     @discardableResult
     func forget(_ ids: Set<NoteID>) throws -> [NoteID: Error] {
-        let retained = root.appendingPathComponent("Retained", isDirectory: true)
         var failures: [NoteID: Error] = [:]
-        for record in load().records where ids.contains(record.noteID) && failures[record.noteID] == nil {
-            for file in [url(record.noteID), retained.appendingPathComponent(record.id.uuidString + ".json")]
-            where FileManager.default.fileExists(atPath: file.path) {
-                do { try FileManager.default.removeItem(at: file) } catch { failures[record.noteID] = error; break }
-            }
+        for id in ids {
+            // A damaged slot stays for review.
+            guard let record = active(id) else { continue }
+            do {
+                if record.trackingRemoved { try retain(record) }
+                try FileManager.default.removeItem(at: url(id))
+            } catch { failures[id] = error }
         }
         try StorageFiles.syncDirectory(root)
-        if FileManager.default.fileExists(atPath: retained.path) { try StorageFiles.syncDirectory(retained) }
         return failures
+    }
+
+    /// Deletes the copies of one record that hold `text`, which the user saw and discards.
+    /// The active and the detached copy can differ. The other text stays.
+    func discard(_ id: UUID, of noteID: NoteID, text: String) throws {
+        if let record = active(noteID), record.id == id, record.text == text { try removeActive(noteID) }
+        let copy = retainedURL(id)
+        guard let data = try? Data(contentsOf: copy), (try? Self.decode(data))?.text == text else { return }
+        try FileManager.default.removeItem(at: copy)
+        try StorageFiles.syncDirectory(copy.deletingLastPathComponent())
     }
 
     /// Version-two wire format: three header lines, then the raw UTF-8 note text.
@@ -222,7 +232,7 @@ extension RecoveryRecord {
     /// Revisions restart in each session, so they compare only within one session or one record.
     func supersedes(_ other: RecoveryRecord) -> Bool {
         !other.trackingRemoved && (other.id == id || other.collectionToken == collectionToken)
-            && other.editRevision <= editRevision
+            && (other.editRevision < editRevision || other.editRevision == editRevision && other.text == text)
     }
 }
 
@@ -270,5 +280,10 @@ struct JournalWriter: Sendable {
     mutating func forget(_ id: NoteID) throws {
         written[id] = nil
         try store.forget(id)
+    }
+
+    mutating func discard(_ id: UUID, of noteID: NoteID, text: String) throws {
+        written[noteID] = nil
+        try store.discard(id, of: noteID, text: text)
     }
 }

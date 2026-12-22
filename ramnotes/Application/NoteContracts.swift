@@ -45,6 +45,11 @@ struct EditSnapshot: Sendable {
     let baseRevision: FileRevision?
     let text: String
     var locationRevision = LocationRevision()
+
+    /// This text continues `note`: same binding, and later than what the store saved or moved to recovery.
+    func continues(_ note: NoteSnapshot) -> Bool {
+        locationRevision == note.locationRevision && revision > note.editRevision
+    }
 }
 
 enum NoteOperationError: Error, Equatable, Sendable {

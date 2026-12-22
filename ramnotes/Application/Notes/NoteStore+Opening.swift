@@ -136,8 +136,18 @@ extension NoteStore {
         preservedBuffers.merging(pending) { _, pending in pending }.filter { $0.value.collectionToken == collectionToken }
     }
 
+    /// Unsaved text that a new editor continues: every pending edit, and an exported buffer only if `known`
+    /// still holds it, because Export releases the note.
+    func restorableEdits(known: Set<NoteID>) -> [NoteID: EditSnapshot] {
+        retainedEdits().filter { pending[$0.key] != nil || known.contains($0.key) }
+    }
+
     func retainedRecovery() -> (edits: [RetainedEditSummary], diagnostics: [String]) {
         let loaded = recovery.load()
-        return (loaded.records.map(RetainedEditSummary.init), loaded.diagnostics)
+        return (loaded.records.map { record in
+            var edit = RetainedEditSummary(record)
+            if edit.custody == .waiting, session.journalRecords[record.noteID]?.id == record.id { edit.custody = .live }
+            return edit
+        }, loaded.diagnostics)
     }
 }

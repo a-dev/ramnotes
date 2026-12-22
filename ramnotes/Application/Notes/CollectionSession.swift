@@ -10,12 +10,14 @@ struct CollectionSession {
     var ownBases: [NoteID: Set<String>] = [:]
     struct Completion {
         let revision: EditRevision
+        /// The text of the edit. The file can hold it with other line endings.
+        let text: String
         let result: SaveResult
     }
     private(set) var completions: [NoteID: Completion] = [:]
 
-    mutating func complete(_ id: NoteID, revision: EditRevision, result: SaveResult) {
-        completions[id] = Completion(revision: revision, result: result)
+    mutating func complete(_ edit: EditSnapshot, result: SaveResult) {
+        completions[edit.id] = Completion(revision: edit.revision, text: edit.text, result: result)
     }
     /// Our bytes for `edit` are in the file. A later edit from the same base is then our own
     /// advance, even if the save failed after the write.

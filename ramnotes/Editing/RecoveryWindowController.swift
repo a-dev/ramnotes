@@ -7,6 +7,9 @@ final class RecoveryWindowController: NSWindowController {
     let textView = PlainTextView()
     let status = NSTextField(wrappingLabelWithString: "")
     let exportButton = NSButton(title: String(localized: "Export", comment: "Button that exports recovered text to a new file"), target: nil, action: nil)
+    let discardButton = NSButton(title: String(localized: "Discard…", comment: "Button that deletes preserved text after a confirmation"), target: nil, action: nil)
+    /// Deletes the shown text for good. The owner closes the window.
+    var discard: ((RetainedEditSummary) async throws -> Void)? { didSet { updateDiscardButton() } }
 
     private var record: RetainedEditSummary
     private let exporter: (any RecoveryTextExporting)?
@@ -64,12 +67,18 @@ final class RecoveryWindowController: NSWindowController {
         exportButton.setAccessibilityLabel(String(localized: "Export", comment: "Button that exports recovered text to a new file"))
         exportButton.bezelColor = .controlAccentColor
         exportButton.keyEquivalent = "\r"
+        discardButton.target = self
+        discardButton.action = #selector(confirmDiscard)
+        discardButton.hasDestructiveAction = true
+        updateDiscardButton()
         status.setAccessibilityLabel(String(localized: "Recovery status", comment: "Accessibility label of the recovery viewer status text"))
         status.stringValue = statusText()
 
-        // Text fills the window. The footer holds Export on the leading side and, 12 pt
-        // below it, the explanation.
-        let footer = NSStackView(views: [exportButton, status])
+        // Text fills the window. The footer holds the buttons on the leading side and, 12 pt
+        // below them, the explanation.
+        let actions = NSStackView(views: [exportButton, discardButton])
+        actions.spacing = 8
+        let footer = NSStackView(views: [actions, status])
         footer.orientation = .vertical
         footer.alignment = .leading
         footer.spacing = 12
@@ -109,6 +118,40 @@ final class RecoveryWindowController: NSWindowController {
             applyTypography()
         }
         status.stringValue = statusText()
+        updateDiscardButton()
+    }
+
+    /// The note of a live draft saves or discards it.
+    private func updateDiscardButton() { discardButton.isHidden = discard == nil || record.custody == .live }
+
+    /// Asks before unsaved text is deleted. Used for one record and for Remove from List.
+    static func discardAlert(confirm: String = String(localized: "Discard", comment: "Destructive button that confirms deleting preserved text")) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Discard preserved text?", comment: "Title of the confirmation before preserved text is deleted")
+        alert.informativeText = String(localized: "Text that was never saved to a file will be lost. To keep it, use Export or Save a Copy first.", comment: "Message of the confirmation before preserved text is deleted. Export and Save a Copy must match the translated buttons")
+        alert.addButton(withTitle: String(localized: "Cancel", comment: "Button that dismisses a dialog without acting"))
+        alert.addButton(withTitle: confirm).hasDestructiveAction = true
+        return alert
+    }
+
+    @objc private func confirmDiscard() {
+        guard let window, window.attachedSheet == nil else { return }
+        // Ask about the text that the window shows now.
+        let shown = record
+        Self.discardAlert().beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            Task { await self?.discardText(shown) }
+        }
+    }
+
+    func discardText(_ shown: RetainedEditSummary) async {
+        do { try await discard?(shown) }
+        catch {
+            exportMessage = error.localizedDescription
+            status.stringValue = statusText()
+            announcements.update(exportMessage, for: "export")
+        }
     }
 
     func apply(_ settings: AppSettings) {

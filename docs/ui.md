@@ -34,9 +34,9 @@ Command-click opens a detected link. Open Link and Option-Command-Return also wo
 
 After an external change, the footer shows the modification time. VoiceOver reads the full date and time. To resume typing, click the editor, press Tab until the text has focus, or move the VoiceOver keyboard focus to it. Find also works before that. If the change arrives during composition or Writing Tools, the footer waits until they end. See [Editing and saving](SPEC.md#editing-and-saving) for recovery behavior.
 
-When saving fails, the warning shows the actions available for that note. Export writes the displayed text to a file you choose. Restore File Access requires the original file. Locate File lets you select a new binding. Open Original and Open Recovery navigate between related notes. Close Without Saving asks before it discards the pending text and journal.
+When saving fails, the warning shows the actions available for that note. Export writes the displayed text to a file you choose. Restore File Access requires the original file. Locate File lets you select a new binding. Open Original and Open Recovery navigate between related notes. Close Without Saving asks before it discards the text of the window and its journal.
 
-Recovery windows show selectable, read-only text with an Export button. Open Preserved Text loads the newest preserved text, also into a window that is already open. Warnings wrap at narrow widths. VoiceOver waits for a pause in typing before announcing a warning.
+Recovery windows show selectable, read-only text with an Export button. Discard… deletes the text after a confirmation. It is hidden while the note itself can still save or discard the text. Open Preserved Text loads the newest preserved text, also into a window that is already open. Warnings wrap at narrow widths. VoiceOver waits for a pause in typing before announcing a warning.
 
 ## Note list
 
@@ -44,9 +44,9 @@ Search and sort controls stay above the rows. Sort by update time, file creation
 
 Arrow keys select rows. Command-click toggles a row. Shift-click or Shift-arrow extends a range. Return opens available notes in list order and focuses the last one. Right-click opens actions for that row. Shift-F10 opens actions for the selection.
 
-A row with a file problem shows its warning and an Actions button. Use Open Preserved Text or Save a Copy for retained text. Save a Copy is dimmed when the note has no preserved text and no window. Remove from List applies to the unavailable notes in a selection. A missing default folder directs you to Settings.
+A row with a file problem shows its warning and an Actions button. Use Open Preserved Text or Save a Copy for retained text. Save a Copy is dimmed when the note has no preserved text and no window. Remove from List applies to the unavailable notes in a selection. It asks first if it would delete unsaved text. A missing default folder directs you to Settings.
 
-The footer shows counts, shortcut status, and results that concern the collection. Individual file problems appear on their rows. Hiding or reopening the list clears temporary action results.
+The footer shows counts, shortcut status, and results that concern the collection. Individual file problems appear on their rows. The footer also lists each preserved text that no longer belongs to a note, for example after Locate File selects a different file or Trash is emptied. Click the line to open the text. Hiding or reopening the list clears temporary action results.
 
 ### File panels and Finder
 

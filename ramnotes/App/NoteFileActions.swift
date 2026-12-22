@@ -40,6 +40,16 @@ final class NoteFileActions {
         self.discovery = discovery
     }
 
+    /// Asks before removal deletes text that no file holds.
+    var confirmRemoval: () -> Bool = {
+        RecoveryWindowController.discardAlert(confirm: String(localized: "Remove from List", comment: "Note row context menu item that removes an unavailable note from the list without deleting files"))
+            .runModal() == .alertSecondButtonReturn
+    }
+    private func mayRemove(_ notes: [NoteSnapshot], in store: NoteStore) async -> Bool {
+        for note in notes where await store.removalDeletesText(note.id) { return confirmRemoval() }
+        return true
+    }
+
     private(set) var locationController: NoteLocationController?
     private var locationNoteID: NoteID?
     private var unavailableActions: Set<NoteID> = []
@@ -175,6 +185,7 @@ final class NoteFileActions {
         guard !blocked, let store, unavailableActions.insert(note.id).inserted else { return }
         Task {
             defer { unavailableActions.remove(note.id) }
+            guard await mayRemove([note], in: store), !blocked else { return }
             do {
                 guard let locations else { throw NoteOperationError.unavailable }
                 try await locations.removeTracking(note, editor: windows?.windows[note.id]?.editor)
@@ -193,6 +204,7 @@ final class NoteFileActions {
         guard !claimed.isEmpty else { return }
         Task {
             defer { claimed.forEach { unavailableActions.remove($0.id) } }
+            guard await mayRemove(claimed, in: store), !blocked else { return }
             var failures: [String] = []
             for note in claimed {
                 do {

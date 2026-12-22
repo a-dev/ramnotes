@@ -48,7 +48,7 @@ Drop files from Finder or choose File > Add Existing Files to register originals
 | Save a Copy | Verifies a separate file and registers it as a new note. An exact copy of the pending text allows the original window to close. |
 | Restore File Access | Requires the original file identity. |
 | Locate File | Binds the note to the selected file. A different identity keeps old retained text separate. |
-| Remove from List | Forgets an unavailable note and its retained text. The file stays on disk. Save a Copy first to keep unsaved text. |
+| Remove from List | Forgets an unavailable note and its unsaved draft, after a confirmation if there is a draft. The file stays on disk. Save a Copy first to keep the draft. Text of an earlier file or of a trashed note stays in the note list footer until you discard it. |
 
 Removal rechecks a missing original. If the file has returned, the note stays registered. For a note with an interrupted move, removal first tries to finish the move. If that finds the file, the note stays. If Move To can still finish the move, choose it first.
 
