@@ -565,6 +565,20 @@ final class EditorTests: XCTestCase {
             "[wiki](https://example.com/a_%28b%29) menu file")
     }
 
+    func testPasteShowsTheRealAddressBehindWordsThatLookLikeAnotherAddress() throws {
+        XCTAssertEqual(try pasted(html: #"<a href="https://evil.example/a">https://bank.example</a>"#, plain: "https://bank.example"),
+                       "[https://bank.example](https://evil.example/a)")
+    }
+
+    func testPastedLinkWordsCannotAddAnotherDestination() throws {
+        let text = try pasted(html: #"<a href="https://example.com/a">x](https://evil.example) [y</a>"#,
+                              plain: "x](https://evil.example) [y")
+        // Each unescaped "](" starts a Markdown destination.
+        let destinations = text.matches(of: /(?:^|[^\\])\]\(/).count
+        XCTExpectFailure("PastedLinks does not escape brackets in the link words. See S3 in docs/security-review.md.")
+        XCTAssertEqual(destinations, 1, text)
+    }
+
     func testPasteLinksTheFirstLineOfALinkedBlock() throws {
         XCTAssertEqual(try pasted(
             html: #"<a href="https://example.com/a"><h3>Title</h3><p>Summary</p></a>"#, plain: "Title\nSummary"),

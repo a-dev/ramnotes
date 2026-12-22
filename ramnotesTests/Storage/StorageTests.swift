@@ -368,6 +368,28 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(Set(notes.map { $0.fileURL.lastPathComponent }), ["Readme.md", "Target.txt"])
     }
 
+    func testDiscoverSkipsEntriesThatAreNotRegularFilesAndReportsUnreadableNotes() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        try Data("good".utf8).write(to: folder.appendingPathComponent("Good.md"))
+        try Data([0xff, 0xfe, 0x00]).write(to: folder.appendingPathComponent("Binary.md"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Folder.md"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("Dangling.md"),
+            withDestinationURL: folder.appendingPathComponent("Missing"))
+        // A read of a FIFO without a writer never returns.
+        XCTAssertEqual(mkfifo(folder.appendingPathComponent("Pipe.md").path, 0o600), 0)
+
+        let candidates = try FolderScanner.candidates(in: folder) {}
+        XCTAssertEqual(Set(candidates.map(\.url.lastPathComponent)), ["Good.md", "Binary.md"])
+
+        let notes = try await store.discover(in: folder, collectionToken: CollectionToken())
+        XCTAssertEqual(notes.first { $0.fileURL.lastPathComponent == "Good.md" }?.text, "good")
+        let binary = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == "Binary.md" })
+        XCTAssertNotEqual(binary.availability, .available)
+        XCTAssertEqual(binary.text, "")
+    }
+
     func testCreateRetriesOccupiedShortNameWithoutOverwriting() async throws {
         let fixture = try TestFixture()
         let entropy = FilenameEntropySequence()
