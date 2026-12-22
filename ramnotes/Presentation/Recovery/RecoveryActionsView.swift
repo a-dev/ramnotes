@@ -1,6 +1,6 @@
 import AppKit
 
-/// Lays out recovery buttons left to right and wraps them into rows that fit the width,
+/// Lays out recovery buttons from the leading edge and wraps them into rows that fit the width,
 /// so every action stays visible as a button even in a narrow window.
 /// Call `actionsChanged()` after showing or hiding a button.
 @MainActor
@@ -29,9 +29,14 @@ final class RecoveryActionsView: NSView {
     }
     override func layout() {
         super.layout()
-        for (view, frame) in frames(width: bounds.width).frames { view.frame = frame }
+        let mirrored = userInterfaceLayoutDirection == .rightToLeft
+        for (view, frame) in frames(width: bounds.width).frames {
+            var frame = frame
+            if mirrored { frame.origin.x = bounds.width - frame.maxX }
+            view.frame = frame
+        }
     }
-    /// Row layout of the visible buttons. A zero width (before the first layout) keeps one row.
+    /// Row layout of the visible buttons, measured from the leading edge. A zero width (before the first layout) keeps one row.
     private func frames(width: CGFloat) -> (frames: [(NSView, NSRect)], height: CGFloat) {
         var result: [(NSView, NSRect)] = []
         var origin = NSPoint.zero

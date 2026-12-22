@@ -93,7 +93,10 @@ final class RecoveryBannerView: NSStackView {
     }
     var dismissVisible: Bool {
         get { !dismissButton.isHidden }
-        set { dismissButton.isHidden = !newValue }
+        set {
+            dismissButton.isHidden = !newValue
+            actions.actionsChanged()
+        }
     }
     func setAction(_ action: RecoveryBannerAction, visible: Bool) {
         actionButtons[action.rawValue]?.isHidden = !visible

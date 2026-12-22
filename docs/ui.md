@@ -40,11 +40,11 @@ Recovery windows show selectable, read-only text with an Export button. Open Pre
 
 ## Note list
 
-Search and sort controls stay above the rows. Sort by update time, file creation time, or title in either direction. Unknown creation dates sort as oldest. An unsaved edit uses its edit time. Each row shows a preview or search match, location, date, and any tint.
+Search and sort controls stay above the rows. Sort by update time, file creation time, or title in either direction. Notes without text come first from A to Z, and last from Z to A. Unknown creation dates sort as oldest. An unsaved edit uses its edit time. Each row shows a preview or search match, location, date, and any tint.
 
 Arrow keys select rows. Command-click toggles a row. Shift-click or Shift-arrow extends a range. Return opens available notes in list order and focuses the last one. Right-click opens actions for that row. Shift-F10 opens actions for the selection.
 
-A row with a file problem shows its warning and an Actions button. Use Open Preserved Text or Save a Copy for retained text. Remove from List applies to the unavailable notes in a selection. A missing default folder directs you to Settings.
+A row with a file problem shows its warning and an Actions button. Use Open Preserved Text or Save a Copy for retained text. Save a Copy is dimmed when the note has no preserved text and no window. Remove from List applies to the unavailable notes in a selection. A missing default folder directs you to Settings.
 
 The footer shows counts, shortcut status, and results that concern the collection. Individual file problems appear on their rows. Hiding or reopening the list clears temporary action results.
 
@@ -68,4 +68,4 @@ Quit sits below the sidebar. Tab moves from the selected category to its control
 
 ## Right-to-left and writing direction
 
-Arabic mirrors window controls, list rows, and directional icons. Paths and filenames keep their character order inside translated sentences. The editor follows the note's writing direction independently of the interface language. Numeric settings accept local digits and ASCII digits.
+Arabic mirrors window controls, list rows, and directional icons. Paths and filenames keep their character order inside translated sentences. The editor follows the note's writing direction independently of the interface language. Numeric settings accept local digits and ASCII digits. Recovery buttons, the hidden-icons warning, and note locations start at the right edge in Arabic.

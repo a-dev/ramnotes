@@ -42,10 +42,13 @@ actor SearchIndex {
             guard tokens.allSatisfy({ token in
                 entry.filename.range(of: token) != nil || entry.body.range(of: token) != nil
             }) else { return nil }
-            let firstMatch = rawTokens.compactMap { body.range(of: $0, options: .caseInsensitive) }.min { $0.lowerBound < $1.lowerBound }
+            // The literal search also finds a letter that carries a combining mark, as the match above does.
+            let firstMatch = rawTokens.compactMap {
+                body.range(of: $0, options: .caseInsensitive) ?? body.range(of: $0, options: [.caseInsensitive, .literal])
+            }.min { $0.lowerBound < $1.lowerBound }
             let start = firstMatch.map { body.index($0.lowerBound, offsetBy: -40, limitedBy: body.startIndex) ?? body.startIndex } ?? body.startIndex
             let excerpt: SearchExcerpt = note.availability == .available
-                ? .text(String(body[start...].prefix(160)).replacingOccurrences(of: "\n", with: " "))
+                ? .text(String(body[start...].prefix(160).map { $0.isNewline ? " " : $0 }))
                 : .unavailable(note.availability)
             return (note, SearchMatch(offset: offset, id: note.id, excerpt: excerpt, preview: entry.preview))
         }.sorted {
@@ -57,12 +60,22 @@ actor SearchIndex {
                 let rhs = (sort == .updated ? r.updatedAt : r.createdAt) ?? .distantPast
                 comparison = lhs.compare(rhs)
             case .alphabetical:
-                comparison = $0.1.preview.localizedStandardCompare($1.1.preview)
+                let titles = sortTitle($0.1).localizedStandardCompare(sortTitle($1.1))
+                comparison = titles == .orderedSame ? Self.compare(name($0.1), name($1.1)) : titles
             }
             if comparison != .orderedSame { return ascending ? comparison == .orderedAscending : comparison == .orderedDescending }
-            let a = entries[$0.1.id]?.lastPathComponent ?? ""
-            let b = entries[$1.1.id]?.lastPathComponent ?? ""
+            let a = name($0.1), b = name($1.1)
             return a == b ? $0.1.id.rawValue.uuidString < $1.1.id.rawValue.uuidString : a < b
         }.map(\.1)
+    }
+    private func name(_ match: SearchMatch) -> String { entries[match.id]?.lastPathComponent ?? "" }
+    private static func compare(_ a: String, _ b: String) -> ComparisonResult {
+        a == b ? .orderedSame : a < b ? .orderedAscending : .orderedDescending
+    }
+    /// An empty note has no title. Its localized placeholder must not place it among the titles.
+    private func sortTitle(_ match: SearchMatch) -> String {
+        guard match.preview == NoteText.emptyPreview,
+              entries[match.id]?.source.allSatisfy(\.isWhitespace) == true else { return match.preview }
+        return ""
     }
 }

@@ -721,7 +721,14 @@ final class WindowTests: XCTestCase {
         for title in ["Open", "Show in Finder", "Move to Trash…"] {
             XCTAssertFalse(try XCTUnwrap(missing.items.first { $0.title == title }).isEnabled)
         }
-        XCTAssertTrue(try XCTUnwrap(missing.items.first { $0.title == "Save a Copy…" }).isEnabled)
+        // Save a Copy needs text: preserved text, or a note window that still holds it.
+        func saveCopyEnabled() throws -> Bool { try XCTUnwrap(list.menu(forRow: 0)?.items.first { $0.title == "Save a Copy…" }).isEnabled }
+        XCTAssertFalse(try saveCopyEnabled())
+        list.testDelegate.onHasPreservedText = { _ in true }
+        XCTAssertTrue(try saveCopyEnabled())
+        list.testDelegate.onHasPreservedText = { _ in false }
+        list.testDelegate.onHasEditor = { _ in true }
+        XCTAssertTrue(try saveCopyEnabled())
         XCTAssertEqual(missing.items.last?.title, "Remove from List")
         var located = false
         list.testDelegate.onLocate = { _ in located = true }
@@ -1847,6 +1854,7 @@ final class TestListDelegate: NoteListDelegate {
     var onMoveTo: (NoteSnapshot) -> Void = { _ in }
     var onSaveCopy: (NoteSnapshot) -> Void = { _ in }
     var onHasPreservedText: (NoteID) -> Bool = { _ in false }
+    var onHasEditor: (NoteID) -> Bool = { _ in false }
     var onNoteIssue: (NoteID) -> String? = { _ in nil }
     var onOpenPreservedText: (NoteSnapshot) -> Void = { _ in }
     var onShowInFinder: (NoteSnapshot) -> Void = { _ in }
@@ -1871,6 +1879,7 @@ final class TestListDelegate: NoteListDelegate {
     func moveTo(_ note: NoteSnapshot) { onMoveTo(note) }
     func saveCopy(_ note: NoteSnapshot) { onSaveCopy(note) }
     func hasPreservedText(_ id: NoteID) -> Bool { onHasPreservedText(id) }
+    func hasEditor(_ id: NoteID) -> Bool { onHasEditor(id) }
     func noteIssue(_ id: NoteID) -> String? { onNoteIssue(id) }
     func openPreservedText(_ note: NoteSnapshot) { onOpenPreservedText(note) }
     func showInFinder(_ note: NoteSnapshot) { onShowInFinder(note) }

@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 final class NoteListTableView: NSTableView {
     var handleCommand: ((Selector) -> Bool)?
     var rowMenu: ((Int) -> NSMenu?)?
+    var accessibilityActions: (() -> [NSAccessibilityCustomAction])?
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { accessibilityActions?() }
     var isDropTarget = false { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -50,9 +52,11 @@ final class NoteListTableView: NSTableView {
             return
         }
         let command: Selector?
+        // Control-N and Control-P arrive as control characters on the keys that type N and P
+        // in the current layout.
         switch (event.keyCode, modifiers) {
-        case (45, .control): command = #selector(NSResponder.moveDown(_:))
-        case (35, .control): command = #selector(NSResponder.moveUp(_:))
+        case _ where modifiers == .control && event.characters == "\u{0E}": command = #selector(NSResponder.moveDown(_:))
+        case _ where modifiers == .control && event.characters == "\u{10}": command = #selector(NSResponder.moveUp(_:))
         case (36, []), (76, []): command = #selector(NSResponder.insertNewline(_:))
         default: command = nil
         }

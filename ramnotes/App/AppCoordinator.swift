@@ -799,6 +799,7 @@ extension AppCoordinator: NoteListDelegate {
     func moveTo(_ note: NoteSnapshot) { fileActions.moveNote(note) }
     func saveCopy(_ note: NoteSnapshot) { fileActions.saveCopy(note) }
     func hasPreservedText(_ id: NoteID) -> Bool { recovery.retainedEdit(for: id) != nil }
+    func hasEditor(_ id: NoteID) -> Bool { windows?.windows[id] != nil }
     func noteIssue(_ id: NoteID) -> String? { recovery.cardIssue(for: id) }
     func openPreservedText(_ note: NoteSnapshot) {
         guard let record = recovery.retainedEdit(for: note.id) else { return }

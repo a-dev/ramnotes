@@ -174,6 +174,159 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    private func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants(of: $0) } }
+
+    /// The Appearance page with its fields and steppers: font size first, then line spacing.
+    private func typographyPage(_ settings: AppSettings = AppSettings(), locale: String = "en_US") throws
+        -> (page: EditorSettingsPage, fields: [NSTextField], steppers: [NSStepper], popups: [NSPopUpButton]) {
+        let page = EditorSettingsPage(settings: settings, layout: SettingsPageLayout(), locale: Locale(identifier: locale))
+        let views = descendants(of: try XCTUnwrap((page.view as? NSScrollView)?.documentView))
+        return (page, views.compactMap { $0 as? NSTextField }.filter(\.isEditable),
+                views.compactMap { $0 as? NSStepper }, views.compactMap { $0 as? NSPopUpButton })
+    }
+
+    private func click(_ stepper: NSStepper, by step: Double) {
+        stepper.doubleValue += step
+        _ = stepper.sendAction(stepper.action, to: stepper.target)
+    }
+
+    private func type(_ text: String, in field: NSTextField) {
+        field.stringValue = text
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+
+    func testSteppersKeepTheirValueWithArabicDigits() throws {
+        let typography = try typographyPage(locale: "ar_EG")
+        XCTAssertEqual(typography.fields.map(\.stringValue), ["١٨", "٢٧"])
+        XCTAssertEqual(typography.steppers.map(\.doubleValue), [18, 27])
+        var edit: EditorTypographyEdit?
+        typography.page.typographyChanged = { edit = $0 }
+        click(typography.steppers[0], by: 1)
+        XCTAssertEqual(edit?.fontSize, 19)
+        XCTAssertEqual(edit?.lineHeight, 27)
+    }
+
+    func testStoredFractionIsDisplayedAndSavedUnrounded() throws {
+        var settings = AppSettings()
+        settings.fontSize = 18.5
+        settings.lineHeight = 27.25
+        for (locale, shown) in [("en_US", ["18.5", "27.25"]), ("de_DE", ["18,5", "27,25"])] {
+            let typography = try typographyPage(settings, locale: locale)
+            XCTAssertEqual(typography.fields.map(\.stringValue), shown)
+            XCTAssertEqual(typography.steppers.map(\.doubleValue), [18.5, 27.25])
+            var edit: EditorTypographyEdit?
+            typography.page.typographyChanged = { edit = $0 }
+            typography.page.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+            XCTAssertEqual(edit?.fontSize, 18.5)
+            XCTAssertEqual(edit?.lineHeight, 27.25)
+        }
+    }
+
+    func testStepperStepsFromTheTypedValue() throws {
+        var settings = AppSettings()
+        settings.lineHeight = 100
+        let typography = try typographyPage(settings)
+        XCTAssertEqual(typography.steppers.map(\.doubleValue), [18, 100])
+        var edit: EditorTypographyEdit?
+        typography.page.typographyChanged = { edit = $0 }
+        type("30", in: typography.fields[0])
+        click(typography.steppers[0], by: 1)
+        XCTAssertEqual(edit?.fontSize, 31)
+        type("120", in: typography.fields[1])
+        click(typography.steppers[1], by: -1)
+        XCTAssertEqual(edit?.lineHeight, 119)
+    }
+
+    func testInvalidSizeKeepsWeightListWithFamilyAndShowClearsError() throws {
+        let family = try XCTUnwrap(NSFontManager.shared.availableFontFamilies.first {
+            EditorTypography.weights(for: $0) != EditorTypography.weights(for: "System")
+        })
+        let typography = try typographyPage()
+        let popup = try XCTUnwrap(typography.popups.first { $0.rawItem("System") != nil })
+        let weight = try XCTUnwrap(typography.popups.first { $0.rawItem("System") == nil && $0.rawItem("Regular") != nil })
+        typography.fields[0].stringValue = "1"
+        popup.selectRawValue(family)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        XCTAssertFalse(typography.page.error.isHidden)
+        XCTAssertEqual(weight.itemArray.map { $0.representedObject as? String }, EditorTypography.weights(for: family))
+        typography.page.show(AppSettings())
+        XCTAssertTrue(typography.page.error.isHidden)
+        XCTAssertEqual(typography.fields[0].stringValue, "18")
+    }
+
+    func testHiddenIconsWarningMirrorsInRightToLeft() throws {
+        let checkbox = NSButton(checkboxWithTitle: "Show icon in menu bar", target: nil, action: nil)
+        checkbox.userInterfaceLayoutDirection = .rightToLeft
+        let warning = GeneralSettingsPage.warning(alignedWith: checkbox)
+        warning.isHidden = false
+        warning.userInterfaceLayoutDirection = .rightToLeft
+        warning.frame = NSRect(x: 0, y: 0, width: 400, height: 60)
+        warning.layoutSubtreeIfNeeded()
+        let cell = try XCTUnwrap(checkbox.cell)
+        let bounds = NSRect(origin: .zero, size: cell.cellSize)
+        let icon = try XCTUnwrap(warning.subviews.first { $0 is NSImageView })
+        let text = try XCTUnwrap(warning.subviews.first { $0 is NSTextField })
+        // Both rows start at the same trailing edge, so compare distances from the right.
+        XCTAssertEqual(400 - icon.frame.midX, bounds.width - cell.imageRect(forBounds: bounds).midX, accuracy: 1)
+        XCTAssertEqual(400 - text.frame.maxX, bounds.width - cell.titleRect(forBounds: bounds).maxX, accuracy: 3)
+        XCTAssertLessThanOrEqual(text.frame.maxX, icon.frame.minX + 1)
+    }
+
+    func testSettingsRowsShownLaterTakeTheSectionWidth() throws {
+        let controller = SettingsController(settings: AppSettings())
+        defer { controller.close() }
+        controller.showWindow(nil)
+        controller.showMissingDefaultFolder(true)
+        try XCTUnwrap(controller.window?.contentView).layoutSubtreeIfNeeded()
+        let status = controller.missingFolderStatus
+        XCTAssertEqual(status.frame.width, try XCTUnwrap(status.superview).bounds.width - 32, accuracy: 5)
+    }
+
+    func testRecoveryActionsMirrorInRightToLeft() {
+        let actions = RecoveryActionsView()
+        actions.userInterfaceLayoutDirection = .rightToLeft
+        let first = NSButton(title: "First", target: nil, action: nil)
+        let second = NSButton(title: "Second", target: nil, action: nil)
+        let last = NSButton(title: "Discard", target: nil, action: nil)
+        for button in [first, second, last] { actions.addSubview(button) }
+        actions.trailing = last
+        actions.frame = NSRect(x: 0, y: 0, width: 400, height: 40)
+        actions.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.maxX, 400, accuracy: 0.5)
+        XCTAssertLessThan(second.frame.maxX, first.frame.minX)
+        XCTAssertEqual(last.frame.minX, 0, accuracy: 0.5)
+    }
+
+    func testShowingDismissLaysOutTheRecoveryButtonsAgain() throws {
+        let banner = RecoveryBannerView()
+        banner.actionsVisible = true
+        banner.frame = NSRect(x: 0, y: 0, width: 420, height: 200)
+        banner.layoutSubtreeIfNeeded()
+        banner.dismissVisible = true
+        banner.layoutSubtreeIfNeeded()
+        let dismiss = try XCTUnwrap(descendants(of: banner).compactMap { $0 as? NSButton }.first { $0.title == "Dismiss" })
+        let export = try XCTUnwrap(banner.actionButtons["Export"])
+        XCTAssertGreaterThan(dismiss.frame.width, 0)
+        XCTAssertFalse(dismiss.frame.intersects(export.frame))
+    }
+
+    func testPathIsolationDropsDirectionControlsFromNames() {
+        XCTAssertEqual(PathIsolation.isolate("a\u{2069}b\u{202E}txt.\u{2066}md\u{202C}"), "\u{2068}abtxt.md\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("ملف\u{200F}.txt"), "\u{2068}ملف\u{200F}.txt\u{2069}")
+    }
+
+    func testSymlinkedDefaultFolderStillCountsAsDefault() throws {
+        let fixture = try TestFixture()
+        let real = fixture.root.appendingPathComponent("real", isDirectory: true)
+        let link = fixture.root.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        for _ in 0..<2 {
+            XCTAssertTrue(NoteLocationPresentation.isDefault(real.appendingPathComponent("a.txt"), folder: link))
+            XCTAssertFalse(NoteLocationPresentation.isDefault(fixture.root.appendingPathComponent("a.txt"), folder: link))
+        }
+    }
+
     func testMissingDefaultFolderWarningClearsAfterRecovery() {
         let controller = SettingsController(settings: AppSettings())
         defer { controller.close() }

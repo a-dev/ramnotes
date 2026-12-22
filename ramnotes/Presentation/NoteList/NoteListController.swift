@@ -15,6 +15,8 @@ protocol NoteListDelegate: AnyObject {
     func moveTo(_ note: NoteSnapshot)
     func saveCopy(_ note: NoteSnapshot)
     func hasPreservedText(_ id: NoteID) -> Bool
+    /// A note window still holds the note's text.
+    func hasEditor(_ id: NoteID) -> Bool
     /// A problem that belongs to one note. The card shows it on the line below the title.
     func noteIssue(_ id: NoteID) -> String?
     func openPreservedText(_ note: NoteSnapshot)
@@ -45,6 +47,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
     private func isOpen(_ id: NoteID) -> Bool { delegate?.isOpen(id) ?? false }
     private func backgroundTone(_ id: NoteID) -> NoteBackgroundTone? { delegate?.backgroundTone(id) }
     private func hasPreservedText(_ id: NoteID) -> Bool { delegate?.hasPreservedText(id) ?? false }
+    private func hasEditor(_ id: NoteID) -> Bool { delegate?.hasEditor(id) ?? false }
     private func noteIssue(_ id: NoteID) -> String? { delegate?.noteIssue(id) }
     var canTrashSelection: Bool { actionsAllowed() && !selectedNotes.isEmpty && selectedNotes.allSatisfy { availability(of: $0) == .available } }
     func trashSelection() {
@@ -63,6 +66,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = .autoupdatingCurrent
+        formatter.timeZone = .autoupdatingCurrent
         formatter.doesRelativeDateFormatting = true
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
@@ -170,7 +174,16 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         table.needsDisplay = true
     }
 
-    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+    /// Relative dates such as "Today" go out of date without a note change.
+    private func refreshDates() {
+        table.reloadData(forRowIndexes: IndexSet(integersIn: 0..<table.numberOfRows), columnIndexes: IndexSet(integer: 0))
+    }
+    nonisolated(unsafe) private var dateObservers: [NSObjectProtocol] = []
+
+    deinit {
+        for observer in dateObservers { NotificationCenter.default.removeObserver(observer) }
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
 
     func refreshTones() {
         guard isPresented() else { return }
@@ -199,6 +212,13 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
     override init() {
         super.init()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displaySettingsChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        // The day-change notification is posted on a background queue.
+        dateObservers = [NSNotification.Name.NSSystemTimeZoneDidChange, NSNotification.Name.NSCalendarDayChanged,
+                         NSLocale.currentLocaleDidChangeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshDates() }
+            }
+        }
         view.orientation = .vertical
         view.spacing = 16
         view.alignment = .leading
@@ -266,7 +286,11 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         table.delegate = self
         table.dataSource = self
         table.target = self
-        table.doubleAction = #selector(openSelected)
+        table.doubleAction = #selector(openClicked)
+        (table as? NoteListTableView)?.accessibilityActions = { [weak self] in
+            guard let self else { return [] }
+            return accessibilityActions(forRow: table.selectedRow)
+        }
         (table as? NoteListTableView)?.handleCommand = { [weak self] command in
             self?.handleCommand(command) ?? false
         }
@@ -451,10 +475,13 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         count.stringValue = String(localized: "\(total) notes · \(selected) selected", comment: "Note list footer; first count is notes shown, second is selected notes")
         count.setAccessibilityLabel(count.stringValue)
         table.setAccessibilityValue(String(localized: "\(selected) notes selected", comment: "VoiceOver value of the note list: number of selected notes"))
-        table.setAccessibilityCustomActions(menu(forRow: table.selectedRow)?.items.compactMap { item in
+    }
+    /// The enabled items of the row's context menu.
+    private func accessibilityActions(forRow row: Int) -> [NSAccessibilityCustomAction] {
+        menu(forRow: row)?.items.compactMap { item in
             guard let item = item as? NoteRowMenuItem, item.isEnabled else { return nil }
             return NSAccessibilityCustomAction(name: item.title) { item.invoke(); return true }
-        })
+        } ?? []
     }
     func tableViewSelectionDidChange(_ notification: Notification) { updateSelectionCount() }
 
@@ -467,7 +494,8 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         guard actionsAllowed(),
               let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                 options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
-              urls.allSatisfy({ $0.isFileURL && NoteFilename(existing: $0.lastPathComponent) != nil }) else { return nil }
+              // Other files in the same drop go to registration too, which reports them.
+              urls.contains(where: { NoteFilename(existing: $0.lastPathComponent) != nil }) else { return nil }
         return urls
     }
 
@@ -546,10 +574,10 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
                                  let menu = self.menu(forRow: row) else { return }
                            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.maxY + 4 : -4), in: anchor)
                        })
-        cell.setAccessibilityCustomActions(menu(forRow: row)?.items.compactMap { item -> NSAccessibilityCustomAction? in
-            guard let item = item as? NoteRowMenuItem, item.isEnabled else { return nil }
-            return NSAccessibilityCustomAction(name: item.title) { item.invoke(); return true }
-        })
+        cell.accessibilityActions = { [weak self] in
+            guard let self, let row = results.firstIndex(where: { $0.note.id == note.id }) else { return [] }
+            return accessibilityActions(forRow: row)
+        }
         return cell
     }
     /// Capture identity, never a selection or row index that can change while the menu is open.
@@ -609,6 +637,8 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
             add(String(localized: "Move To…", comment: "Note row context menu item that moves the note file to another location"), availableOnly: true) { [weak self] in self?.delegate?.moveTo($0) }
         } else {
             add(String(localized: "Save a Copy…", comment: "Note row context menu item that saves the text to a new file")) { [weak self] in self?.delegate?.saveCopy($0) }
+            // Without preserved text or a window, there is nothing to copy.
+            if !hasPreservedText(note.id), !hasEditor(note.id) { menu.items.last?.isEnabled = false }
             if hasPreservedText(note.id) {
                 add(String(localized: "Open Preserved Text", comment: "Note row context menu item that opens the text kept for an unavailable note"), unavailableOnly: true) { [weak self] in self?.delegate?.openPreservedText($0) }
             }
@@ -637,7 +667,11 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         ascending = selection == 1 || selection == 3 || selection == 4
         runQuery()
     }
-    @objc private func openSelected() {
+    /// A double-click on empty space leaves the selection, which must not open.
+    @objc private func openClicked() {
+        if table.clickedRow >= 0 { openSelected() }
+    }
+    private func openSelected() {
         guard actionsAllowed() else { return }
         let selected = selectedNotes.filter { availability(of: $0) == .available }
         if selected.count == 1 { delegate?.open(selected[0]) }

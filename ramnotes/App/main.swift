@@ -7,6 +7,8 @@ if let index = CommandLine.arguments.firstIndex(of: "--debug-relaunch-after"), i
    let pid = pid_t(CommandLine.arguments[index + 1]) {
     let deadline = Date().addingTimeInterval(15)
     while NSRunningApplication(processIdentifier: pid) != nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+    // A Quit that is still blocked keeps the old instance on the same container. Do not run beside it.
+    if NSRunningApplication(processIdentifier: pid) != nil { exit(EXIT_FAILURE) }
 }
 #endif
 let application = NSApplication.shared

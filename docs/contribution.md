@@ -227,7 +227,7 @@ Pass `--test-session UUID` so the run does not touch personal notes.
 
 ### Switch the app language in Debug builds
 
-Debug builds show **Settings > General > Developer > Language**. Choose a language to set the app's `AppleLanguages` override and relaunch RAMnotes in it. Choose **System** to remove the override. The new instance waits until the old one exits (`--debug-relaunch-after`), so notes are flushed before they load again. The picker does nothing in a `--test-session` run. Release, AppStore, and Mac App Store builds do not contain it.
+Debug builds show **Settings > General > Developer > Language**. Choose a language to set the app's `AppleLanguages` override and relaunch RAMnotes in it. Choose **System** to remove the override. The new instance waits until the old one exits (`--debug-relaunch-after`), so notes are flushed before they load again. If the old one still runs after 15 seconds, the new one exits. The picker does nothing in a `--test-session` run. Release, AppStore, and Mac App Store builds do not contain it.
 
 ### Tests and screenshots
 

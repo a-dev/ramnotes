@@ -40,7 +40,7 @@ The collection includes direct `.md` and `.txt` files in the default notes folde
 
 New notes use `rn-word-word-word.md` by default, or `.txt` when Text is selected in Settings. Recovery notes use the source note’s extension when known and Markdown otherwise. Each generated word has at most five letters; words can repeat. Titles use the first nonempty line or, for empty notes, the filename. A new name has at most 255 characters, including the extension. An accented letter can count as more than one. It cannot start with `._` or contain `/`, `:`, or control characters. Existing files with such names stay usable, but macOS hides names that start with `._`, so moving such a note requires a new name. Renaming a note keeps its extension. If the typed name ends in a supported extension, RAMnotes drops it and keeps the note’s own, so `foo.txt` on a Markdown note becomes `foo.md`.
 
-Drop files from Finder or choose File > Add Existing Files to register originals in place. RAMnotes rejects folders, symlinks, unsupported encodings, the `._` metadata files that macOS writes on FAT and ExFAT disks, and duplicate file identities. A batch keeps its successful additions.
+Drop files from Finder or choose File > Add Existing Files to register originals in place. A drop needs at least one `.md` or `.txt` file. RAMnotes rejects folders, symlinks, unsupported encodings, the `._` metadata files that macOS writes on FAT and ExFAT disks, and duplicate file identities. A batch keeps its successful additions.
 
 | Action | Result |
 | --- | --- |
