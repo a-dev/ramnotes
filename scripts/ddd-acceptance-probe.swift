@@ -57,7 +57,8 @@ struct Output: Codable {
 
     static func profileSearch(notes: [NoteSnapshot]) async throws {
         let index = SearchIndex()
-        _ = await index.search(notes: notes, query: "", sort: .alphabetical)
+        let documents = notes.map { SearchDocument($0) }
+        _ = await index.search(documents, query: SearchQuery(text: "", sort: .alphabetical))
         let targetID = notes.first { $0.fileURL.lastPathComponent == "Note 0000.txt" }!.id.rawValue.uuidString
         let stressID = notes.first { $0.fileURL.lastPathComponent == "Stress 1MB.txt" }!.id.rawValue.uuidString
         let cases: [(String, [String])] = [
@@ -70,8 +71,8 @@ struct Output: Codable {
         var operations = 0
         while start.duration(to: .now) < .seconds(5) {
             for (query, expectedIDs) in cases {
-                let found = await index.search(notes: notes, query: query, sort: .alphabetical)
-                let actualIDs = found.map { $0.note.id.rawValue.uuidString }
+                let found = await index.search(documents, query: SearchQuery(text: query, sort: .alphabetical))
+                let actualIDs = found.map { $0.id.rawValue.uuidString }
                 guard actualIDs == expectedIDs else {
                     throw NSError(domain: "profile search mismatch for \(query): \(actualIDs)", code: 14)
                 }
@@ -157,7 +158,7 @@ struct Output: Codable {
         let savedText = try String(contentsOf: current.fileURL, encoding: .utf8)
         guard savedText == expectedFinalText, current.text == expectedFinalText else { throw NSError(domain: "final disk bytes do not contain all expected save edits", code: 6) }
         let index = SearchIndex()
-        _ = await index.search(notes: notes, query: "", sort: .alphabetical)
+        _ = await index.search(notes.map { SearchDocument($0) }, query: SearchQuery(text: "", sort: .alphabetical))
         let queries = ["Note 0000.txt", "marker-0000", "not-a-real-term", "stress", "probe-save-30"]
         let expected = [1, 1, 0, 1, 1]
         let stressID = notes.first { $0.fileURL.lastPathComponent == "Stress 1MB.txt" }!.id.rawValue.uuidString
@@ -169,11 +170,12 @@ struct Output: Codable {
             for queryIndex in queries.indices {
                 let query = queries[queryIndex]
                 let searchNotes = query == "probe-save-30" ? notes.map { $0.id == current.id ? current : $0 } : notes
+                let documents = searchNotes.map { SearchDocument($0) }
                 let start = ContinuousClock.now
-                let found = await index.search(notes: Array(searchNotes), query: query, sort: .alphabetical)
+                let found = await index.search(documents, query: SearchQuery(text: query, sort: .alphabetical))
                 searchTimes.append(ms(start))
                 searchCounts.append(found.count)
-                let actualIDs = found.map { $0.note.id.rawValue.uuidString }
+                let actualIDs = found.map { $0.id.rawValue.uuidString }
                 searchNoteIDs.append(actualIDs)
                 let expectedIDs = expected[queryIndex] == 0 ? [] : [queryIndex == 3 ? stressID : targetID]
                 guard found.count == expected[queryIndex], actualIDs == expectedIDs else {
