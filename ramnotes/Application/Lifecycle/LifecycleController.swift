@@ -1,20 +1,34 @@
 import ramnotesDomain
 import Foundation
 
-/// Runs startup and folder changes one at a time. Only the current token can publish results.
+/// Runs startup, folder changes, format conversion, and Quit one at a time.
+/// Only the current token can publish results.
 @MainActor
 final class LifecycleController {
-    enum State: Equatable { case idle, loading, ready, retrying, switching, quitting, failed }
+    enum State: Equatable {
+        case idle, loading, ready, retrying, switching, converting, quitting, failed
+
+        /// A transaction owns the store and the editors until it ends.
+        var isTransaction: Bool {
+            switch self {
+            case .retrying, .switching, .converting, .quitting: true
+            case .idle, .loading, .ready, .failed: false
+            }
+        }
+    }
     private var observed: (any NoteNotifications)?
+    /// Advances when an observation starts or stops. Work suspended under an older value must not install its result.
+    private var observation = 0
     private var eventTask: Task<Void, Never>?
     private(set) var state: State = .idle
     private(set) var token = UUID()
     private var operation: Task<Void, Never>?
     private var pendingReveal = false
+    /// Set from the Quit request until Quit fails. No other transaction or reveal can start then.
     private var quitRequested = false
     private var transactionWaiters: [CheckedContinuation<Void, Never>] = []
     var reveal: () -> Void = {}
-    var busy: Bool { operation != nil || state == .quitting || state == .switching || state == .retrying }
+    var busy: Bool { operation != nil || state.isTransaction }
 
     /// Events published before the current subscription, and events received since.
     private var publishedBeforeObservation = 0
@@ -24,6 +38,7 @@ final class LifecycleController {
     deinit { eventTask?.cancel() }
 
     func stopObservation() {
+        observation &+= 1
         eventTask?.cancel()
         eventTask = nil
         releaseDeliveryWaiters(all: true)
@@ -31,18 +46,22 @@ final class LifecycleController {
 
     func observe(_ store: any NoteNotifications, receive: @escaping (NoteEvent) -> Void) async {
         stopObservation()
-        self.observed = store
+        let current = observation
+        observed = store
         let subscription = await store.subscribe()
+        guard current == observation else { return }
         publishedBeforeObservation = subscription.published
         receivedEvents = 0
-        eventTask = Task { [weak self, weak store] in
-            defer { self?.releaseDeliveryWaiters(all: true) }
+        eventTask = Task { [weak self] in
             for await event in subscription.events {
-                guard !Task.isCancelled, let self, let store, self.observed === store else { return }
+                guard let self, current == self.observation else { return }
                 receive(event)
                 receivedEvents += 1
                 releaseDeliveryWaiters(all: false)
             }
+            // The stream ended, so nobody else can release the waiters.
+            guard let self, current == self.observation else { return }
+            stopObservation()
         }
     }
 
@@ -50,8 +69,11 @@ final class LifecycleController {
     /// A flush publishes `.saved` asynchronously; state captured before it arrives is stale.
     func awaitPublishedEvents() async {
         guard let store = observed, eventTask != nil else { return }
-        let target = await store.publishedEventCount() - publishedBeforeObservation
-        guard eventTask != nil, observed === store, receivedEvents < target else { return }
+        let current = observation
+        let published = await store.publishedEventCount()
+        guard current == observation else { return }
+        let target = published - publishedBeforeObservation
+        guard receivedEvents < target else { return }
         await withCheckedContinuation { deliveryWaiters.append((target, $0)) }
     }
 
@@ -86,19 +108,30 @@ final class LifecycleController {
 
     func isCurrent(_ candidate: UUID) -> Bool { token == candidate && state != .quitting }
 
-    /// Rejects a second retry or switch while one runs. Quit waits for the running change
-    /// before it takes its lock, so no store is replaced during the quit flush.
-    /// On failure, releases only this operation's lock.
-    func transact(_ next: State, editors: @escaping () -> (any LifecycleEditors)?,
+    /// Another operation can start before this resumes, so check again.
+    private func waitUntilIdle() async {
+        while busy {
+            if let operation { await operation.value }
+            else { await withCheckedContinuation { transactionWaiters.append($0) } }
+        }
+    }
+
+    /// Rejects a transaction while another one runs or Quit waits. Quit waits for the running
+    /// change before it takes its lock, so no store is replaced during the quit flush.
+    /// `prepare` runs before the editors lock. On failure, releases only this operation's lock.
+    @discardableResult
+    func transact<T>(_ next: State, editors: @escaping () -> (any LifecycleEditors)?,
+                  prepare: () async throws -> Void = {},
                   captureGeometry: @escaping () -> Void = {},
                   flushMetadata: @escaping () async throws -> Void,
-                  commit: @escaping () async throws -> Void) async throws {
-        if next == .quitting { quitRequested = true; pendingReveal = false }
-        if next == .quitting, let operation { await operation.value }
-        if next == .quitting, state == .switching || state == .retrying {
-            await withCheckedContinuation { transactionWaiters.append($0) }
-        }
-        guard !busy, state != .loading else { throw CancellationError() }
+                  commit: () async throws -> T) async throws -> T {
+        // An earlier Quit request owns `quitRequested` and clears it if it fails.
+        guard !quitRequested else { throw CancellationError() }
+        if next == .quitting {
+            quitRequested = true
+            pendingReveal = false
+            await waitUntilIdle()
+        } else if busy { throw CancellationError() }
         defer {
             let waiters = transactionWaiters
             transactionWaiters.removeAll()
@@ -108,11 +141,15 @@ final class LifecycleController {
         state = next
         let current = UUID()
         token = current
-        let locked = editors()
-        let lock = locked?.beginEditingLock()
+        var locked: (any LifecycleEditors)?
+        var lock: UUID?
+        let result: T
         do {
+            try await prepare()
+            locked = editors()
+            lock = locked?.beginEditingLock()
             if next != .retrying {
-                if next == .switching { try await locked?.flushForDefaultFolderChange() }
+                if next == .switching || next == .converting { try await locked?.flushForDefaultFolderChange() }
                 else if next == .quitting { try await locked?.flushForQuit() }
                 else { try await locked?.flush() }
                 // Positions must describe the saved file, so apply the flush's events first.
@@ -121,8 +158,9 @@ final class LifecycleController {
                 try await flushMetadata()
             }
             try Task.checkCancellation()
-            try await commit()
-            if next != .quitting { state = .ready }
+            result = try await commit()
+            // A conversion does not repair a failed load.
+            if next != .quitting { state = next == .converting ? previous : .ready }
         } catch {
             if next == .quitting { quitRequested = false }
             state = previous
@@ -132,19 +170,16 @@ final class LifecycleController {
         }
         if next != .quitting {
             if let lock { locked?.endEditingLock(lock) }
-            if pendingReveal { pendingReveal = false; reveal() }
+            if pendingReveal && !quitRequested { pendingReveal = false; reveal() }
         }
+        return result
     }
 
     /// Format conversion renames notes that editors may show. As in Move To, editors end
     /// composition and deliver their text first, and stay locked until the renames finish.
     func withFlushedEditors<T>(_ editors: (any LifecycleEditors)?,
                                perform: () async throws -> T) async throws -> T {
-        let lock = editors?.beginEditingLock()
-        defer { if let lock { editors?.endEditingLock(lock) } }
-        try await editors?.flushForDefaultFolderChange()
-        await awaitPublishedEvents()
-        return try await perform()
+        try await transact(.converting, editors: { editors }, flushMetadata: {}, commit: perform)
     }
 }
 
@@ -173,9 +208,11 @@ extension LifecycleController {
                              flushMetadata: @escaping () async throws -> Void,
                              willCommit: @escaping () -> Void,
                              didCommit: @escaping (DefaultFolderChangeResult) async -> Void) async throws {
-        let token = await storage.collectionToken
-        let prepared = try await storage.prepareDefaultFolder(to: url, moveExisting: moveExisting, from: token)
-        try await transact(.switching, editors: editors, captureGeometry: captureGeometry, flushMetadata: flushMetadata) {
+        var prepared: PreparedDefaultFolderChange?
+        try await transact(.switching, editors: editors, prepare: {
+            prepared = try await storage.prepareDefaultFolder(to: url, moveExisting: moveExisting, from: await storage.collectionToken)
+        }, captureGeometry: captureGeometry, flushMetadata: flushMetadata) {
+            guard let prepared else { throw NoteOperationError.unavailable }
             willCommit()
             let result = try await storage.commitDefaultFolder(prepared)
             await didCommit(result)

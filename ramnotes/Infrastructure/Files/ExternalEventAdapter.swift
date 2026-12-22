@@ -3,18 +3,21 @@ import AppKit
 
 /// Forwards NSFilePresenter callbacks, which run on a serial queue. NoteStore owns all state.
 /// `changed` gets the subitem URL, or nil for a folder-wide event.
+/// `NSFileCoordinator` retains a registered presenter, so the owner must call `cancel`.
 final class ExternalEventAdapter: NSObject, NSFilePresenter, @unchecked Sendable {
-    let presentedItemURL: URL?
+    /// The system reads this from any queue.
+    var presentedItemURL: URL? { lock.withLock { itemURL } }
     let presentedItemOperationQueue: OperationQueue
     private let changed: @Sendable (URL?) -> Void
     private var activation: NSObjectProtocol?
     private let lock = NSLock()
+    private var itemURL: URL
     private var evicted = false
-    /// False after iCloud evicted the item. The store registers a new presenter on its next pass.
+    /// False after an eviction request. The store then registers a new presenter.
     var isActive: Bool { lock.withLock { !evicted } }
 
     init(folder: URL, observesActivation: Bool = true, changed: @escaping @Sendable (URL?) -> Void) {
-        presentedItemURL = folder
+        itemURL = folder
         self.changed = changed
         presentedItemOperationQueue = OperationQueue()
         presentedItemOperationQueue.maxConcurrentOperationCount = 1
@@ -25,7 +28,10 @@ final class ExternalEventAdapter: NSObject, NSFilePresenter, @unchecked Sendable
         }
     }
 
-    func presentedItemDidMove(to newURL: URL) { changed(newURL) }
+    func presentedItemDidMove(to newURL: URL) {
+        lock.withLock { itemURL = newURL }
+        changed(newURL)
+    }
     func presentedItemDidChange() { changed(nil) }
     func presentedSubitemDidAppear(at url: URL) { changed(url) }
     func presentedSubitemDidChange(at url: URL) { changed(url) }
@@ -41,21 +47,18 @@ final class ExternalEventAdapter: NSObject, NSFilePresenter, @unchecked Sendable
 
     /// Without this method the system refuses to evict the item, so Remove Download and
     /// Optimize Mac Storage fail while RAMnotes runs. Eviction requires removing the presenter.
+    /// The store hears about it last, so its new presenter does not delay this eviction.
     func accommodatePresentedItemEviction(completionHandler: @escaping (Error?) -> Void) {
         lock.withLock { evicted = true }
         NSFileCoordinator.removeFilePresenter(self)
         completionHandler(nil)
+        changed(nil)
     }
 
     func cancel() {
         NSFileCoordinator.removeFilePresenter(self)
         let token = lock.withLock { let token = activation; activation = nil; return token }
         if let token { NotificationCenter.default.removeObserver(token) }
-    }
-
-    deinit {
-        NSFileCoordinator.removeFilePresenter(self)
-        if let activation { NotificationCenter.default.removeObserver(activation) }
     }
 }
 

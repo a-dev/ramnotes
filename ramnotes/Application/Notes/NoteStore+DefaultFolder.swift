@@ -33,15 +33,19 @@ extension NoteStore {
         // A read failure must stop here, not look like an empty folder.
         // Read only the folder's own note files.
         if !unchanged { _ = try FolderScanner.candidates(in: acquired.url) { try Task.checkCancellation() } }
-        let members = identities.mapping.filter { location in
-            guard let folder, location.parentResource == activeFolderIdentity else { return false }
-            return Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), folder)
-        }.sorted { $0.path == $1.path ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : $0.path < $1.path }
+        let members = defaultFolderMembers()
         try fault(.defaultPrepared)
         return PreparedDefaultFolderChange(token: token, previousDecision: identities.catalog.defaultDecision,
             oldFolder: folder, oldResource: activeFolderIdentity,
             destination: PreparedFolderGrant(lease: acquired, descriptor: try folderAccess.descriptor(for: acquired)), destinationResource: resource,
             members: members.map { .init(id: $0.id, path: $0.path, revision: $0.revision, parentResource: $0.parentResource) }, moveExisting: moveExisting, unchanged: unchanged)
+    }
+
+    private func defaultFolderMembers() -> [NoteLocationRecord] {
+        identities.mapping.filter { location in
+            guard let folder, location.parentResource == activeFolderIdentity else { return false }
+            return Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), folder)
+        }.sorted { $0.path == $1.path ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : $0.path < $1.path }
     }
 
     static func sameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {
@@ -60,7 +64,7 @@ extension NoteStore {
         try validate(prepared.token)
         guard let destination = prepared.destination as? PreparedFolderGrant else { throw NoteOperationError.unavailable }
         guard identities.catalog.defaultDecision == prepared.previousDecision,
-              folder == prepared.oldFolder else { throw NoteOperationError.staleLocation }
+              folder == prepared.oldFolder, activeFolderIdentity == prepared.oldResource else { throw NoteOperationError.staleLocation }
         if prepared.unchanged {
             return DefaultFolderChangeResult(batch: nil, folder: prepared.destination.url, collectionToken: collectionToken)
         }
@@ -84,9 +88,14 @@ extension NoteStore {
         for captured in prepared.members {
             // A flush can replace the file atomically. It must not move the note
             // or change its location revision.
-            guard var current = identities.identity(captured.id), current.path == captured.path,
+            guard let current = identities.identity(captured.id), current.path == captured.path,
                   current.revision == captured.revision,
                   current.parentResource == captured.parentResource else { throw NoteOperationError.staleLocation }
+        }
+        // Editors stay usable until the flush, and the flush can put a recovery note in the old folder.
+        // Those notes belong to this change too.
+        let members = defaultFolderMembers()
+        for var current in members {
             if let oldAccess { current.access = oldAccess }
             catalog.notes[current.id] = current
             if prepared.moveExisting {
@@ -131,7 +140,7 @@ extension NoteStore {
         try CatalogPersistence.save(catalog, at: folderAccess.selectionURL)
         installCatalog(catalog)
         if let lease {
-            for member in prepared.members where !accessLeases[member.id, default: []].contains(where: { $0 === lease }) {
+            for member in members where !accessLeases[member.id, default: []].contains(where: { $0 === lease }) {
                 accessLeases[member.id, default: []].append(lease)
             }
         }

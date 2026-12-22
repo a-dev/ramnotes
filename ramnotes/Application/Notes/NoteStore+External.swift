@@ -102,7 +102,11 @@ extension NoteStore {
             let token = collectionToken
             do { try await reconcile(collectionToken: token) }
             catch is CancellationError {}
-            catch { externalFailure(NoteFailureMapping.operationError(error), collectionToken: token) }
+            catch {
+                externalFailure(NoteFailureMapping.operationError(error), collectionToken: token)
+                // A failed pass does not reach `apply`, but an evicted presenter still needs a replacement.
+                startObserving()
+            }
         }
         reconcileRunning = false
     }
@@ -165,8 +169,9 @@ extension NoteStore {
     }
 
     /// Scans on `FolderScanner`, so saves and journal writes never wait for a scan.
-    /// Applies the result only if `records` did not change during the scan. Otherwise it
-    /// could publish bytes older than ours. Retries are cheap thanks to the stat cache.
+    /// Applies the result only if `scanEpoch` did not change during the scan. Otherwise it could
+    /// publish bytes older than ours, or undo a location or folder that another pass found.
+    /// Retries are cheap thanks to the stat cache.
     /// If changes keep coming, the last pass runs on the actor, where nothing can interleave.
     func reconcile(collectionToken token: CollectionToken) async throws {
         try validate(token)
@@ -194,25 +199,27 @@ extension NoteStore {
         for pass in 0..<3 {
             try validate(token)
             guard let folder else { throw NoteOperationError.unavailable }
-            let epoch = recordsEpoch
+            let candidateEpoch = scanEpoch
             let candidates = await scanner.candidatesSnapshot(folder, failure: defaultAccessFailure)
             try Task.checkCancellation()
             try validate(token)
-            guard epoch == recordsEpoch else { Log.reconcile.notice("dropped candidate scan: records changed pass=\(pass)"); continue }
+            guard candidateEpoch == scanEpoch else { Log.reconcile.notice("dropped candidate scan: state changed pass=\(pass)"); continue }
             let custom = try customLocations(defaultURL: folder, unchanged: candidates.unchangedIDs(previous: identities.mapping))
+            // `customLocations` can store locations itself. The scan starts from that state.
+            let epoch = scanEpoch
             let scanned: FolderScanner.Scan
             do {
                 scanned = try await scanner.scan(folder, identities: identities, cache: bodyCache, collectionToken: token,
                     custom: custom, defaultFailure: defaultAccessFailure, candidates: candidates)
             } catch NoteOperationError.conflict {
                 // A file changed after enumeration. Retry with fresh bookmark evidence,
-                // just as we retry when a concurrent edit invalidates the records epoch.
+                // just as we retry when a concurrent change advances the scan epoch.
                 Log.reconcile.notice("dropped scan: file changed during scan pass=\(pass)")
                 try validate(token)
                 continue
             }
             try validate(token)
-            guard epoch == recordsEpoch else { Log.reconcile.notice("dropped scan: records changed pass=\(pass)"); continue }
+            guard epoch == scanEpoch else { Log.reconcile.notice("dropped scan: state changed pass=\(pass)"); continue }
             bodyCache = scanned.cache
             try commitIdentities(scanned.discovery)
             return apply(scanned.snapshots.map { note in

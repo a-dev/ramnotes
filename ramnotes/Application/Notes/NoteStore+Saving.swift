@@ -306,6 +306,8 @@ extension NoteStore {
         let expectedResource = identities.identity(edit.id)?.resource
         let isCustom = folder.map { !Self.sameDirectory(url.deletingLastPathComponent(), $0) } ?? true
         let expectedParent = identities.identity(edit.id)?.parentResource
+        // Uncoordinated: a claim on a placeholder could wait for the download. The save retries instead.
+        try StorageFiles.requireDownloaded(url)
         let coordinator = NSFileCoordinator(filePresenter: fileObservers[edit.id] ?? observer)
         var failure: NSError?
         var result: Result<(text: String, revision: FileRevision, stamp: StorageFiles.Stamp?), Error>?
@@ -316,8 +318,7 @@ extension NoteStore {
                       (try isCustom || StorageFiles.resourceID(safeURL.deletingLastPathComponent()) == expectedParent) else {
                     throw NoteOperationError.conflict
                 }
-                let availability = try safeURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-                guard availability.ubiquitousItemDownloadingStatus != .notDownloaded else { throw NoteOperationError.unavailable }
+                try StorageFiles.requireDownloaded(safeURL)
                 let original = try readBody(safeURL)
                 let data = StorageFiles.encoded(edit.text, preserving: original)
                 // Detect a crash after the write but before journal cleanup.

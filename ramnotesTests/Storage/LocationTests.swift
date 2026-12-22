@@ -1852,6 +1852,36 @@ final class DefaultFolderChangeTests: XCTestCase {
         XCTAssertEqual(note?.fileURL, old.fileURL)
     }
 
+    func testNotesAddedAfterPreparationBelongToTheChange() async throws {
+        for moveExisting in [true, false] {
+            let fixture = try TestFixture()
+            let (store, selection, old) = try await start(fixture)
+            let destination = try directory("Destination", fixture)
+            let prepared = try await store.prepareDefaultFolder(to: destination, moveExisting: moveExisting, from: selection.collectionToken)
+            let created = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+            // The flush inside the commit finds a conflict and puts the draft in the old folder.
+            _ = await store.submit(EditSnapshot(id: old.id, collectionToken: old.collectionToken, revision: EditRevision(rawValue: 1), baseRevision: old.fileRevision, text: "draft"))
+            try Data("external".utf8).write(to: old.fileURL)
+
+            let result = try await store.commitDefaultFolder(prepared)
+
+            let notices = await store.recoveryNotices()
+            let recovered = try XCTUnwrap(notices.first).recoveryNoteID
+            let expected = moveExisting ? destination : selection.url
+            for id in [created.id, recovered] {
+                let record = await store.records[id]
+                XCTAssertEqual(record?.availability, .available)
+                XCTAssertEqual(record?.fileURL.deletingLastPathComponent().path, expected.path)
+                if !moveExisting {
+                    let access = await store.identities.identity(id)?.access, leases = await store.accessLeases[id]
+                    XCTAssertEqual(access?.url.path, selection.url.path)
+                    XCTAssertFalse(leases?.isEmpty ?? true, "A note left behind keeps access to the old folder.")
+                }
+            }
+            XCTAssertEqual(Set(result.batch?.entries.map(\.sourceID) ?? []), moveExisting ? [old.id, created.id, recovered] : [])
+        }
+    }
+
     func testCapturedNoteMovedElsewhereCannotBeMovedByBatch() async throws {
         let fixture = try TestFixture()
         let (store, selection, old) = try await start(fixture)

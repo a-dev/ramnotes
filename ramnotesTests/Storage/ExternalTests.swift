@@ -132,8 +132,46 @@ final class ExternalTests: XCTestCase {
         XCTAssertTrue(evictionDone)
         XCTAssertFalse(adapter.isActive)
         let events = received.snapshot()
-        XCTAssertEqual(events.count, 4)
+        XCTAssertEqual(events.count, 5, "The store must hear about the eviction, or it never observes the item again.")
         XCTAssertEqual(events[1], child)
+        XCTAssertNil(events[4])
+    }
+
+    func testPresenterReportsItsNewLocationAfterMoveAndIsReleasedAfterCancel() throws {
+        let fixture = try TestFixture()
+        let moved = fixture.root.appendingPathComponent("Moved", isDirectory: true)
+        weak var released: ExternalEventAdapter?
+        autoreleasepool {
+            let adapter = ExternalEventAdapter(folder: fixture.root, observesActivation: false) { _ in }
+            released = adapter
+            XCTAssertEqual(adapter.presentedItemURL, fixture.root)
+            adapter.presentedItemDidMove(to: moved)
+            XCTAssertEqual(adapter.presentedItemURL, moved)
+            adapter.cancel()
+        }
+        XCTAssertFalse(NSFileCoordinator.filePresenters.contains { $0 === released })
+    }
+
+    func testEvictedPresentersAreReplacedSoLaterChangesArrive() async throws {
+        let prepared = try await makeExternalNote()
+        let store = prepared.store, id = prepared.note.id
+        let next = prepared.fixture.root.appendingPathComponent("Next", isDirectory: true)
+        try FileManager.default.createDirectory(at: next, withIntermediateDirectories: true)
+        _ = try await store.changeDefaultFolder(to: next, moveExisting: false, from: prepared.collectionToken)
+        let currentFolder = await store.observer, currentFile = await store.fileObservers[id]
+        let folder = try XCTUnwrap(currentFolder), file = try XCTUnwrap(currentFile)
+        for evicted in [folder, file] {
+            var proceeded = false
+            evicted.accommodatePresentedItemEviction { error in
+                XCTAssertNil(error)
+                proceeded = true
+            }
+            XCTAssertTrue(proceeded, "The file provider must not wait for the store.")
+        }
+        try await waitUntil {
+            let newFolder = await store.observer, newFile = await store.fileObservers[id]
+            return newFolder !== folder && newFolder?.isActive == true && newFile !== file && newFile?.isActive == true
+        }
     }
 
     func testPresentationVerificationDefersDuringComposition() async throws {
@@ -950,6 +988,213 @@ private struct ExternalPreparedNote {
     let folder: URL
     let collectionToken: CollectionToken
     let note: NoteSnapshot
+}
+
+/// Holds one scan inside a file read, so a test can change the store while the scan is suspended.
+private struct SuspendedScan {
+    let fixture: TestFixture
+    let store: NoteStore
+    let gate: ReadGate
+    let folder: URL
+    let token: CollectionToken
+    /// In the default folder. Its changed text makes the scan read it, and the read stalls.
+    let slow: NoteSnapshot
+    /// A custom-path note.
+    let custom: NoteSnapshot
+    /// While it fails, the bookmark of `custom` does not resolve.
+    let customAccess: BodyReads
+
+    func start() async throws -> Task<Void, Error> {
+        try Data("slow external change".utf8).write(to: slow.fileURL)
+        gate.stall(slow.fileURL)
+        let store = store, token = token, gate = gate
+        let scan = Task { try await store.reconcile(collectionToken: token) }
+        try await waitUntil { gate.isStalled }
+        return scan
+    }
+}
+
+private func makeSuspendedScan() async throws -> SuspendedScan {
+    let fixture = try TestFixture()
+    let gate = ReadGate(), customAccess = BodyReads()
+    // Bookmarks follow the file, as real ones do.
+    let hooks = FolderAccessHooks(bookmark: { try $0.bookmarkData() }, resolve: { data in
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale)
+        if customAccess.fails, url.deletingLastPathComponent().lastPathComponent == "Notes" { throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)) }
+        return (url, stale)
+    }, start: { _ in true }, stop: { _ in })
+    let store = try NoteStore(support: fixture.root, clock: fixture.clock,
+                              timing: StoreTiming(saveDebounce: .seconds(3600), reconcileDebounce: .seconds(3600)),
+                              folderAccessHooks: hooks, readBody: gate.read)
+    let selection = try await store.openSelectedFolder()
+    let custom = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+    let folder = fixture.root.appendingPathComponent("Default", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    _ = try await store.changeDefaultFolder(to: folder, moveExisting: false, from: selection.collectionToken)
+    let slow = try await store.create(in: folder, collectionToken: selection.collectionToken)
+    return SuspendedScan(fixture: fixture, store: store, gate: gate, folder: folder, token: selection.collectionToken,
+                         slow: slow, custom: custom, customAccess: customAccess)
+}
+
+extension ExternalTests {
+    func testScanSuspendedAcrossFolderMoveDoesNotPublishTheOldFolder() async throws {
+        let prepared = try await makeSuspendedScan()
+        let store = prepared.store, token = prepared.token
+        let first = try await prepared.start()
+        defer { prepared.gate.release() }
+        let moved = prepared.fixture.root.appendingPathComponent("Moved", isDirectory: true)
+        try FileManager.default.moveItem(at: prepared.folder, to: moved)
+        var events = await store.events().makeAsyncIterator()
+        // This pass finds the new folder before it waits for the scan queue.
+        let second = Task { try await store.reconcile(collectionToken: token) }
+        try await waitUntil { await store.currentFolder().url?.lastPathComponent == "Moved" }
+        prepared.gate.release()
+        try await first.value
+        try await second.value
+        XCTAssertFalse(prepared.gate.timedOut)
+
+        await store.emit(.failed(nil, .cancelled))
+        while true {
+            let event = try await nextEvent(from: &events) { _ in true }
+            if case .failed = event { break }
+            if case let .changed(note) = event {
+                XCTAssertEqual(note.availability, .available, "A scan of the old folder must not publish \(note.fileURL.path)")
+            }
+            if case let .removed(id, _) = event { XCTFail("A scan of the old folder removed \(id)") }
+        }
+        let record = await store.records[prepared.slow.id]
+        XCTAssertEqual(record?.fileURL.deletingLastPathComponent().lastPathComponent, "Moved")
+        XCTAssertEqual(record?.text, "slow external change")
+    }
+
+    func testScanSuspendedAcrossCustomLocationChangeKeepsTheNewLocation() async throws {
+        let prepared = try await makeSuspendedScan()
+        let store = prepared.store, id = prepared.custom.id
+        let scan = try await prepared.start()
+        defer { prepared.gate.release() }
+        let target = prepared.custom.fileURL.deletingLastPathComponent().appendingPathComponent("renamed.txt")
+        try FileManager.default.moveItem(at: prepared.custom.fileURL, to: target)
+        // A save or a second pass resolves the bookmark and stores the new location.
+        _ = try await store.customLocations(defaultURL: prepared.folder, only: id)
+        let stored = await store.identities.identity(id)
+        XCTAssertEqual(stored.map { URL(fileURLWithPath: $0.path).lastPathComponent }, "renamed.txt")
+        prepared.gate.release()
+        try await scan.value
+        XCTAssertFalse(prepared.gate.timedOut)
+
+        let current = await store.identities.identity(id), record = await store.records[id]
+        XCTAssertEqual(current?.path, stored?.path)
+        XCTAssertEqual(current?.revision, stored?.revision)
+        XCTAssertEqual(record?.fileURL.lastPathComponent, "renamed.txt")
+        XCTAssertEqual(record?.availability, .available)
+    }
+
+    func testScanSuspendedAcrossAccessRecoveryDoesNotStoreTheOldFailure() async throws {
+        let prepared = try await makeSuspendedScan()
+        let store = prepared.store, id = prepared.custom.id
+        prepared.customAccess.fail(with: .unavailable)
+        // This scan starts with the failed file grant.
+        let scan = try await prepared.start()
+        defer { prepared.gate.release() }
+        let failed = await store.accessFailures[id]
+        XCTAssertNotNil(failed)
+        prepared.customAccess.succeed()
+        _ = try await store.customLocations(defaultURL: prepared.folder, only: id)
+        prepared.gate.release()
+        try await scan.value
+        XCTAssertFalse(prepared.gate.timedOut)
+
+        let current = await store.identities.identity(id), record = await store.records[id]
+        XCTAssertEqual(current?.availability, .available)
+        XCTAssertEqual(record?.availability, .available)
+        let restarted = try NoteStore(support: prepared.fixture.root)
+        let durable = await restarted.identities.identity(id)
+        XCTAssertEqual(durable?.availability, .available)
+    }
+
+    func testReconcileFinishesWhileTheStoreKeepsChanging() async throws {
+        let fixture = try TestFixture()
+        let interference = Interference()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock, folderAccessHooks: externalHooks, readBody: interference.read)
+        let folder = await store.defaultFolder()
+        let url = folder.appendingPathComponent("Note.txt")
+        try Data("original".utf8).write(to: url)
+        let selection = try await store.openSelectedFolder()
+        let note = try XCTUnwrap(selection.notes.first)
+        interference.arm(url) { await store.touch(note.id) }
+        try Data("external".utf8).write(to: url)
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let record = await store.records[note.id]
+        XCTAssertEqual(record?.text, "external")
+        XCTAssertEqual(interference.count, 3, "Three passes scan beside the store. The last one runs on the actor.")
+    }
+
+    func testCancelledFolderListingStopsBeforeItRuns() async throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("Note.txt")
+        try Data("text".utf8).write(to: url)
+        let gate = ReadGate()
+        gate.stall(url)
+        let scanner = FolderScanner(readBody: gate.read), root = fixture.root
+        let busy = Task { try await scanner.scan(root, identities: IdentityMap(), cache: [:], collectionToken: CollectionToken()) }
+        defer { gate.release() }
+        try await waitUntil { gate.isStalled }
+        let listing = Task { await scanner.candidatesSnapshot(root, failure: nil) }
+        listing.cancel()
+        gate.release()
+        _ = try await busy.value
+        let candidates = await listing.value
+        XCTAssertTrue(candidates.files.isEmpty)
+        XCTAssertNotNil(candidates.failure)
+    }
+
+    func testUnchangedNotesMatchThroughAFolderAlias() throws {
+        let fixture = try TestFixture()
+        let real = fixture.root.appendingPathComponent("Real", isDirectory: true)
+        let alias = fixture.root.appendingPathComponent("Alias", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+        try Data("text".utf8).write(to: real.appendingPathComponent("Note.txt"))
+        let candidates = FolderScanner.Candidates.capture(real, failure: nil)
+        let file = try XCTUnwrap(candidates.files.first)
+        let id = NoteID()
+        func record(_ name: String) -> NoteLocationRecord {
+            NoteLocationRecord(id: id, resource: file.resource, path: alias.appendingPathComponent(name).path, parentResource: file.parentResource)
+        }
+        XCTAssertEqual(candidates.unchangedIDs(previous: [record("Note.txt")]), [id])
+        XCTAssertEqual(candidates.unchangedIDs(previous: [record("Other.txt")]), [], "A renamed file is not unchanged.")
+    }
+}
+
+private extension NoteStore {
+    /// Stands for an edit that changes the records.
+    func touch(_ id: NoteID) { records[id] = records[id] }
+}
+
+/// Changes the store during each scan read. Never waits on the store's own thread.
+private final class Interference: @unchecked Sendable {
+    private let lock = NSLock()
+    private var url: URL?
+    private var change: (@Sendable () async -> Void)?
+    private var changes = 0
+    var count: Int { lock.withLock { changes } }
+    func arm(_ url: URL, change: @escaping @Sendable () async -> Void) { lock.withLock { self.url = url; self.change = change } }
+    @Sendable func read(_ url: URL) throws -> Data {
+        let data = try Data(contentsOf: url)
+        let next: (@Sendable () async -> Void)? = lock.withLock {
+            // The fourth read is the pass on the actor.
+            guard url.lastPathComponent == self.url?.lastPathComponent, changes < 3 else { return nil }
+            changes += 1
+            return change
+        }
+        if let next {
+            let done = DispatchSemaphore(value: 0)
+            Task.detached { await next(); done.signal() }
+            done.wait()
+        }
+        return data
+    }
 }
 
 private func makeExternalNote(timing: StoreTiming = StoreTiming(), fault: @escaping StorageFault = { _ in }) async throws -> ExternalPreparedNote {

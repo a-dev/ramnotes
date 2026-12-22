@@ -19,10 +19,12 @@ struct FolderScanner: Sendable {
         let parentResource: String?
         let failure: NoteOperationError?
 
-        static func capture(_ folder: URL, failure: NoteOperationError?) -> Self {
+        static func capture(_ folder: URL, failure: NoteOperationError?,
+                            check: () throws -> Void = { try Task.checkCancellation() }) -> Self {
             do {
+                try check()
                 if let failure { throw failure }
-                let files = try FolderScanner.candidates(in: folder) { try Task.checkCancellation() }
+                let files = try FolderScanner.candidates(in: folder, check: check)
                 return Self(files: files, parentResource: try StorageFiles.fileResourceID(folder), failure: nil)
             } catch {
                 return Self(files: [], parentResource: nil, failure: NoteFailureMapping.operationError(error))
@@ -31,16 +33,17 @@ struct FolderScanner: Sendable {
 
         func unchangedIDs(previous: [NoteLocationRecord]) -> Set<NoteID> {
             let old = Dictionary(grouping: previous.compactMap { $0.resource }, by: { $0 })
-            let current = Dictionary(grouping: files.compactMap { $0.resource }, by: { $0 })
-            let paths = Dictionary(grouping: files, by: { $0.url.path })
+            let current = Dictionary(grouping: files.filter { $0.resource != nil }, by: { $0.resource! })
             let ids = Dictionary(grouping: previous, by: \.id)
             return Set(previous.compactMap { location in
                 guard failure == nil, location.availability == .available,
                       let resource = location.resource, let parent = location.parentResource,
-                      old[resource]?.count == 1, current[resource]?.count == 1,
-                      ids[location.id]?.count == 1,
-                      let matches = paths[location.path], matches.count == 1,
-                      matches[0].resource == resource, matches[0].parentResource == parent,
+                      old[resource]?.count == 1, ids[location.id]?.count == 1,
+                      let matches = current[resource], matches.count == 1,
+                      // The listing can spell the folder differently, for example through a symlink.
+                      matches[0].url.path == location.path
+                        || StorageFiles.sameFile(matches[0].url, URL(fileURLWithPath: location.path)),
+                      matches[0].parentResource == parent,
                       parentResource == parent else { return nil }
                 return location.id
             })
@@ -48,8 +51,15 @@ struct FolderScanner: Sendable {
     }
 
     func candidatesSnapshot(_ folder: URL, failure: NoteOperationError?) async -> Candidates {
-        await withCheckedContinuation { continuation in
-            Self.queue.async { continuation.resume(returning: Candidates.capture(folder, failure: failure)) }
+        let cancelled = CancelFlag()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Self.queue.async {
+                    continuation.resume(returning: Candidates.capture(folder, failure: failure, check: cancelled.check))
+                }
+            }
+        } onCancel: {
+            cancelled.set()
         }
     }
 
@@ -61,12 +71,11 @@ struct FolderScanner: Sendable {
     func scan(_ folder: URL, identities: IdentityMap, cache: [String: CachedBody],
               collectionToken: CollectionToken, custom: [NoteLocationRecord] = [], defaultFailure: NoteOperationError? = nil, candidates: Candidates? = nil) async throws -> Scan {
         let cancelled = CancelFlag()
-        let check: @Sendable () throws -> Void = { if cancelled.isSet { throw CancellationError() } }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 Self.queue.async {
                     continuation.resume(with: Result {
-                        try run(folder, identities: identities, cache: cache, collectionToken: collectionToken, custom: custom, defaultFailure: defaultFailure, prepared: candidates, check: check)
+                        try run(folder, identities: identities, cache: cache, collectionToken: collectionToken, custom: custom, defaultFailure: defaultFailure, prepared: candidates, check: cancelled.check)
                     })
                 }
             }
@@ -219,9 +228,9 @@ struct FolderScanner: Sendable {
     }
 }
 
-/// Task cancellation can't reach a GCD block, so the scan checks this flag between files.
+/// Task cancellation can't reach a GCD block, so scans check this flag between files.
 private final class CancelFlag: Sendable {
     private let state = Mutex(false)
-    var isSet: Bool { state.withLock { $0 } }
+    @Sendable func check() throws { if state.withLock({ $0 }) { throw CancellationError() } }
     func set() { state.withLock { $0 = true } }
 }

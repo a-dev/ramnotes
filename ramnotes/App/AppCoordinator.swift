@@ -717,6 +717,8 @@ extension AppCoordinator: SettingsHost {
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
         guard let store else { throw NoteOperationError.staleCollection }
         guard !lifecycle.busy else { throw NoteOperationError.unavailable }
+        // Settings disables the folder controls when it refreshes during the conversion.
+        defer { updateSettingsStatus() }
         return try await lifecycle.withFlushedEditors(windows) { try await store.convertFormat(prepared) }
     }
     var defaultFolderBusy: Bool { lifecycle.busy }

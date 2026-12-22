@@ -80,6 +80,15 @@ final class StorageTests: XCTestCase {
             XCTAssertTrue(String(localized: access.message).contains("Open the note again to retry"))
         }
 
+        // A save makes the same check before its coordinated write.
+        var requests: [URL] = []
+        XCTAssertThrowsError(try StorageFiles.requireDownloaded(url, startDownload: { requests.append($0) }, isPlaceholder: { _ in true })) { error in
+            guard case let .accessFailure(access) = error as? NoteOperationError else { return XCTFail("Expected a retryable failure") }
+            XCTAssertEqual(access.reason, .cloudPlaceholder)
+        }
+        XCTAssertEqual(requests, [url])
+        XCTAssertNoThrow(try StorageFiles.requireDownloaded(url))
+
         let read = try StorageFiles.read(url, readBody: { _ in bytes }, isPlaceholder: { _ in false })
         XCTAssertEqual(read.text, "hello\r\nworld")
         XCTAssertEqual(read.revision.fingerprint, StorageFiles.digest(bytes))

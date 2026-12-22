@@ -613,6 +613,204 @@ extension TransitionTests {
 }
 
 extension TransitionTests {
+    func testConversionExcludesOtherTransactionsRevealAndQuit() async throws {
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in true }
+        var reveals = 0
+        lifecycle.reveal = { reveals += 1 }
+        var gate: CheckedContinuation<Void, Never>?
+        let conversion = Task {
+            try await lifecycle.withFlushedEditors(nil) { await withCheckedContinuation { gate = $0 } }
+        }
+        while gate == nil { await Task.yield() }
+        XCTAssertTrue(lifecycle.busy)
+        lifecycle.requestReveal()
+        XCTAssertEqual(reveals, 0)
+        do {
+            try await lifecycle.transact(.switching, editors: { nil }, flushMetadata: {}) { XCTFail("Overlapping transaction admitted") }
+            XCTFail("Folder change admitted during conversion")
+        } catch is CancellationError { }
+        gate?.resume()
+        try await conversion.value
+        XCTAssertEqual(lifecycle.state, .ready)
+        XCTAssertEqual(reveals, 1)
+
+        gate = nil
+        var converted = false
+        let second = Task {
+            try await lifecycle.withFlushedEditors(nil) {
+                await withCheckedContinuation { gate = $0 }
+                converted = true
+            }
+        }
+        while gate == nil { await Task.yield() }
+        var requested = false
+        let quit = Task {
+            requested = true
+            try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { XCTAssertTrue(converted) }
+        }
+        while !requested { await Task.yield() }
+        gate?.resume()
+        try await second.value
+        try await quit.value
+        XCTAssertEqual(lifecycle.state, .quitting)
+    }
+
+    func testFailedConversionReleasesTheLifecycleAndKeepsAFailedLoad() async throws {
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in false }
+        do {
+            try await lifecycle.withFlushedEditors(nil) { throw NoteOperationError.conflict }
+            XCTFail("Expected failure")
+        } catch { XCTAssertEqual(error as? NoteOperationError, .conflict) }
+        XCTAssertFalse(lifecycle.busy)
+        try await lifecycle.withFlushedEditors(nil) { }
+        XCTAssertEqual(lifecycle.state, .failed)
+    }
+
+    func testQuitWaitsForWorkThatStartsBeforeItResumesAndRetriesAfterFailure() async throws {
+        let lifecycle = LifecycleController()
+        var gates: [CheckedContinuation<Void, Never>] = []
+        let load: (UUID) async -> Bool = { _ in
+            await withCheckedContinuation { gates.append($0) }
+            return false
+        }
+        let first = Task { await lifecycle.initialize(load) }
+        while gates.count < 1 { await Task.yield() }
+        var requested = false
+        let quit = Task {
+            requested = true
+            try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: { throw NoteOperationError.permissionDenied }) { }
+        }
+        while !requested { await Task.yield() }
+        // Joins the first load, then starts another one, usually before the waiting Quit resumes.
+        var retried = false
+        let second = Task {
+            await lifecycle.initialize(load)
+            await lifecycle.initialize(load)
+            retried = true
+        }
+        await Task.yield()
+        gates[0].resume()
+        while gates.count < 2, !retried { await Task.yield() }
+        if gates.count == 2 { gates[1].resume() }
+        await first.value
+        await second.value
+        do { try await quit.value; XCTFail("Expected failure") }
+        catch { XCTAssertEqual(error as? NoteOperationError, .permissionDenied) }
+
+        var reveals = 0
+        lifecycle.reveal = { reveals += 1 }
+        lifecycle.requestReveal()
+        XCTAssertEqual(reveals, 1, "A failed Quit must not suppress later reveals.")
+        try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }
+        XCTAssertEqual(lifecycle.state, .quitting)
+        do { try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }; XCTFail("Quit admitted twice") }
+        catch is CancellationError { }
+    }
+
+    func testDefaultFolderPreparationBelongsToTheTransaction() async throws {
+        let prepared = try await makeTransitionNotes(count: 1)
+        let storage = SuspendedPreparation(store: prepared.store)
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in true }
+        let change = Task {
+            try await lifecycle.changeDefaultFolder(to: URL(fileURLWithPath: "/missing"), moveExisting: false, using: storage,
+                editors: { nil }, captureGeometry: {}, flushMetadata: {}, willCommit: { XCTFail("Failed preparation committed") }, didCommit: { _ in })
+        }
+        while await !storage.isPreparing { await Task.yield() }
+        XCTAssertEqual(lifecycle.state, .switching)
+        do {
+            try await lifecycle.withFlushedEditors(nil) { XCTFail("Conversion admitted during preparation") }
+            XCTFail("Conversion admitted during preparation")
+        } catch is CancellationError { }
+        await storage.fail()
+        do { try await change.value; XCTFail("Expected failure") }
+        catch { XCTAssertEqual(error as? NoteOperationError, .permissionDenied) }
+        XCTAssertEqual(lifecycle.state, .ready)
+    }
+
+    func testLaterObservationWinsWhenAnEarlierSubscriptionFinishesLast() async throws {
+        let notifications = GatedNotifications()
+        let lifecycle = LifecycleController()
+        var received = 0
+        await notifications.holdNext()
+        let first = Task { await lifecycle.observe(notifications) { _ in received += 1 } }
+        while await !notifications.isHolding { await Task.yield() }
+        await lifecycle.observe(notifications) { _ in received += 1 }
+        await notifications.emit()
+        await notifications.release()
+        await first.value
+        await notifications.emit()
+        var delivered = false
+        let barrier = Task { await lifecycle.awaitPublishedEvents(); delivered = true }
+        defer { lifecycle.stopObservation() }
+        try await waitUntil { delivered }
+        await barrier.value
+        XCTAssertEqual(received, 2, "Each event arrives once.")
+    }
+
+    func testEndedEventStreamReleasesTheDeliveryBarrier() async throws {
+        let notifications = GatedNotifications()
+        let lifecycle = LifecycleController()
+        await lifecycle.observe(notifications) { _ in }
+        await notifications.finish()
+        await notifications.emit()
+        var released = false
+        let barrier = Task { await lifecycle.awaitPublishedEvents(); released = true }
+        defer { lifecycle.stopObservation() }
+        try await waitUntil { released }
+        await barrier.value
+    }
+}
+
+private actor SuspendedPreparation: DefaultFolderChanging {
+    private let store: NoteStore
+    private var gate: CheckedContinuation<Void, Never>?
+    var isPreparing: Bool { gate != nil }
+    init(store: NoteStore) { self.store = store }
+    func fail() { gate?.resume(); gate = nil }
+    var collectionToken: CollectionToken { get async { await store.collectionToken } }
+    func prepareDefaultFolder(to url: URL, moveExisting: Bool, from token: CollectionToken) async throws -> PreparedDefaultFolderChange {
+        await withCheckedContinuation { gate = $0 }
+        throw NoteOperationError.permissionDenied
+    }
+    func commitDefaultFolder(_ prepared: PreparedDefaultFolderChange) async throws -> DefaultFolderChangeResult {
+        try await store.commitDefaultFolder(prepared)
+    }
+    func retryDefaultFolderChange(_ id: UUID, from token: CollectionToken) async throws -> DefaultFolderChangeResult {
+        try await store.retryDefaultFolderChange(id, from: token)
+    }
+}
+
+/// Can hold one subscription after it is registered, as an actor hop can.
+private actor GatedNotifications: NoteNotifications {
+    private var continuations: [AsyncStream<NoteEvent>.Continuation] = []
+    private var published = 0
+    private var holds = false
+    private var gate: CheckedContinuation<Void, Never>?
+    var isHolding: Bool { gate != nil }
+    func holdNext() { holds = true }
+    func release() { gate?.resume(); gate = nil }
+    func emit() {
+        published += 1
+        for continuation in continuations { continuation.yield(.failed(nil, .cancelled)) }
+    }
+    func finish() { for continuation in continuations { continuation.finish() } }
+    func events() -> AsyncStream<NoteEvent> {
+        let pair = AsyncStream<NoteEvent>.makeStream()
+        continuations.append(pair.continuation)
+        return pair.stream
+    }
+    func subscribe() async -> (events: AsyncStream<NoteEvent>, published: Int) {
+        let subscription = (events(), published)
+        if holds { holds = false; await withCheckedContinuation { gate = $0 } }
+        return subscription
+    }
+    func publishedEventCount() -> Int { published }
+}
+
+extension TransitionTests {
     func testStoreReplacementCancelsOldSubscription() async throws {
         let old = try await makeTransitionNotes(count: 1)
         let new = try await makeTransitionNotes(count: 1)

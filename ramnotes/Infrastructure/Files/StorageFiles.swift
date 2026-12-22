@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import CryptoKit
 import Darwin
+import Synchronization
 
 /// Synchronous file operations. Call blocking operations outside the main actor.
 enum StorageFiles {
@@ -40,7 +41,33 @@ enum StorageFiles {
         (try FileManager.default.attributesOfItem(atPath: url.path)[.referenceCount] as? NSNumber)?.intValue
     }
 
-    static func startDownloading(_ url: URL) { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
+    static func startDownloading(_ url: URL) throws {
+        do { try FileManager.default.startDownloadingUbiquitousItem(at: url) }
+        catch {
+            guard isDatalessOutsideCloud(url) else { throw error }
+            DatalessDownloads.start(url)
+        }
+    }
+
+    /// Another file provider, for example Dropbox, holds the content. iCloud state does not describe it.
+    private static func isDatalessOutsideCloud(_ url: URL) -> Bool {
+        isDataless(url) && !FileManager.default.isUbiquitousItem(at: url)
+    }
+
+    /// The content is not on this Mac. A read, or a coordinated claim, would wait for the download.
+    static func isPlaceholder(_ url: URL) throws -> Bool {
+        var url = url
+        url.removeAllCachedResourceValues()
+        return try isDataless(url)
+            || url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus == .notDownloaded
+    }
+
+    /// Requests the download of a placeholder and throws a failure that a save retries.
+    static func requireDownloaded(_ url: URL, startDownload: (URL) throws -> Void = startDownloading,
+                                  isPlaceholder: (URL) throws -> Bool = isPlaceholder) throws {
+        // File events and app activation reconcile availability after the request.
+        if try isPlaceholder(url) { throw cloudPlaceholderFailure(at: url, startDownload: startDownload) }
+    }
 
     static func digest(_ data: Data) -> String {
         let hex = Array("0123456789abcdef".utf8)
@@ -127,18 +154,11 @@ enum StorageFiles {
     }
 
     static func read(_ url: URL, readBody: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) },
-                     startDownload: (URL) throws -> Void = { try FileManager.default.startDownloadingUbiquitousItem(at: $0) },
-                     isPlaceholder: (URL) throws -> Bool = {
-                         try $0.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus == .notDownloaded
-                     }) throws -> (text: String, revision: FileRevision) {
+                     startDownload: (URL) throws -> Void = startDownloading,
+                     isPlaceholder: (URL) throws -> Bool = isPlaceholder) throws -> (text: String, revision: FileRevision) {
         guard try supported(url) else { throw NoteOperationError.unavailable }
-        var current = url
-        current.removeAllCachedResourceValues()
         // Uncoordinated: a coordinated read of a placeholder would wait for the download.
-        guard try !isPlaceholder(current) else {
-            // File events and app activation reconcile availability after the request.
-            throw cloudPlaceholderFailure(at: url, startDownload: startDownload)
-        }
+        try requireDownloaded(url, startDownload: startDownload, isPlaceholder: isPlaceholder)
         // One claim, so that the date and the bytes describe the same write.
         let (data, modified) = try coordinateReading(url) { claimed in
             let data = try readBody(claimed)
@@ -155,7 +175,9 @@ enum StorageFiles {
         do {
             try startDownload(url)
             return .accessFailure(NoteAccessFailure(reason: .cloudPlaceholder, domain: NSCocoaErrorDomain, code: 0,
-                message: LocalizedStringResource("iCloud download requested…", comment: "Note unavailable: the iCloud download was started")))
+                message: isDatalessOutsideCloud(url)
+                    ? LocalizedStringResource("Download required", comment: "Row title for a note stored in iCloud that has not been downloaded")
+                    : LocalizedStringResource("iCloud download requested…", comment: "Note unavailable: the iCloud download was started")))
         } catch {
             let failure = error as NSError, reason = error.localizedDescription
             return .accessFailure(NoteAccessFailure(reason: .cloudPlaceholder, domain: failure.domain, code: failure.code,
@@ -325,6 +347,28 @@ enum StorageFiles {
         }
     }
 
+}
+
+/// Downloads files of providers that have no download request. Reading one byte makes the system fetch
+/// the file and blocks the thread until then, so this never runs on the storage actor or the scan queue.
+private enum DatalessDownloads {
+    private static let active = Mutex<Set<String>>([])
+    private static let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount = 4
+        return queue
+    }()
+
+    static func start(_ url: URL) {
+        guard active.withLock({ $0.insert(url.path).inserted }) else { return }
+        queue.addOperation {
+            defer { active.withLock { _ = $0.remove(url.path) } }
+            guard let file = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? file.close() }
+            _ = try? file.read(upToCount: 1)
+        }
+    }
 }
 
 /// Explicit safe saving only. NoteStore owns coordination, journaling, and autosave scheduling.

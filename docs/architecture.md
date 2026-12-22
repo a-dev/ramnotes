@@ -34,7 +34,7 @@ Presentation consumes application capabilities. Views hold no store, catalog, jo
 
 `AppCoordinator` adopts each collection snapshot on the main actor. Presentation formats errors and isolates paths in translated sentences.
 `LocationWorkflow` includes live editor text in location actions. `DeletionWorkflow` locks and flushes editors before sequential Trash operations.
-`LifecycleController` coordinates startup, folder changes, and Quit. Before format conversion, it locks the open editors, ends composition, and flushes their text; the lock holds until the renames finish. `SettingsCoordinator` owns settings presentation and persistence; `AppCoordinator` implements its `SettingsHost` capability for default-folder format discovery and confirmed conversion. Candidate discovery and conversion delegate to serialized `NoteStore` location workflows. Conversion saves each pending edit before the rename, while location infrastructure performs the coordinated no-overwrite renames and durable checkpoints.
+`LifecycleController` runs startup, reconnection, folder changes, format conversion, and Quit one at a time. Before format conversion, it locks the open editors, ends composition, and flushes their text; the lock holds until the renames finish. `SettingsCoordinator` owns settings presentation and persistence; `AppCoordinator` implements its `SettingsHost` capability for default-folder format discovery and confirmed conversion. Candidate discovery and conversion delegate to serialized `NoteStore` location workflows. Conversion saves each pending edit before the rename, while location infrastructure performs the coordinated no-overwrite renames and durable checkpoints.
 
 The format conversion confirmation runs on the main actor after candidate discovery finishes.
 
@@ -215,7 +215,8 @@ The committed location is final. An outside edit, a deletion, or a lost disk doe
 Moves flush destination files. Parent syncing requires folder access, so file-only moves cannot promise directory durability across power loss.
 Identity checks and catalog checkpoints still precede source removal.
 
-A default-folder change flushes edits and captures the old folder's membership.
+A default-folder change flushes edits and then captures the old folder's membership. Notes created or recovered there after the preparation are members too.
+A prepared member that moved before the commit stops the change.
 One catalog write commits the new default and batch intent. Retries use that membership and skip completed moves.
 Reservations ignore case and include the names of missing registered notes. Exclusive creation protects files that appear during a move.
 
@@ -254,7 +255,8 @@ Operation-specific lock tokens control editor changes. Releasing one lock recomp
 Folder-change locks also cover editors opened during the transaction.
 Startup callers share one load task. Failed loads permit retry on activation or volume mount.
 Startup loads settings, recovery links, storage, recovery, and window metadata before reveal.
-Quit waits for startup or a folder transaction.
+One transaction at a time owns the store and the editors: a reconnection, a folder change (from its preparation on), a format conversion, or Quit. Others are rejected, and a reveal waits for the end.
+Quit waits until startup and the running transaction end. From the request until a failure, no other transaction can start. A failed Quit can be requested again.
 Folder changes and Quit lock editors and flush edits. They wait for consumers to apply all published store events. Then they capture positions and persist metadata before commit.
 Failure releases only that transaction's lock. Successful Quit retains its lock until termination.
 
@@ -283,7 +285,13 @@ The scan runs outside the `NoteStore` actor, so saves continue. `NoteStore` uses
 All other notes resolve their bookmarks. This includes custom-path notes and notes with missing or duplicate file identities.
 
 The scanner checks each file identity after it reads the text, and the folder identity before and after the scan.
-If an identity changes, or a newer edit changes the records during the scan, `NoteStore` discards the results and scans again.
+`NoteStore` advances `scanEpoch` when the records, identities, default folder, or access failures change.
+If a file identity or the epoch changes during the scan, `NoteStore` discards the results and scans again. After three discarded scans, the last pass runs on the actor, so continuous changes cannot postpone it.
+
+### Folder observation
+
+`ExternalEventAdapter` presents the default folder or one custom-path file and reports events. `NSFileCoordinator` retains a registered presenter, so `NoteStore` cancels each one.
+Before iCloud evicts an item, its presenter unregisters and then reports an event. The next pass registers a new presenter.
 
 ### Editor events
 

@@ -5,7 +5,7 @@ actor NoteStore {
     let support: URL
     let folderAccess: FolderAccess
     var lease: FolderLease?
-    var defaultAccessFailure: NoteOperationError?
+    var defaultAccessFailure: NoteOperationError? { didSet { if defaultAccessFailure != oldValue { scanEpoch &+= 1 } } }
     var edits = EditState()
     var preservedBuffers: [NoteID: EditSnapshot] {
         get { edits.preservedBuffers }
@@ -22,7 +22,7 @@ actor NoteStore {
     var fileObservers: [NoteID: ExternalEventAdapter] = [:]
     private var observerToken: CollectionToken?
     private var fileObserverRevisions: [NoteID: LocationRevision] = [:]
-    var accessFailures: [NoteID: NoteAccessFailure] = [:]
+    var accessFailures: [NoteID: NoteAccessFailure] = [:] { didSet { if accessFailures != oldValue { scanEpoch &+= 1 } } }
     var accessLeases: [NoteID: [FolderLease]] = [:]
     var reconcileTask: Task<Void, Never>?
     var subscribers: [UUID: AsyncStream<NoteEvent>.Continuation] = [:]
@@ -56,12 +56,14 @@ actor NoteStore {
     var journalRecords: [NoteID: RecoveryRecord] { session.journalRecords }
     var writing: Set<NoteID> { session.writing }
     var lastWritten: [NoteID: FileRevision] { session.lastWritten }
-    var activeFolderIdentity: String?
-    var folder: URL?
+    var activeFolderIdentity: String? { didSet { if activeFolderIdentity != oldValue { scanEpoch &+= 1 } } }
+    var folder: URL? { didSet { if folder != oldValue { scanEpoch &+= 1 } } }
     var collectionToken = CollectionToken()
     /// Any change, even our own save, makes an earlier-started scan stale.
-    var records: [NoteID: NoteSnapshot] = [:] { didSet { recordsEpoch &+= 1 } }
-    private(set) var recordsEpoch = 0
+    var records: [NoteID: NoteSnapshot] = [:] { didSet { scanEpoch &+= 1 } }
+    /// Advances when any input of a scan changes: the records, the identities, the folder, or the access
+    /// failures. A scan that started at an earlier value must not commit.
+    private(set) var scanEpoch = 0
     let scanner: FolderScanner
     /// File-event reconciles: one pass runs, and at most one more waits.
     var reconcileRunning = false
@@ -71,7 +73,7 @@ actor NoteStore {
     var bodyCache: [String: CachedBody] = [:]
     /// Reconcile passes started. Lets tests see scans we caused ourselves.
     var reconcileCount = 0
-    private(set) var identities = IdentityMap()
+    private(set) var identities = IdentityMap() { didSet { scanEpoch &+= 1 } }
     /// The map in memory is newer than collection.json. A deferred write is pending or failed.
     private(set) var identitiesDirty = false
     private var identityWrite: Task<Void, Never>?
@@ -300,7 +302,6 @@ actor NoteStore {
 
     func installCatalog(_ catalog: CollectionCatalog) {
         identities = IdentityMap(catalog: catalog)
-        recordsEpoch &+= 1
     }
 
     /// Durable-record checkpoint. Starts from collection.json so records written outside the
@@ -442,7 +443,7 @@ actor NoteStore {
     /// so that saving finds local bytes.
     func requestDownloadIfEvicted(_ note: NoteSnapshot) {
         guard note.availability == .available, StorageFiles.isDataless(note.fileURL) else { return }
-        StorageFiles.startDownloading(note.fileURL)
+        try? StorageFiles.startDownloading(note.fileURL)
     }
 
     func snapshot(id: NoteID, url: URL, collectionToken: CollectionToken) -> NoteSnapshot {

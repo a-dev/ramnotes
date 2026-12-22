@@ -68,4 +68,6 @@ Search matches every query word against filenames and text. It ignores case. An 
 
 Discovery and opening can request an iCloud download. After eviction, search can reuse cached text if the file identity, size, and modification date still match. Opening the note requests its download again.
 
+Saving to a file that is not downloaded requests the download. The text stays in recovery, and the save retries until the file is available. RAMnotes treats undownloaded files of other cloud providers in the same way. Opening, linking, moving, or converting such a file also starts the download and reports it. Repeat the action when the download ends.
+
 Dragging an available row exports the current editor text, including unsaved edits. The drag provides a copy and keeps the original path private. Active composition prevents drag export. A note window can export retained text even when the original is unavailable. Export verifies the destination after writing.
