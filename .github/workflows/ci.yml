@@ -14,7 +14,9 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Select Xcode 27
         shell: bash
         run: |
@@ -29,7 +31,7 @@ jobs:
         run: bash scripts/check-builds.sh
       - name: Retain diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: build-diagnostics
           path: build/CI/Logs
