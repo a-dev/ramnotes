@@ -287,6 +287,31 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), expected)
     }
 
+    func testTypingAnywhereInALargeMixedScriptNoteSavesTheExactText() async throws {
+        let line = "Plain words, Обычные слова, 終わり, cafe\u{301} and 👩‍👩‍👧.\n"
+        let prepared = try await makeEditorNote(text: String(repeating: line, count: 2_000))
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        let view = controller.textView
+        let expected = NSMutableString(string: prepared.note.text)
+        for location in [0, (line as NSString).length * 1_000, expected.length] {
+            view.insertText("é👍", replacementRange: NSRange(location: location, length: 0))
+            expected.insert("é👍", at: location)
+            XCTAssertTrue(controller.capturedText.utf8.elementsEqual((expected as String).utf8), "Typed at \(location)")
+        }
+        try await controller.flush()
+        XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data((expected as String).utf8))
+    }
+
+    func testReplacingACharacterWithItsDecomposedFormIsAnEdit() async throws {
+        let prepared = try await makeEditorNote(text: "caf\u{e9} end")
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        controller.textView.insertText("e\u{301}", replacementRange: NSRange(location: 3, length: 1))
+        try await controller.flush()
+        let saved = try Data(contentsOf: prepared.note.fileURL)
+        XCTExpectFailure("capture() compares with String ==, which treats both forms as equal, so the edit is not saved.")
+        XCTAssertEqual(saved, Data("cafe\u{301} end".utf8))
+    }
+
     func testExternalReloadClampsSelectionAndDirtyEditorKeepsLocalText() async throws {
         let prepared = try await makeEditorNote(text: "0123456789")
         let controller = NoteEditorController(note: prepared.note, store: prepared.store)

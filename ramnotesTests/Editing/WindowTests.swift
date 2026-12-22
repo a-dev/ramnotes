@@ -42,6 +42,20 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), writtenBytes)
     }
 
+    func testClosingANoteReleasesItsWindowAndEditor() async throws {
+        let prepared = try await makeWindowNotes(count: 1)
+        let note = prepared.notes[0]
+        let coordinator = WindowCoordinator(store: prepared.store)
+        coordinator.open(note, focus: false)
+        weak var controller = coordinator.windows[note.id]
+        weak var editor = coordinator.windows[note.id]?.editor
+        XCTAssertNotNil(controller)
+        editor?.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
+        coordinator.closeNote(note.id)
+        try await waitUntil { coordinator.windows[note.id] == nil }
+        try await waitUntil { controller == nil && editor == nil }
+    }
+
     func testLockedNoteShowsOnlyApplicableRecoveryButtonsAndNoMenu() async throws {
         let prepared = try await makeRecoveryNote(failDestination: true)
         let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
