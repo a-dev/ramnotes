@@ -32,7 +32,7 @@ extension NoteStore {
         }
         // Reconcile can have moved this exact text to a recovery note already.
         if let completed = session.completions[edit.id], completed.revision == edit.revision,
-           case let .recovered(summary) = completed.result, summary.text == edit.text {
+           case let .recovered(summary) = completed.result, summary.text.hasSameBytes(as: edit.text) {
             session.writing.remove(edit.id)
             return
         }

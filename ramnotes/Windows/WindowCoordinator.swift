@@ -78,7 +78,7 @@ final class WindowCoordinator: LifecycleEditors {
         if note.availability == .trashed {
             guard let controller = windows[note.id],
                   controller.editor.state.hasUnsavedEdits || controller.editor.textView.hasMarkedText() ||
-                    controller.editor.textView.isWritingToolsActive || controller.editor.textView.string != controller.editor.note.text else {
+                    controller.editor.textView.isWritingToolsActive || !controller.editor.textView.nativeString.hasSameBytes(as: controller.editor.note.text) else {
                 closeTrashedWindow(note.id)
                 return
             }

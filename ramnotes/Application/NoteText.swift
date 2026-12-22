@@ -31,3 +31,11 @@ extension NoteSnapshot {
     var title: String { NoteText.title(text, fileURL: fileURL) }
     var listPreview: String { NoteText.preview(text) }
 }
+
+extension String {
+    /// Compares the stored text exactly. `==` also accepts canonically equivalent text, such as "é" and "e" with a
+    /// combining accent, so it can miss an edit.
+    func hasSameBytes(as other: String) -> Bool {
+        utf8.count == other.utf8.count && utf8.elementsEqual(other.utf8)
+    }
+}

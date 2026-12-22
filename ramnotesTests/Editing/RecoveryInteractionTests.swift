@@ -1463,6 +1463,27 @@ extension RecoveryInteractionTests {
         XCTAssertEqual(Set(recovery.load().records.map(\.text)), ["draft", "typed"])
     }
 
+    func testStoreDoesNotTakeTheDecomposedFormForTheTextThatItHolds() async throws {
+        let composed = "caf\u{e9}", decomposed = "cafe\u{301}"
+        let saved = try await makeRecoveryNote()
+        guard case .saved = await saved.store.save(edit(saved, 5, composed)) else { return XCTFail("Save failed") }
+        let other = await saved.store.submit(edit(saved, 5, decomposed))
+        XCTAssertEqual(other, .failed(EditRevision(rawValue: 5), .conflict, journaled: false))
+
+        let failing = try await makeRecoveryNote(failDestination: true)
+        _ = await failing.store.submit(edit(failing, 5, composed))
+        let target = failing.fixture.root.appendingPathComponent("export.txt")
+        try await failing.store.exportText(failing.note.id, text: decomposed, to: target)
+        XCTAssertEqual(try Data(contentsOf: target), Data(decomposed.utf8))
+        let pending = await failing.store.pending[failing.note.id]
+        XCTAssertEqual(pending.map { Data($0.text.utf8) }, Data(composed.utf8), "The exported file does not hold the pending text")
+        let recovery = await failing.store.recovery
+        try recovery.detach(RecoveryRecord(id: UUID(), noteID: failing.note.id, collectionToken: failing.collectionToken,
+            originalURL: failing.note.fileURL, baseRevision: nil, editRevision: EditRevision(rawValue: 5), text: decomposed,
+            createdAt: Date(), reason: .saveFailure))
+        XCTAssertEqual(Set(recovery.load().records.map { Data($0.text.utf8) }), [Data(composed.utf8), Data(decomposed.utf8)])
+    }
+
     func testRefusedTextStaysInTheEditorAtEveryExit() async throws {
         let prepared = try await makeRecoveryNote()
         _ = await prepared.store.save(edit(prepared, 5, "saved"))

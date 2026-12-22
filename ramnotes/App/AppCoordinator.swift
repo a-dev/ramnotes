@@ -850,7 +850,7 @@ extension AppCoordinator: NoteListDelegate {
         guard !editor.textView.hasMarkedText(), !editor.textView.isWritingToolsActive else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish text composition before dragging.", comment: "Error when dragging a note while the user is still composing text with an input method"))
         }
-        return editor.textView.string
+        return editor.textView.nativeString
     }
     func exportDrag(_ note: NoteSnapshot, text: String?, to url: URL) async throws {
         guard actionsAllowed(), store != nil else { throw NoteOperationError.unavailable }

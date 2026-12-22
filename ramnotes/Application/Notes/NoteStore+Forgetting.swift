@@ -5,7 +5,7 @@ extension NoteStore {
     /// The user confirmed that this text may be lost.
     func discardRetainedEdit(_ edit: RetainedEditSummary) throws {
         guard let current = retainedRecovery().edits.first(where: { $0.id == edit.id }) else { return }
-        guard current.custody != .live, current.text == edit.text else { throw NoteOperationError.conflict }
+        guard current.custody != .live, current.text.hasSameBytes(as: edit.text) else { throw NoteOperationError.conflict }
         try journals.discard(edit.id, of: edit.noteID, text: edit.text)
     }
 

@@ -2819,20 +2819,20 @@ extension LocationTests {
         let selection = try await store.openSelectedFolder()
         let original = try await store.registerFile(originalURL, collectionToken: selection.collectionToken)
         let edit = EditSnapshot(id: original.id, collectionToken: selection.collectionToken,
-            revision: EditRevision(rawValue: 1), baseRevision: original.fileRevision, text: "copy me",
+            revision: EditRevision(rawValue: 1), baseRevision: original.fileRevision, text: "caf\u{e9}",
             locationRevision: original.locationRevision)
         _ = await store.submit(edit)
         guard case .failed = await store.save(edit) else { return XCTFail("The save should fail") }
         let blocked = await store.canDispose(original.id)
         XCTAssertFalse(blocked)
 
-        // A copy of different text must not release the note.
-        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "other",
+        // A copy of different text, even in canonically equivalent form, must not release the note.
+        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "cafe\u{301}",
             to: try await store.acquireDestinationFile(otherURL))
         let stillBlocked = await store.canDispose(original.id)
         XCTAssertFalse(stillBlocked)
 
-        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "copy me",
+        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "caf\u{e9}",
             to: try await store.acquireDestinationFile(copyURL))
         let released = await store.canDispose(original.id)
         let status = await store.status(original.id)

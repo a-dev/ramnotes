@@ -59,6 +59,15 @@ final class PlainTextView: NSTextView {
             detectedLinks = nil
         }
     }
+    /// The text as a native Swift string. `string` wraps AppKit's locked storage, so comparing it is slow,
+    /// and a background reader makes typing wait for the lock. An unpaired surrogate becomes U+FFFD, as in the saved file.
+    var nativeString: String {
+        let source = string as NSString, count = source.length
+        return withUnsafeTemporaryAllocation(of: UInt16.self, capacity: max(1, count)) { buffer in
+            source.getCharacters(buffer.baseAddress!, range: NSRange(location: 0, length: count))
+            return String(decoding: UnsafeBufferPointer(rebasing: buffer[0..<count]), as: UTF16.self)
+        }
+    }
     override var undoManager: UndoManager? { documentUndo }
     /// An input method or Writing Tools owns the text. Nothing else may change it or open its links.
     var isComposing: Bool { hasMarkedText() || isWritingToolsActive }
@@ -285,11 +294,11 @@ final class PlainTextView: NSTextView {
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        let source = string
+        let source = nativeString
         let actions = currentDetectedLinks.compactMap { match -> NSAccessibilityCustomAction? in
             guard let url = match.url else { return nil }
             return NSAccessibilityCustomAction(name: String(localized: "Open Link: \(url.absoluteString)", comment: "VoiceOver custom action that opens a link found in the note. The value is the link address")) { [weak self] in
-                guard let self, self.string == source,
+                guard let self, self.nativeString.hasSameBytes(as: source),
                       !self.isComposing else { return false }
                 self.openURL(url)
                 return true
@@ -311,8 +320,8 @@ final class PlainTextView: NSTextView {
     private var currentDetectedLinks: [NSTextCheckingResult] {
         // Cache full-note matches for selection checks and accessibility actions. Invalidate
         // after edits or reloads. Compare text because Undo can precede `didChangeText`.
-        let text = string
-        if detectedLinks == nil || detectedLinksSource != text {
+        let text = nativeString
+        if detectedLinks == nil || detectedLinksSource?.hasSameBytes(as: text) != true {
             detectedLinks = Self.links(in: text)
             detectedLinksSource = text
         }

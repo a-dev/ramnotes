@@ -37,10 +37,10 @@ extension NoteStore {
 
     /// The store has exactly this text at this revision: as the pending edit, or as the finished one.
     func holds(_ edit: EditSnapshot) -> Bool {
-        if let pending = pending[edit.id], pending.revision == edit.revision { return pending.text == edit.text }
+        if let pending = pending[edit.id], pending.revision == edit.revision { return pending.text.hasSameBytes(as: edit.text) }
         let completed = session.completions[edit.id]
         guard edit.revision == completed?.revision ?? EditRevision(rawValue: 0) else { return false }
-        return completed?.text == edit.text || knownNote(edit.id)?.text == edit.text
+        return [completed?.text, knownNote(edit.id)?.text].contains { $0?.hasSameBytes(as: edit.text) == true }
     }
 
     func journal(for edit: EditSnapshot, url: URL, verifiedRelocation: Bool = false) -> RecoveryRecord {
@@ -500,7 +500,7 @@ extension NoteStore: EditorNotes, NoteNotifications, RecoveryNotes {
     }
     func exportText(_ id: NoteID, text: String, to url: URL) async throws {
         // Releases the pending edit only if the exported text is that edit.
-        if pending[id]?.text == text { try export(id, to: url) }
+        if pending[id]?.text.hasSameBytes(as: text) == true { try export(id, to: url) }
         else {
             let data = Data(text.utf8)
             try await Task.detached {

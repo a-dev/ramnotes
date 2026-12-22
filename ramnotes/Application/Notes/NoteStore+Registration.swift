@@ -41,7 +41,7 @@ extension NoteStore {
         try SaveCopyFiles.verify(bytes, at: target)
         try fault(.copyCatalog)
         let copy = try registerFile(target, collectionToken: source.collectionToken)
-        if let edit = pending[source.id], edit.revision == editRevision, edit.text == text { release(edit, to: target) }
+        if let edit = pending[source.id], edit.revision == editRevision, edit.text.hasSameBytes(as: text) { release(edit, to: target) }
         return copy
     }
 }

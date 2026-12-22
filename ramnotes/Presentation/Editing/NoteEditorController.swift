@@ -41,8 +41,9 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     var titleChanged: ((String) -> Void)?
     private(set) var lastEditedAt: Date?
     /// The text as of the latest capture. `textDidChange` captures synchronously, so this
-    /// matches the view without copying the whole buffer the way `textView.string` does.
+    /// matches the view without the copy that `nativeString` makes.
     var capturedText: String { lastCapturedText }
+    private var hasUncapturedText: Bool { !textView.nativeString.hasSameBytes(as: lastCapturedText) }
     var statusChanged: ((StorageSaveStatus) -> Void)?
     var documentStateChanged: (() -> Void)?
     /// Composition or Writing Tools ended, and the work that waited for it is done.
@@ -281,7 +282,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     func textDidChange(_ notification: Notification) { capture() }
     func textViewWritingToolsWillBegin(_ textView: NSTextView) { enqueue(.writing(true)) }
     func textViewWritingToolsDidEnd(_ textView: NSTextView) {
-        if state.hasUnsavedEdits || textView.string != lastCapturedText { capture() }
+        if state.hasUnsavedEdits || hasUncapturedText { capture() }
         else {
             enqueue(.writing(false))
             if let reload = deferredReload { applyExternal(reload) }
@@ -359,9 +360,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     }
     func capture() {
         guard !rebinding else { return }
-        // Read once. Each NSTextView.string read copies all the text.
-        let text = textView.string
-        let changed = text != lastCapturedText
+        let text = textView.nativeString
+        let changed = !text.hasSameBytes(as: lastCapturedText)
         let active = textView.hasMarkedText() || textView.isWritingToolsActive
         guard changed || state.hasUnsavedEdits else {
             // Autosave can store the marked text. Accepting it then changes nothing, but still ends the composition.
@@ -419,7 +419,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     /// the text shown before would replace the draft.
     func adoptReplayedEdit(_ edit: EditSnapshot) {
         guard edit.id == note.id, edit.collectionToken == note.collectionToken, edit.continues(note),
-              !state.hasUnsavedEdits, textView.string == lastCapturedText, !textView.isComposing,
+              !state.hasUnsavedEdits, !hasUncapturedText, !textView.isComposing,
               edit.revision > state.currentRevision else { return }
         note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
             fileRevision: edit.baseRevision, text: note.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: note.editRevision, locationRevision: note.locationRevision, createdAt: note.createdAt)
@@ -479,7 +479,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: updated.fileURL,
                 fileRevision: note.fileRevision, text: note.text, availability: updated.availability, accessFailure: updated.accessFailure, editRevision: note.editRevision, locationRevision: updated.locationRevision, createdAt: updated.createdAt)
             titleChanged?(NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
-                fileRevision: nil, text: textView.string, availability: .available).title)
+                fileRevision: nil, text: textView.nativeString, availability: .available).title)
             documentStateChanged?()
         }
         if note.availability != updated.availability || note.accessFailure != updated.accessFailure {
@@ -490,7 +490,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         }
         let becameAvailable = !sourceAvailable && updated.availability == .available
         sourceAvailable = updated.availability == .available
-        hasRecoverableBuffer = hasRecoverableBuffer || state.hasUnsavedEdits || textView.string != lastCapturedText
+        hasRecoverableBuffer = hasRecoverableBuffer || state.hasUnsavedEdits || hasUncapturedText
         updateEditability()
         // A capture sent earlier may have failed at the old location. Resend the text now.
         if locationChanged && state.hasUnsavedEdits { capture() }
@@ -507,7 +507,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             && updated.fileRevision?.modifiedAt != note.fileRevision?.modifiedAt
         let selection = textView.selectedRanges
         let origin = scrollView.contentView.bounds.origin
-        if textView.string != updated.text {
+        if !textView.nativeString.hasSameBytes(as: updated.text) {
             textView.string = updated.text
             textView.undoManager?.removeAllActions()
             textView.selectedRanges = Self.validSelections(selection.map(\.rangeValue), in: updated.text)
@@ -545,7 +545,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     func prepareForTrackingRemoval() async throws {
         guard !textView.isWritingToolsActive else { throw NoteOperationError.inputOutput(LocalizedStringResource("Finish Writing Tools before removing tracking.", comment: "Error when Writing Tools is active and the user stops tracking a note")) }
         textView.unmarkText()
-        if textView.string != lastCapturedText { capture() }
+        if hasUncapturedText { capture() }
         await delivery?.value
         // The new binding replaces the text here, and the store has no copy to detach.
         try requireAcceptedText()
@@ -559,7 +559,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish Writing Tools before moving the note.", comment: "Error when Writing Tools is active and the user moves a note"))
         }
         textView.unmarkText()
-        if textView.string != lastCapturedText { capture() }
+        if hasUncapturedText { capture() }
         await delivery?.value
         try Task.checkCancellation()
         guard !retrying else { return state.currentRevision }
@@ -574,13 +574,13 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish Writing Tools before saving a copy.", comment: "Error when Writing Tools is active and the user saves a copy"))
         }
         if textView.hasMarkedText() { textView.unmarkText() }
-        if textView.string != lastCapturedText { capture() }
+        if hasUncapturedText { capture() }
         let lock = beginEditingLock()
         defer { endEditingLock(lock) }
         await delivery?.value
         try Task.checkCancellation()
         let destination = try await store.acquireDestinationFile(url)
-        let copy = try await store.createCopy(from: note, editRevision: state.currentRevision, text: textView.string, to: destination)
+        let copy = try await store.createCopy(from: note, editRevision: state.currentRevision, text: textView.nativeString, to: destination)
         // A copy that holds the unsaved text releases this note, as Export does.
         if let status = await store.status(note.id) { receive(status) }
         return copy
@@ -592,7 +592,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         guard !textView.hasMarkedText(), !textView.isWritingToolsActive else { throw NoteOperationError.inputOutput(LocalizedStringResource("Finish text composition or Writing Tools before closing.", comment: "Error when text composition or Writing Tools is active and the user closes the note")) }
         let lock = beginEditingLock()
         defer { endEditingLock(lock) }
-        if textView.string != lastCapturedText { capture() }
+        if hasUncapturedText { capture() }
         await delivery?.value
         try Task.checkCancellation()
         // The store has no part of refused text. Its pending draft is another text that the user did not see.
@@ -614,7 +614,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         defer { endEditingLock(lock) }
         await delivery?.value
         try Task.checkCancellation()
-        try await store.exportText(note.id, text: textView.string, to: url)
+        try await store.exportText(note.id, text: textView.nativeString, to: url)
         if let status = await store.status(note.id) { receive(status) }
     }
 
@@ -625,7 +625,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish Writing Tools before changing the default folder.", comment: "Error when Writing Tools is active and the user changes the default folder"))
         }
         if textView.hasMarkedText() { textView.unmarkText() }
-        if textView.string != lastCapturedText { capture() }
+        if hasUncapturedText { capture() }
         try await flush()
     }
 
@@ -634,7 +634,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish Writing Tools before deleting the note.", comment: "Error when Writing Tools is active and the user deletes a note"))
         }
         textView.unmarkText()
-        if textView.string != lastCapturedText { capture() }
+        if hasUncapturedText { capture() }
         try await flush()
     }
 
@@ -646,8 +646,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         repeat {
             // Retention ends the composition in the store, so no earlier delivery may land after it.
             while let delivery { await delivery.value }
-            let text = textView.string
-            if text != lastCapturedText {
+            let text = textView.nativeString
+            if !text.hasSameBytes(as: lastCapturedText) {
                 _ = state.edited()
                 lastCapturedText = text
             }
@@ -655,7 +655,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
                 revision: state.currentRevision, baseRevision: note.fileRevision,
                 text: text, locationRevision: note.locationRevision)
             try await store.retainForExternalTrash(edit)
-            if textView.string == text, delivery == nil { return }
+            if textView.nativeString.hasSameBytes(as: text), delivery == nil { return }
         } while true
     }
 

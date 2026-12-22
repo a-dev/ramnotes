@@ -308,6 +308,8 @@ Verified writes advance the editor's timestamp baseline. `PlainTextView` shares 
 Detection keeps only `http`, `https`, and `mailto` links, so no action can open another scheme.
 Accessibility actions check the current text before opening a link.
 A rebinding ends the composition without a capture. The editor ignores results of edits sent for an earlier location revision.
+Decisions about edits, saves, and recovery compare text with `hasSameBytes(as:)`. Swift `==` treats canonically equivalent text as equal, so it can miss an edit.
+The editor reads the view through `PlainTextView.nativeString`, so other threads never read AppKit's text storage.
 `PlainTextView` refuses automatic focus after an external reset. `GroupWindow` marks Tab, and `focusForUser` serves other direct user actions.
 
 ## Logging

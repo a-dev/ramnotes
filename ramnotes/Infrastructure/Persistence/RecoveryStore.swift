@@ -57,7 +57,7 @@ struct RecoveryStore: Sendable {
     func dropCopy(ofActive record: RecoveryRecord) {
         let copy = retainedURL(record.id)
         guard active(record.noteID) == record, let data = try? Data(contentsOf: copy),
-              (try? Self.decode(data))?.text == record.text else { return }
+              (try? Self.decode(data))?.text.hasSameBytes(as: record.text) == true else { return }
         try? FileManager.default.removeItem(at: copy)
     }
 
@@ -74,7 +74,7 @@ struct RecoveryStore: Sendable {
     /// True only if the active slot holds this exact revision and text.
     func holds(_ edit: EditSnapshot) -> Bool {
         guard let record = active(edit.id) else { return false }
-        return !record.trackingRemoved && record.editRevision == edit.revision && record.text == edit.text
+        return !record.trackingRemoved && record.editRevision == edit.revision && record.text.hasSameBytes(as: edit.text)
     }
 
     private func removeActive(_ id: NoteID) throws {
@@ -155,9 +155,9 @@ struct RecoveryStore: Sendable {
     /// Deletes the copies of one record that hold `text`, which the user saw and discards.
     /// The active and the detached copy can differ. The other text stays.
     func discard(_ id: UUID, of noteID: NoteID, text: String) throws {
-        if let record = active(noteID), record.id == id, record.text == text { try removeActive(noteID) }
+        if let record = active(noteID), record.id == id, record.text.hasSameBytes(as: text) { try removeActive(noteID) }
         let copy = retainedURL(id)
-        guard let data = try? Data(contentsOf: copy), (try? Self.decode(data))?.text == text else { return }
+        guard let data = try? Data(contentsOf: copy), (try? Self.decode(data))?.text.hasSameBytes(as: text) == true else { return }
         try FileManager.default.removeItem(at: copy)
         try StorageFiles.syncDirectory(copy.deletingLastPathComponent())
     }
@@ -232,7 +232,7 @@ extension RecoveryRecord {
     /// Revisions restart in each session, so they compare only within one session or one record.
     func supersedes(_ other: RecoveryRecord) -> Bool {
         !other.trackingRemoved && (other.id == id || other.collectionToken == collectionToken)
-            && (other.editRevision < editRevision || other.editRevision == editRevision && other.text == text)
+            && (other.editRevision < editRevision || other.editRevision == editRevision && other.text.hasSameBytes(as: text))
     }
 }
 

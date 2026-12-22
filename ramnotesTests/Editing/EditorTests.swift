@@ -308,8 +308,48 @@ final class EditorTests: XCTestCase {
         controller.textView.insertText("e\u{301}", replacementRange: NSRange(location: 3, length: 1))
         try await controller.flush()
         let saved = try Data(contentsOf: prepared.note.fileURL)
-        XCTExpectFailure("capture() compares with String ==, which treats both forms as equal, so the edit is not saved.")
         XCTAssertEqual(saved, Data("cafe\u{301} end".utf8))
+    }
+
+    func testDecomposedTextFromDiskReplacesTheComposedTextAndIsNoEdit() async throws {
+        let prepared = try await makeEditorNote(text: "caf\u{e9} end")
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        XCTAssertTrue(controller.applyExternal(snapshot(prepared.note, text: "cafe\u{301} end")))
+        XCTAssertEqual(Data(controller.textView.string.utf8), Data("cafe\u{301} end".utf8))
+        controller.capture()
+        XCTAssertFalse(controller.state.hasUnsavedEdits)
+    }
+
+    func testAnUnpairedSurrogateIsSavedOnceAsTheReplacementCharacter() async throws {
+        let prepared = try await makeEditorNote(text: "ab")
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        let surrogate = NSString(characters: [0xD83D], length: 1)
+        controller.textView.insertText(surrogate, replacementRange: NSRange(location: 1, length: 0))
+        let revision = controller.state.currentRevision
+        try await controller.flush()
+        XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("a\u{FFFD}b".utf8))
+
+        let known = await prepared.store.knownNote(prepared.note.id)
+        let saved = try XCTUnwrap(known)
+        controller.adoptSaved(saved)
+        XCTAssertTrue(controller.applyExternal(saved))
+        XCTAssertEqual((controller.textView.string as NSString).character(at: 1), 0xD83D, "An own save does not replace the text")
+        controller.capture()
+        XCTAssertEqual(controller.state.currentRevision, revision)
+        XCTAssertFalse(controller.state.hasUnsavedEdits)
+        XCTAssertEqual(controller.queuedDeliveryCount, 0)
+    }
+
+    func testOpeningTextWithAnyLineEndingsIsNoEdit() async throws {
+        let text = "one\r\ntwo\rthree\n"
+        let prepared = try await makeEditorNote(text: text)
+        let controller = NoteEditorController(note: prepared.note, store: prepared.store)
+        let revision = controller.state.currentRevision
+        controller.capture()
+        try await controller.flush()
+        XCTAssertEqual(controller.state.currentRevision, revision)
+        XCTAssertFalse(controller.state.hasUnsavedEdits)
+        XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data(text.utf8))
     }
 
     func testExternalReloadClampsSelectionAndDirtyEditorKeepsLocalText() async throws {

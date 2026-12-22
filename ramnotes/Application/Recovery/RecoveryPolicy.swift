@@ -22,7 +22,7 @@ enum RecoveryPolicy {
     static func journal(for edit: EditSnapshot, url: URL, prior: RecoveryRecord?,
                         folderIdentity: String?, resourceIdentity: String?, now: Date,
                         verifiedRelocation: Bool = false) -> RecoveryRecord {
-        if let prior, prior.editRevision == edit.revision, prior.text == edit.text {
+        if let prior, prior.editRevision == edit.revision, prior.text.hasSameBytes(as: edit.text) {
             guard verifiedRelocation, let folderIdentity, let resourceIdentity else { return prior }
             return prior.moved(to: url, folderIdentity: folderIdentity, resourceIdentity: resourceIdentity)
         }
@@ -55,7 +55,7 @@ enum RecoveryPolicy {
 
     static func completedPromotion(_ record: RecoveryRecord?, for edit: EditSnapshot,
                                    links: [UUID: RecoveryNotice]) -> RecoveryNotice? {
-        guard let record, record.editRevision == edit.revision, record.text == edit.text else { return nil }
+        guard let record, record.editRevision == edit.revision, record.text.hasSameBytes(as: edit.text) else { return nil }
         return links[record.id]
     }
 
