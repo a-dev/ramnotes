@@ -324,7 +324,10 @@ Before iCloud evicts an item, its presenter unregisters and then reports an even
 
 Verified writes advance the editor's timestamp baseline. `PlainTextView` shares URL detection across pointer, menu, and accessibility actions.
 Detection keeps only `http`, `https`, and `mailto` links, so no action can open another scheme.
+Each paragraph is scanned alone. Pointer and selection checks scan only the paragraphs they need.
+Accessibility actions scan again only the paragraphs that changed since the last request. If these exceed 100,000 UTF-16 units, the scan runs in the background: the actions are missing until it ends, and then the view posts a layout change.
 Accessibility actions check the current text before opening a link.
+The view uses TextKit 2. Reading `layoutManager` switches it to TextKit 1 for good, so read it only when `textLayoutManager` is nil.
 A rebinding ends the composition without a capture. The editor ignores results of edits sent for an earlier location revision.
 Decisions about edits, saves, and recovery compare text with `hasSameBytes(as:)`. Swift `==` treats canonically equivalent text as equal, so it can miss an edit.
 The editor reads the view through `PlainTextView.nativeString`, so other threads never read AppKit's text storage.

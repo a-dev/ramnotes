@@ -1072,6 +1072,164 @@ extension EditorTests {
         XCTAssertEqual(opened.count, 1)
     }
 
+    private func detectedLinks(in text: String) throws -> [NSTextCheckingResult] {
+        let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        return detector.matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
+            .filter { ["http", "https", "mailto"].contains($0.url?.scheme) }
+    }
+
+    private func linkNames(_ view: PlainTextView) -> [String] {
+        (view.accessibilityCustomActions() ?? []).map(\.name).filter { $0.hasPrefix("Open Link: ") }
+    }
+
+    func testSelectionChecksAgreeWithAScanOfTheWholeText() throws {
+        let view = PlainTextView()
+        view.isRichText = false
+        let short = "https://a.com\nb.com\r\n\n😀 c.com/x, me@d.com\u{2029}ftp://e.com\rf.com\n"
+        let long = String(repeating: "long line ", count: 3_000) + "https://g.com" + String(repeating: " more", count: 3_000)
+        view.string = short + long
+        let links = try detectedLinks(in: view.string)
+        XCTAssertEqual(links.compactMap { $0.url?.absoluteString }, ["https://a.com", "https://b.com",
+            "https://c.com/x", "mailto:me@d.com", "https://f.com", "https://g.com"])
+        XCTAssertEqual(linkNames(view), links.compactMap { $0.url.map { "Open Link: \($0.absoluteString)" } })
+
+        let last = try XCTUnwrap(links.last).range, length = view.string.utf16.count
+        var selections = (0..<short.utf16.count).flatMap { start in
+            (0...short.utf16.count - start).map { NSRange(location: start, length: $0) }
+        }
+        for start in [short.utf16.count, last.location - 1, last.location, last.location + 3] {
+            selections += [start + 1, last.location + 5, NSMaxRange(last), NSMaxRange(last) + 1, length]
+                .filter { $0 > start }.map { NSRange(location: start, length: $0 - start) }
+        }
+        selections.append(NSRange(location: 0, length: length))
+        for requested in selections {
+            view.setSelectedRange(requested)
+            // AppKit extends a selection to whole characters.
+            let selection = view.selectedRange()
+            let expected: URL?
+            if selection.length == 0 {
+                expected = links.first { NSLocationInRange(selection.location, $0.range) }?.url
+            } else {
+                let touched = links.filter { NSIntersectionRange(selection, $0.range).length > 0 }
+                let shared = touched.first.map { NSIntersectionRange(selection, $0.range) }
+                expected = touched.count == 1 && (shared == selection || shared == touched[0].range) ? touched[0].url : nil
+            }
+            XCTAssertEqual(view.selectedLinkURL, expected, "\(selection)")
+        }
+    }
+
+    func testAccessibilityActionsFollowEditsAtParagraphEdges() throws {
+        let view = PlainTextView()
+        view.isRichText = false
+        view.allowsUndo = true
+        view.string = "one a.com\nxb.com\r\nc.com"
+        XCTAssertEqual(linkNames(view), ["a.com", "xb.com", "c.com"].map { "Open Link: https://\($0)" })
+        // Splits a paragraph inside a link. The part after the new line break did not change.
+        view.insertText("\n", replacementRange: NSRange(location: 11, length: 0))
+        XCTAssertEqual(linkNames(view), ["a.com", "b.com", "c.com"].map { "Open Link: https://\($0)" })
+        view.insertText("", replacementRange: NSRange(location: 11, length: 1))
+        XCTAssertEqual(linkNames(view), ["a.com", "xb.com", "c.com"].map { "Open Link: https://\($0)" })
+
+        var seed: UInt64 = 7
+        func random(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % bound
+        }
+        let pieces = ["\n", "\r", "\r\n", "\u{2029}", " ", "x", ".", "😀", "e\u{301}", "", "", "d.com", "\nhttps://e.com\n"]
+        for step in 0..<400 {
+            let length = view.string.utf16.count, start = random(length + 1)
+            view.insertText(pieces[random(pieces.count)],
+                            replacementRange: NSRange(location: start, length: min(random(6), length - start)))
+            let fresh = PlainTextView()
+            fresh.isRichText = false
+            fresh.string = view.string
+            XCTAssertEqual(linkNames(view), linkNames(fresh), "step \(step): \(view.string.debugDescription)")
+        }
+    }
+
+    func testAccessibilityActionsOfALargeNoteArriveLaterAndThenFollowEditsAtOnce() async throws {
+        let view = PlainTextView()
+        view.isRichText = false
+        view.string = "https://first.example\n" + String(repeating: "Some ordinary text.\n", count: 10_000) + "https://last.example"
+        XCTAssertEqual(linkNames(view), [], "The first scan of a large note must not block the main thread")
+        // This edit happens during the scan, so the result belongs to older text.
+        view.insertText("https://zero.example\n", replacementRange: NSRange(location: 0, length: 0))
+        let expected = ["zero", "first", "last"].map { "Open Link: https://\($0).example" }
+        for _ in 0..<500 where linkNames(view) != expected { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(linkNames(view), expected)
+        view.insertText("\nhttps://new.example\n", replacementRange: NSRange(location: 100_000, length: 0))
+        XCTAssertEqual(linkNames(view), ["zero", "first", "new", "last"].map { "Open Link: https://\($0).example" })
+    }
+
+    func testCommandHoverFindsLinksWithoutLeavingTextKit2() async throws {
+        let text = "See https://a.example/path\n\nhttps://b.example/" + String(repeating: "long/", count: 40)
+            + " tail\n👩‍👩‍👧 https://c.example/👩‍👩‍👧/x 😀\nمرحبا https://d.example/a بالعالم\nhttps://e.example"
+        let prepared = try await makeEditorNote(text: text)
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 420, height: 500))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let view = controller.editor.textView
+        let manager = try XCTUnwrap(view.textLayoutManager)
+        manager.ensureLayout(for: manager.documentRange)
+
+        func clickedHost(_ point: NSPoint) throws -> String? {
+            let menu = try XCTUnwrap(view.menu(for: try mouse(.rightMouseDown, at: point, in: view)))
+            let item = try XCTUnwrap(menu.items.first { $0.action == #selector(PlainTextView.openLink(_:)) })
+            return (item.representedObject as? URL)?.host
+        }
+        func underlined() -> [NSRange] {
+            var ranges: [NSRange] = []
+            manager.enumerateRenderingAttributes(from: manager.documentRange.location, reverse: false) { manager, attributes, range in
+                if attributes[.underlineStyle] != nil {
+                    ranges.append(NSRange(location: manager.offset(from: manager.documentRange.location, to: range.location),
+                                          length: manager.offset(from: range.location, to: range.endLocation)))
+                }
+                return true
+            }
+            return ranges
+        }
+        var lineEnds: [NSPoint] = []
+        for link in try detectedLinks(in: view.string) {
+            let host = link.url?.host
+            let start = try XCTUnwrap(manager.location(manager.documentRange.location, offsetBy: link.range.location))
+            let range = try XCTUnwrap(NSTextRange(location: start, end: manager.location(start, offsetBy: link.range.length)))
+            var frames: [NSRect] = []
+            manager.enumerateTextSegments(in: range, type: .standard, options: []) { _, frame, _, _ in
+                frames.append(frame.offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y))
+                return true
+            }
+            XCTAssertFalse(frames.isEmpty)
+            for frame in frames {
+                for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
+                    let point = NSPoint(x: x, y: frame.midY)
+                    XCTAssertEqual(try clickedHost(point), host, "\(point)")
+                    view.updateLinkHover(at: point, modifiers: .command)
+                    XCTAssertEqual(underlined(), [link.range], "\(point)")
+                }
+                XCTAssertNil(try clickedHost(NSPoint(x: frame.minX - 1, y: frame.midY)))
+                XCTAssertNil(try clickedHost(NSPoint(x: frame.maxX + 1, y: frame.midY)))
+            }
+            if let last = frames.last { lineEnds.append(NSPoint(x: last.maxX + 40, y: last.midY)) }
+        }
+        XCTAssertEqual(lineEnds.count, 5)
+        for point in lineEnds + [NSPoint(x: 1, y: view.textContainerOrigin.y + 4), NSPoint(x: 40, y: view.bounds.maxY - 1)] {
+            XCTAssertNil(try clickedHost(point), "\(point)")
+            view.updateLinkHover(at: point, modifiers: .command)
+            XCTAssertEqual(underlined(), [])
+        }
+        view.string = ""
+        view.updateLinkHover(at: NSPoint(x: 20, y: 20), modifiers: .command)
+        XCTAssertNotNil(view.textLayoutManager, "Hovering must not switch the view to TextKit 1")
+
+        view.string = "See https://a.example/path"
+        let point = try linkPoint("https://a.example/path", in: view)
+        XCTAssertNil(view.textLayoutManager)
+        view.updateLinkHover(at: point, modifiers: .command)
+        XCTAssertNotNil(view.layoutManager?.temporaryAttribute(.underlineStyle, atCharacterIndex: 6, effectiveRange: nil),
+                        "A view that already uses TextKit 1 still finds links")
+    }
+
     func testKeyboardAccessibilityAndMenusFocusAnEditorThatRefusesAutomaticFocus() async throws {
         let prepared = try await makeEditorNote()
         let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
