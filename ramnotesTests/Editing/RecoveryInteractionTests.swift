@@ -177,6 +177,32 @@ final class RecoveryInteractionTests: XCTestCase {
         XCTAssertTrue(setup.window.firstResponder === setup.editor.textView)
     }
 
+    func testTypingKeepsARecoveryNoticeOrBlockerVisible() async throws {
+        let setup = try await makeAccessibilityRecoverySetup()
+        defer { setup.window.orderOut(nil) }
+        let controller = setup.controller
+        controller.setRecoveryNotice(setup.notice(originalMissing: false))
+        controller.display(.pending(EditRevision(rawValue: 1)))
+        XCTAssertFalse(controller.errorBlock.isHidden, "Typing must not hide the recovery warning")
+        XCTAssertTrue(controller.errorBlock.dismissVisible)
+        controller.showBlocker(NoteOperationError.permissionDenied)
+        XCTAssertFalse(controller.errorBlock.dismissVisible, "Dismiss belongs to the earlier notice")
+        controller.display(.pending(EditRevision(rawValue: 2)))
+        XCTAssertFalse(controller.errorBlock.isHidden, "Typing must not hide the reason a close failed")
+        controller.display(.saved(EditRevision(rawValue: 2)))
+        XCTAssertTrue(controller.errorBlock.isHidden)
+    }
+
+    func testCloseWithoutSavingDoesNotQueueASecondSheet() async throws {
+        let setup = try await makeAccessibilityRecoverySetup()
+        defer { setup.window.orderOut(nil) }
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        setup.window.beginSheet(sheet) { _ in }
+        setup.controller.errorBlock.actionRequested?(.closeWithoutSaving)
+        XCTAssertEqual(setup.window.sheets, [sheet])
+        for open in setup.window.sheets { setup.window.endSheet(open) }
+    }
+
     func testRecoveryActionsFitAt375PointWidth() async throws {
         let setup = try await makeAccessibilityRecoverySetup()
         defer { setup.window.orderOut(nil) }

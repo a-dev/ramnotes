@@ -24,11 +24,11 @@ Windows appear on the current Space. RAMnotes restores each frame on a connected
 
 RAMnotes saves automatically. Only a verified save to the original file clears its edited marker. Blank notes remain until deletion. The editor supports native text Undo, spelling, and Writing Tools.
 
-The editor restores its selection and scroll position when the accepted modification timestamp matches. Any timestamp change can indicate an external edit, even if the text matches. Changes that preserve the timestamp can escape detection.
+The editor restores its selection and scroll position when the accepted modification timestamp matches. If the selection was scrolled out of view, it stays out of view while the text layout is the same. After a change of width or type size, the selection scrolls into view. Any timestamp change can indicate an external edit, even if the text matches. Changes that preserve the timestamp can escape detection.
 
-An external change preserves pending text and waits for composition to finish. The editor then clears Undo and resets to the beginning. Click before typing again. The footer shows the change time until RAMnotes verifies a later local edit. The footer refreshes at midnight, on activation, and when the locale or time zone changes.
+An external change preserves pending text and waits for composition to finish. The editor then clears Undo and resets to the beginning. Focus the editor before typing again: click it, press Tab until the text has focus, or use an assistive app. If the composition is cancelled and no other edit waits, the external text appears without a conflict. Font, size, and text color changes also wait until composition or Writing Tools ends. The footer shows the change time until RAMnotes verifies a later local edit. The footer refreshes at midnight, on activation, and when the locale or time zone changes.
 
-Opening a link preserves the selection and Undo history. Recovery text uses note typography and supports a local size override. Repeated accessibility notices preserve focus and announce each change once.
+Only `http`, `https`, and `mailto` links open. Opening a link preserves the selection and Undo history. Recovery text uses note typography and supports a local size override. Repeated accessibility notices preserve focus and announce each change once.
 
 A conflict preserves the file on disk and places local text in a recovery note. Further edits on the same conflicting base can update that recovery note. A missing file stays missing. RAMnotes never selects a replacement folder automatically. If storage is unavailable, the window offers Export. A permission error suspends automatic retries until another edit. If saving and journaling both fail, the editor can hold the only copy. Force quitting can lose that text.
 

@@ -1,11 +1,13 @@
 import AppKit
 
 @MainActor
-final class NoteWindowController: NSWindowController, NSWindowDelegate {
+final class NoteWindowController: NSWindowController, NSWindowDelegate, NSUserInterfaceValidations {
     let editor: NoteEditorController
     let externalChangeFooter = SpokenLabel(wrappingLabelWithString: "")
     private let noticeContainer = NSStackView()
     private var noticeTimestamp: Date?
+    /// A change that arrived during a composition. The editor still shows the earlier text.
+    private var deferredNotice: Date?
     private var noticeTimer: Task<Void, Never>?
     // Written once during setup on the main actor, read only in deinit.
     nonisolated(unsafe) private var environmentObservers: [NSObjectProtocol] = []
@@ -188,9 +190,16 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         editor.statusChanged = { [weak self] in self?.display($0) }
         editor.titleChanged = { [weak self] title in self?.updateTitle(title) }
         editor.documentStateChanged = { [weak self] in self?.updateDocumentState() }
+        editor.compositionEnded = { [weak self] in
+            guard let self, let notice = deferredNotice else { return }
+            setExternalChangeNotice(notice)
+        }
     }
 
     func setExternalChangeNotice(_ timestamp: Date?) {
+        let waits = timestamp != nil && timestamp != noticeTimestamp && editor.textView.isComposing
+        deferredNotice = waits ? timestamp : nil
+        guard !waits else { return }
         guard timestamp != noticeTimestamp else { return }
         noticeTimestamp = timestamp
         noticeContainer.isHidden = timestamp == nil
@@ -475,6 +484,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         status.stringValue = notice.originalMissing ? String(localized: "The original is missing. Your local text is preserved in a recovery note.", comment: "Shown in a note window when the original file disappeared") : String(localized: "The original changed externally. Your local text is preserved in a recovery note.", comment: "Shown in a note window when the original file changed on disk")
         errorBlock.actionsVisible = true
         errorBlock.dismissVisible = true
+        showsSaveProblem = true
         updateActionAvailability()
         announcements.update(String(localized: "\(status.stringValue) Use Open Recovery.", comment: "VoiceOver announcement. The first value is the visible warning. Open Recovery must match the translated button title"), for: "recovery")
         errorScrollView.isHidden = false
@@ -511,6 +521,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         case .export: status.stringValue = String(localized: "Cannot export: \(reason). Your text remains here. Try again, or export it.", comment: "Shown in a note window when exporting fails. The value is the system error")
         }
         errorBlock.actionsVisible = true
+        errorBlock.dismissVisible = false
+        showsSaveProblem = true
         updateActionAvailability()
         // The blocked text has not been saved, so it can always go to a separate file.
         if editor.state.hasUnsavedEdits { errorBlock.setAction(.saveCopy, visible: true) }
@@ -586,7 +598,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     private func exportText() { exportRequested?() }
     private func saveCopy() { saveCopyRequested?(); restoreRecoveryActionFocus(to: "Save a Copy…") }
     private func closeWithoutSaving() {
-        guard let window else { return }
+        guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Close without saving?", comment: "Title of the confirmation before closing a note whose text could not be saved")
@@ -601,7 +613,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         }
     }
     /// Hides the recovery banner without moving focus.
-    private func hideRecoveryBanner() {
+    func hideRecoveryBanner() {
         showsSaveProblem = false
         errorBlock.hideAll()
         errorScrollView.isHidden = true
@@ -611,13 +623,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
         window?.recalculateKeyViewLoop()
     }
     @objc func dismissRecoveryWarning() {
-        showsSaveProblem = false
-        errorBlock.hideAll()
-        errorScrollView.isHidden = true
-        announcements.update(nil, for: "save")
-        announcements.update(nil, for: "recovery")
-        updateErrorScrollHeight()
-        window?.recalculateKeyViewLoop()
-        window?.makeFirstResponder(editor.textView)
+        hideRecoveryBanner()
+        editor.textView.focusForUser()
+    }
+    /// Find works on this note also when a header button or the window itself has the focus.
+    override func performTextFinderAction(_ sender: Any?) { editor.textView.performTextFinderAction(sender) }
+    func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action != #selector(performTextFinderAction(_:)) || editor.textView.validateUserInterfaceItem(item)
     }
 }

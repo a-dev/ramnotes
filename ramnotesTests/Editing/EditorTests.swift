@@ -744,3 +744,287 @@ extension EditorTests {
         XCTAssertTrue(editor.textView.isEditable)
     }
 }
+
+/// Mouse, menu, focus, position, and composition rules of the editor and its window.
+extension EditorTests {
+    private func linkPoint(_ link: String, in view: PlainTextView) throws -> NSPoint {
+        let manager = try XCTUnwrap(view.layoutManager), container = try XCTUnwrap(view.textContainer)
+        manager.ensureLayout(for: container)
+        let range = (view.string as NSString).range(of: link)
+        let rect = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: NSRange(location: range.location + 2, length: 1),
+            actualCharacterRange: nil), in: container)
+        return NSPoint(x: rect.midX + view.textContainerOrigin.x, y: rect.midY + view.textContainerOrigin.y)
+    }
+
+    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, in view: NSView,
+                       modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: modifiers,
+            timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+
+    private func tab(in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+            isARepeat: false, keyCode: 48))
+    }
+
+    private func external(_ note: NoteSnapshot, text: String) -> NoteSnapshot {
+        NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
+            fileRevision: FileRevision(fingerprint: "external", modifiedAt: Date(timeIntervalSince1970: 1_793_370_900)),
+            text: text, availability: .available, fileObservation: .disk)
+    }
+
+    func testOnlyWebAndMailLinksCanOpen() throws {
+        let view = PlainTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+        view.isRichText = false
+        var opened: [URL] = []
+        view.openURL = { opened.append($0) }
+        for link in ["file:///etc/passwd", "smb://server/share", "ssh://host.example.com", "shortcuts://run-shortcut?name=x",
+                     "ramnotes-login://enable", "ftp://example.com/a"] {
+            view.string = "See \(link) now"
+            let point = try linkPoint(link, in: view)
+            view.updateLinkHover(at: point, modifiers: .command)
+            XCTAssertNil(view.layoutManager?.temporaryAttribute(.underlineStyle, atCharacterIndex: 6, effectiveRange: nil), link)
+            view.setSelectedRange((view.string as NSString).range(of: link))
+            XCTAssertNil(view.selectedLinkURL, link)
+            view.openLink(nil)
+            XCTAssertFalse((view.accessibilityCustomActions() ?? []).contains { $0.name.hasPrefix("Open Link") }, link)
+            XCTAssertNil(PlainTextView.detectedURL(in: view.string, at: 6), link)
+            if let url = URL(string: link) { view.clicked(onLink: url, at: 6) }
+        }
+        XCTAssertEqual(opened, [])
+        for link in ["http://example.com", "HTTPS://example.com", "mailto:me@example.com"] {
+            view.string = "See \(link) now"
+            view.setSelectedRange(NSRange(location: 6, length: 0))
+            view.openLink(nil)
+        }
+        XCTAssertEqual(opened.map { $0.scheme?.lowercased() }, ["http", "https", "mailto"])
+    }
+
+    func testContextMenuOpensTheClickedLinkAndCompositionBlocksPointerLinks() async throws {
+        let prepared = try await makeEditorNote(text: "https://example.com and https://example.org")
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        let window = try XCTUnwrap(controller.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let view = controller.editor.textView
+        var opened: [URL] = []
+        view.openURL = { opened.append($0) }
+        // The selection covers both links, so it names no single one.
+        view.selectAll(nil)
+        let point = try linkPoint("https://example.org", in: view)
+        let menu = try XCTUnwrap(view.menu(for: try mouse(.rightMouseDown, at: point, in: view)))
+        let item = try XCTUnwrap(menu.items.first { $0.action == #selector(PlainTextView.openLink(_:)) })
+        XCTAssertTrue(view.validateUserInterfaceItem(item))
+        view.openLink(item)
+        XCTAssertEqual(opened.map(\.host), ["example.org"])
+
+        view.setMarkedText("x", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: NSRange(location: view.string.utf16.count, length: 0))
+        XCTAssertFalse(view.validateUserInterfaceItem(item))
+        view.openLink(item)
+        view.updateLinkHover(at: point, modifiers: .command)
+        let link = (view.string as NSString).range(of: "https://example.org")
+        XCTAssertNil(view.layoutManager?.temporaryAttribute(.underlineStyle, atCharacterIndex: link.location, effectiveRange: nil))
+        XCTAssertEqual(opened.count, 1)
+    }
+
+    func testKeyboardAccessibilityAndMenusFocusAnEditorThatRefusesAutomaticFocus() async throws {
+        let prepared = try await makeEditorNote()
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        let window = try XCTUnwrap(controller.window)
+        defer { window.orderOut(nil) }
+        window.orderFront(nil)
+        let view = controller.editor.textView
+        func refuseAutomaticFocus() {
+            window.makeFirstResponder(nil)
+            view.preventAutomaticFocus = true
+            window.makeFirstResponder(view)
+            XCTAssertFalse(window.firstResponder === view, "Focus that nobody asked for stays refused")
+        }
+
+        refuseAutomaticFocus()
+        window.sendEvent(try tab(in: window))
+        XCTAssertTrue(window.firstResponder === view, "Tab")
+        XCTAssertEqual(view.string, "original")
+
+        refuseAutomaticFocus()
+        view.setAccessibilityFocused(true)
+        XCTAssertTrue(window.firstResponder === view, "VoiceOver")
+
+        refuseAutomaticFocus()
+        controller.setRecoveryNotice(RecoveryNotice(originalURL: prepared.note.fileURL, recoveryURL: prepared.note.fileURL,
+            originalMissing: false, recoveryNoteID: NoteID()))
+        controller.dismissRecoveryWarning()
+        XCTAssertTrue(window.firstResponder === view, "Dismiss")
+
+        refuseAutomaticFocus()
+        let find = NSMenuItem(title: "Find", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
+        find.tag = NSTextFinder.Action.showFindInterface.rawValue
+        XCTAssertTrue(controller.validateUserInterfaceItem(find))
+        XCTAssertTrue(window.tryToPerform(try XCTUnwrap(find.action), with: find))
+        XCTAssertTrue(controller.editor.scrollView.isFindBarVisible)
+    }
+
+    func testEscapeFromAnotherControlClosesTheFindBarBeforeTheGroup() async throws {
+        let prepared = try await makeEditorNote()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.note, focus: false)
+        let controller = try XCTUnwrap(coordinator.windows[prepared.note.id])
+        let window = try XCTUnwrap(controller.window)
+        let find = NSMenuItem()
+        find.tag = NSTextFinder.Action.showFindInterface.rawValue
+        controller.editor.textView.performTextFinderAction(find)
+        window.makeFirstResponder(nil)
+        window.cancelOperation(nil)
+        XCTAssertFalse(controller.editor.scrollView.isFindBarVisible)
+        XCTAssertTrue(window.isVisible)
+        window.makeFirstResponder(nil)
+        window.cancelOperation(nil)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    func testRebindingDropsAnOpenCompositionAndLateResultsOfTheOldFile() async throws {
+        let prepared = try await makeEditorNote()
+        let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+        try FileManager.default.removeItem(at: prepared.note.fileURL)
+        let target = prepared.fixture.root.appendingPathComponent("target.txt")
+        try Data("target".utf8).write(to: target)
+        let linked = try await prepared.store.relinkNote(prepared.note.id, file: try await prepared.store.acquireFile(target),
+            collectionToken: prepared.collectionToken, locationRevision: prepared.note.locationRevision)
+        editor.textView.string = "old draft"
+        editor.capture()
+        // Wait until the old edit is on its way to the store.
+        while editor.queuedDeliveryCount > 0 { await Task.yield() }
+        editor.textView.setMarkedText("composed", selectedRange: NSRange(location: 8, length: 0),
+                                      replacementRange: NSRange(location: 0, length: 0))
+        var edits = 0
+        var failures = 0
+        editor.localTextEdited = { _ in edits += 1 }
+        editor.statusChanged = { if case .failed = $0 { failures += 1 } }
+
+        XCTAssertTrue(editor.applyRebinding(linked))
+        XCTAssertFalse(editor.textView.hasMarkedText())
+        XCTAssertEqual(editor.textView.string, "target")
+        XCTAssertFalse(editor.state.hasUnsavedEdits)
+        try await editor.flush()
+        XCTAssertEqual(edits, 0, "The old text is not an edit of the new file")
+        XCTAssertEqual(failures, 0, "A late result of the old file must not warn about the new one")
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "target")
+    }
+
+    func testRestorePositionKeepsAViewportScrolledAwayFromTheCaret() async throws {
+        let text = (0..<300).map { "Paragraph \($0)" }.joined(separator: "\n")
+        let prepared = try await makeEditorNote(text: text)
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let editor = controller.editor
+        let clip = editor.scrollView.contentView
+        editor.textView.layoutManager?.ensureLayout(for: try XCTUnwrap(editor.textView.textContainer))
+        editor.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        clip.scroll(to: NSPoint(x: 0, y: 2000))
+        let saved = try JSONDecoder().decode(EditorPosition.self, from: JSONEncoder().encode(editor.editorPosition))
+        clip.scroll(to: .zero)
+
+        editor.restorePosition(saved)
+
+        XCTAssertEqual(clip.bounds.origin.y, 2000, accuracy: 0.5)
+        XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 3, length: 0))
+    }
+
+    func testRestorePositionKeepsAShortNoteBelowTheHeader() async throws {
+        let prepared = try await makeEditorNote(text: "short")
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        for selections in [[EditorPosition.Selection(location: 0, length: 0)], []] {
+            controller.editor.restorePosition(EditorPosition(selections: selections, scrollX: 0, scrollY: 400,
+                hasActiveCaret: true, fileModifiedAt: prepared.note.fileRevision?.modifiedAt))
+            let scrollView = controller.editor.scrollView
+            XCTAssertGreaterThanOrEqual(scrollView.contentInsets.top, HeaderMetrics.height)
+            XCTAssertEqual(scrollView.contentView.bounds.origin.y, -scrollView.contentInsets.top, accuracy: 0.5)
+        }
+    }
+
+    func testRestoredSelectionsAreWholeCharactersAndSeparateRanges() async throws {
+        let cases: [(String, [(Int, Int)], [NSRange])] = [
+            ("A😀BC", [(2, 0)], [NSRange(location: 1, length: 0)]),
+            ("A😀BC", [(2, 1)], [NSRange(location: 1, length: 2)]),
+            ("e\u{301}x", [(1, 1)], [NSRange(location: 0, length: 2)]),
+            ("0123456789", [(12, 3), (20, 3)], [NSRange(location: 10, length: 0)]),
+            ("0123456789", [(2, 3), (12, 3), (20, 3)], [NSRange(location: 2, length: 3)]),
+            ("0123456789", [(6, 2), (0, 3), (2, 2)], [NSRange(location: 0, length: 4), NSRange(location: 6, length: 2)])
+        ]
+        for (text, saved, expected) in cases {
+            let prepared = try await makeEditorNote(text: text)
+            let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+            editor.restorePosition(EditorPosition(selections: saved.map { .init(location: $0.0, length: $0.1) }, scrollX: 0, scrollY: 0,
+                hasActiveCaret: true, fileModifiedAt: prepared.note.fileRevision?.modifiedAt))
+            XCTAssertEqual(editor.textView.selectedRanges.map(\.rangeValue), expected, "\(text) \(saved)")
+        }
+        let prepared = try await makeEditorNote(text: "0123456789")
+        let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+        editor.textView.setSelectedRange(NSRange(location: 2, length: 1))
+        XCTAssertTrue(editor.applyExternal(snapshot(prepared.note, text: "A😀😀")))
+        XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 1, length: 2), "A reload must not split an emoji")
+    }
+
+    func testSettingsAndTintWaitForTheEndOfAComposition() async throws {
+        let prepared = try await makeEditorNote()
+        let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+        let view = editor.textView
+        view.setMarkedText("abc", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 8, length: 0))
+        let before = NSAttributedString(attributedString: try XCTUnwrap(view.textStorage))
+        editor.setFontSize(40)
+        editor.backgroundTone = .purple
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 9, length: 0))
+        XCTAssertTrue(before.isEqual(to: try XCTUnwrap(view.textStorage)), "Marked text keeps its attributes")
+        view.insertText("abc", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(view.string, "originalabc")
+        XCTAssertEqual(view.font?.pointSize, 40)
+        try await editor.flush()
+    }
+
+    func testCancelledCompositionShowsTheExternalChangeWithoutAConflict() async throws {
+        let prepared = try await makeEditorNote()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.note, focus: false)
+        var baseline = prepared.note
+        baseline.fileObservation = .disk
+        coordinator.acceptFileObservation(baseline)
+        let controller = try XCTUnwrap(coordinator.windows[prepared.note.id])
+        let view = controller.editor.textView
+        view.setMarkedText("abc", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 8, length: 0))
+        let change = external(prepared.note, text: "external")
+        coordinator.acceptFileObservation(change)
+        XCTAssertFalse(controller.editor.applyExternal(change))
+        XCTAssertTrue(controller.externalChangeFooter.superview?.isHidden == true, "The editor still shows the earlier text")
+
+        view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        XCTAssertEqual(view.string, "external")
+        XCTAssertFalse(controller.editor.state.hasUnsavedEdits)
+        XCTAssertTrue(controller.externalChangeFooter.superview?.isHidden == false)
+        let pending = await prepared.store.hasPendingEdits()
+        XCTAssertFalse(pending)
+    }
+
+    func testCommittedCompositionIsNotInsertedIntoAnExternalChange() async throws {
+        let prepared = try await makeEditorNote()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.note, focus: false)
+        let controller = try XCTUnwrap(coordinator.windows[prepared.note.id])
+        let view = controller.editor.textView
+        let end = (view.string as NSString).length
+        let committed = view.string + "abc"
+        view.setMarkedText("abc", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: end, length: 0))
+        XCTAssertFalse(controller.editor.applyExternal(external(prepared.note, text: "external")))
+
+        view.unmarkText()
+
+        XCTAssertEqual(view.string, committed)
+        XCTAssertTrue(controller.editor.state.hasUnsavedEdits)
+    }
+}

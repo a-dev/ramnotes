@@ -14,6 +14,21 @@ class GroupWindow: NSWindow {
         super.order(place, relativeTo: otherWin)
     }
 
+    /// True while Tab or Shift-Tab moves the keyboard focus.
+    private(set) var isHandlingTab = false
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown, event.keyCode == 48,
+              event.modifierFlags.isDisjoint(with: [.command, .option]) else { return super.sendEvent(event) }
+        isHandlingTab = true
+        defer { isHandlingTab = false }
+        super.sendEvent(event)
+        // After an automatic focus refusal, the window itself holds the focus.
+        if firstResponder === self, attachedSheet == nil {
+            if event.modifierFlags.contains(.shift) { selectPreviousKeyView(nil) } else { selectNextKeyView(nil) }
+        }
+    }
+
     var escape: (() -> Void)?
     var fontSizeRequested: ((Double?) -> Void)?
     var deleteRequested: (() -> Void)?

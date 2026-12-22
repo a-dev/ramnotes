@@ -186,7 +186,7 @@ final class RecoveryController {
                 if let status = await store.status(controller.editor.note.id) {
                     controller.editor.receive(status)
                     // The warning already appeared in an earlier window for this note.
-                    if case .recoverable = status { controller.dismissRecoveryWarning() }
+                    if case .recoverable = status { controller.hideRecoveryBanner() }
                 }
                 else if controller.editor.note.availability != .available { controller.display(.failed(controller.editor.state.currentRevision, .unavailable, journaled: false)) }
             }

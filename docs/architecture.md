@@ -269,8 +269,8 @@ Batch Open uses one presentation generation and focuses the last selected note.
 `NoteListController` sends actions through `NoteListDelegate`. Each row uses a verified snapshot and any unsaved editor text.
 `SearchIndex` reads application search documents, including file creation dates. Presentation formats results and availability messages.
 
-Editor metadata contains UTF-16 selection ranges, viewport coordinates, caret state, and accepted file timestamps, without note text.
-Restoration clamps positions after layout and reveals the selection. Focus order is independent of the last edit.
+Editor metadata contains UTF-16 selection ranges, viewport coordinates, the text height if the selection was scrolled away, caret state, and accepted file timestamps, without note text.
+Restoration clamps positions after layout, keeps whole characters and separate ranges, and reveals the selection unless the user had scrolled it away and the text height is unchanged. Focus order is independent of the last edit.
 ### Reveal verification
 
 Before a note opens or reappears, `NoteStore` restores default-folder access. Then `FolderScanner` lists the supported files with their paths, file identities, and folder identity.
@@ -298,7 +298,10 @@ Before iCloud evicts an item, its presenter unregisters and then reports an even
 ### Editor events
 
 Verified writes advance the editor's timestamp baseline. `PlainTextView` shares URL detection across pointer, menu, and accessibility actions.
+Detection keeps only `http`, `https`, and `mailto` links, so no action can open another scheme.
 Accessibility actions check the current text before opening a link.
+A rebinding ends the composition without a capture. The editor ignores results of edits sent for an earlier location revision.
+`PlainTextView` refuses automatic focus after an external reset. `GroupWindow` marks Tab, and `focusForUser` serves other direct user actions.
 
 ## Logging
 

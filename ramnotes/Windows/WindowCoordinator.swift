@@ -291,7 +291,9 @@ final class WindowCoordinator: LifecycleEditors {
                 else { self?.recordFocus(note.id) }
             }
             controller.editor.textView.escape = { [weak self] in self?.perform(.escape(transientActive: false)) }
-            (controller.window as? GroupWindow)?.escape = { [weak self] in self?.perform(.escape(transientActive: false)) }
+            (controller.window as? GroupWindow)?.escape = { [weak self, weak controller] in
+                if controller?.editor.textView.closeFindBar() != true { self?.perform(.escape(transientActive: false)) }
+            }
             configureRecovery?(controller)
         }
         if let window = controller.window {

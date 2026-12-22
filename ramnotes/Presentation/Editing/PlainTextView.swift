@@ -4,10 +4,27 @@ import AppKit
 @MainActor
 final class PlainTextView: NSTextView {
     var preventAutomaticFocus = false
-    override var acceptsFirstResponder: Bool { !preventAutomaticFocus && super.acceptsFirstResponder }
+    private var focusAllowed: Bool { !preventAutomaticFocus || (window as? GroupWindow)?.isHandlingTab == true }
+    override var acceptsFirstResponder: Bool { focusAllowed && super.acceptsFirstResponder }
     override func becomeFirstResponder() -> Bool {
-        guard !preventAutomaticFocus else { return false }
-        return super.becomeFirstResponder()
+        guard focusAllowed, super.becomeFirstResponder() else { return false }
+        preventAutomaticFocus = false
+        return true
+    }
+    /// Takes focus for a direct user action. `preventAutomaticFocus` blocks only focus that nobody asked for.
+    func focusForUser() {
+        preventAutomaticFocus = false
+        window?.makeFirstResponder(self)
+    }
+    /// VoiceOver and other assistive apps move the focus here.
+    override func setAccessibilityFocused(_ accessibilityFocused: Bool) {
+        if accessibilityFocused { preventAutomaticFocus = false }
+        super.setAccessibilityFocused(accessibilityFocused)
+    }
+    override func performTextFinderAction(_ sender: Any?) {
+        // The find bar returns the focus to this view when it closes.
+        preventAutomaticFocus = false
+        super.performTextFinderAction(sender)
     }
 
     override func viewDidMoveToWindow() {
@@ -43,24 +60,46 @@ final class PlainTextView: NSTextView {
         }
     }
     override var undoManager: UndoManager? { documentUndo }
+    /// An input method or Writing Tools owns the text. Nothing else may change it or open its links.
+    var isComposing: Bool { hasMarkedText() || isWritingToolsActive }
+    /// Reports the end of marked text, also when the input method cancels it. AppKit sends no
+    /// text change for a cancelled composition.
     var compositionChanged: (() -> Void)?
     var escape: (() -> Void)?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+    /// AppKit's `unmarkText` clears the marked text and inserts it again through the two methods below.
+    /// Only the outermost call reports, so nobody sees the text between those steps.
+    private var compositionCalls = 0
+    private func trackComposition(alwaysReport: Bool = false, _ change: () -> Void) {
+        let wasMarked = hasMarkedText()
+        compositionCalls += 1
+        change()
+        compositionCalls -= 1
+        if compositionCalls == 0, alwaysReport || (wasMarked && !hasMarkedText()) { compositionChanged?() }
+    }
     override func unmarkText() {
-        super.unmarkText()
-        compositionChanged?()
+        trackComposition(alwaysReport: true) { super.unmarkText() }
+    }
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        trackComposition { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
+    }
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        trackComposition { super.insertText(string, replacementRange: replacementRange) }
     }
     override func cancelOperation(_ sender: Any?) {
-        if hasMarkedText() || isWritingToolsActive { super.cancelOperation(sender) }
-        else if enclosingScrollView?.isFindBarVisible == true {
-            let action = NSMenuItem()
-            action.tag = NSTextFinder.Action.hideFindInterface.rawValue
-            performTextFinderAction(action)
-            window?.makeFirstResponder(self)
-        }
-        else { escape?() }
+        if isComposing { super.cancelOperation(sender) }
+        else if !closeFindBar() { escape?() }
+    }
+    /// Returns false if no Find bar is open.
+    func closeFindBar() -> Bool {
+        guard enclosingScrollView?.isFindBarVisible == true else { return false }
+        let action = NSMenuItem()
+        action.tag = NSTextFinder.Action.hideFindInterface.rawValue
+        performTextFinderAction(action)
+        focusForUser()
+        return true
     }
     private var linkTrackingArea: NSTrackingArea?
     private var hoveredLinkRange: NSRange?
@@ -124,7 +163,7 @@ final class PlainTextView: NSTextView {
     }
 
     private func detectedLink(at point: NSPoint) -> NSTextCheckingResult? {
-        guard let manager = layoutManager, let container = textContainer else { return nil }
+        guard !isComposing, let manager = layoutManager, let container = textContainer else { return nil }
         let adjusted = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let index = manager.characterIndex(for: adjusted, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
         guard index < (string as NSString).length else { return nil }
@@ -154,7 +193,7 @@ final class PlainTextView: NSTextView {
     // A caret must be inside the URL. A nonempty selection must be contained in
     // one URL or contain that whole URL, with no second URL intersecting it.
     var selectedLinkURL: URL? {
-        guard !hasMarkedText(), !isWritingToolsActive else { return nil }
+        guard !isComposing else { return nil }
         let ranges = selectedRanges.map(\.rangeValue)
         guard ranges.count == 1, let selection = ranges.first,
               selection.location != NSNotFound,
@@ -177,23 +216,40 @@ final class PlainTextView: NSTextView {
         }) == true {
             menu.removeItem(item)
         }
-        if let item = menu.items.first(where: { $0.action.map { NSStringFromSelector($0).contains("openLink") } ?? false }) {
+        let item: NSMenuItem
+        if let existing = menu.items.first(where: { $0.action.map { NSStringFromSelector($0).contains("openLink") } ?? false }) {
+            item = existing
             item.action = #selector(openLink(_:))
             item.target = nil
         } else {
             menu.addItem(.separator())
-            menu.addItem(withTitle: String(localized: "Open Link", comment: "Text context menu item that opens the link under the cursor. Use Apple's own term, because the system adds the same item and the app matches it by title"), action: #selector(openLink(_:)), keyEquivalent: "")
+            item = menu.addItem(withTitle: String(localized: "Open Link", comment: "Text context menu item that opens the link under the cursor. Use Apple's own term, because the system adds the same item and the app matches it by title"), action: #selector(openLink(_:)), keyEquivalent: "")
         }
+        // The clicked link wins over the link at the selection. AppKit can reuse the menu, so always set it.
+        let clicked = [.rightMouseDown, .leftMouseDown, .otherMouseDown].contains(event.type)
+        item.representedObject = clicked ? detectedLink(at: convert(event.locationInWindow, from: nil))?.url : nil
         return menu
     }
 
+    private func linkURL(for sender: Any?) -> URL? {
+        guard !isComposing else { return nil }
+        return (sender as? NSMenuItem)?.representedObject as? URL ?? selectedLinkURL
+    }
+
     @objc func openLink(_ sender: Any?) {
-        guard let url = selectedLinkURL else { return }
+        guard let url = linkURL(for: sender) else { return }
+        openURL(url)
+    }
+
+    /// Smart Links can add link attributes, which AppKit opens without asking the detector.
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        guard !isComposing, let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)),
+              Self.canOpen(url) else { return }
         openURL(url)
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(openLink(_:)) { return selectedLinkURL != nil }
+        if item.action == #selector(openLink(_:)) { return linkURL(for: item) != nil }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -203,7 +259,7 @@ final class PlainTextView: NSTextView {
             guard let url = match.url else { return nil }
             return NSAccessibilityCustomAction(name: String(localized: "Open Link: \(url.absoluteString)", comment: "VoiceOver custom action that opens a link found in the note. The value is the link address")) { [weak self] in
                 guard let self, self.string == source,
-                      !self.hasMarkedText(), !self.isWritingToolsActive else { return false }
+                      !self.isComposing else { return false }
                 self.openURL(url)
                 return true
             }
@@ -216,7 +272,7 @@ final class PlainTextView: NSTextView {
         guard let text = textStorage?.mutableString, index >= 0, index <= text.length else { return nil }
         let paragraph = text.paragraphRange(for: NSRange(location: min(index, max(text.length - 1, 0)), length: 0))
         let local = text.substring(with: paragraph)
-        return Self.linkDetector?.matches(in: local, range: NSRange(location: 0, length: paragraph.length))
+        return Self.links(in: local)
             .first { NSLocationInRange(index - paragraph.location, $0.range) }?
             .adjustingRanges(offset: paragraph.location)
     }
@@ -226,14 +282,24 @@ final class PlainTextView: NSTextView {
         // after edits or reloads. Compare text because Undo can precede `didChangeText`.
         let text = string
         if detectedLinks == nil || detectedLinksSource != text {
-            detectedLinks = Self.linkDetector?.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) ?? []
+            detectedLinks = Self.links(in: text)
             detectedLinksSource = text
         }
         return detectedLinks ?? []
     }
 
     private static func detectedLink(in text: String, at index: Int) -> NSTextCheckingResult? {
+        links(in: text).first { NSLocationInRange(index, $0.range) }
+    }
+
+    /// Note text can come from other people. Other schemes can mount servers, open files, or run shortcuts.
+    private static func canOpen(_ url: URL) -> Bool {
+        ["http", "https", "mailto"].contains(url.scheme?.lowercased())
+    }
+
+    /// The only source of links for highlighting, menus, clicks, and accessibility.
+    private static func links(in text: String) -> [NSTextCheckingResult] {
         let range = NSRange(location: 0, length: (text as NSString).length)
-        return linkDetector?.matches(in: text, range: range).first { NSLocationInRange(index, $0.range) }
+        return linkDetector?.matches(in: text, range: range).filter { $0.url.map(canOpen) == true } ?? []
     }
 }

@@ -14,7 +14,7 @@ The Commands button in the note list opens the app menus. Shift-Command-? opens 
 | Command-Delete | Move the note to Trash. While you edit text in the note list search field, delete back to the start of that text. |
 | Command-=, Command-minus, Command-0 | Increase, decrease, or reset the note font size |
 | Command-Comma | Open Settings |
-| Escape | Dismiss the current control, then hide the group on the next press |
+| Escape | Dismiss the current control or the Find bar, then hide the group on the next press |
 
 ## Dock and menu bar
 
@@ -26,9 +26,9 @@ Choose Notes Folder… or Return opens the macOS picker in Documents. Select an 
 
 The header contains New Note, Note list, Trash, Background tint, and font size. A blue folder marks a custom-path note. The edited marker indicates unsaved revisions. Tints and font settings stay outside the text file.
 
-Command-click opens a detected link. Open Link and Option-Command-Return also work when the caret is inside a link. A selection can lie inside one link or contain exactly one whole link. A selection that crosses a link boundary partway does not qualify. Composition and Writing Tools disable activation.
+Command-click opens a detected link. Open Link and Option-Command-Return also work when the caret is inside a link. A selection can lie inside one link or contain exactly one whole link. A selection that crosses a link boundary partway does not qualify. In the context menu, Open Link opens the link under the pointer first. Only `http`, `https`, and `mailto` links open. RAMnotes does not highlight or offer other links. Composition and Writing Tools disable activation.
 
-After an external change, the footer shows the modification time. VoiceOver reads the full date and time. Click the editor to resume typing. See [Editing and saving](SPEC.md#editing-and-saving) for recovery behavior.
+After an external change, the footer shows the modification time. VoiceOver reads the full date and time. To resume typing, click the editor, press Tab until the text has focus, or move the VoiceOver keyboard focus to it. Find also works before that. If the change arrives during composition or Writing Tools, the footer waits until they end. See [Editing and saving](SPEC.md#editing-and-saving) for recovery behavior.
 
 When saving fails, the warning shows the actions available for that note. Export writes the displayed text to a file you choose. Restore File Access requires the original file. Locate File lets you select a new binding. Open Original and Open Recovery navigate between related notes. Close Without Saving asks before it discards the pending text and journal.
 

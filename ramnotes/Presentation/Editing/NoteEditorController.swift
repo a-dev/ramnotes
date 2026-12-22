@@ -43,6 +43,11 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     var capturedText: String { lastCapturedText }
     var statusChanged: ((StorageSaveStatus) -> Void)?
     var documentStateChanged: (() -> Void)?
+    /// Composition or Writing Tools ended, and the work that waited for it is done.
+    var compositionEnded: (() -> Void)?
+    /// Settings arrived during a composition. Changing text attributes then would disturb it.
+    private var typographyDeferred = false
+    private var rebinding = false
 
     init(note: NoteSnapshot, store: any EditorNotes, settings: AppSettings = AppSettings(), restoredEdit: EditSnapshot? = nil, flushNote: (@MainActor () async throws -> Void)? = nil) {
         // Drop a buffer the store already saved. Restoring it would reuse old revision numbers.
@@ -110,7 +115,57 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         }, scrollX: origin.x, scrollY: origin.y,
         hasActiveCaret: textView.window?.firstResponder === textView,
         fileModifiedAt: note.fileRevision?.modifiedAt,
-        unsavedRevision: state.hasUnsavedEdits ? state.currentRevision : nil)
+        unsavedRevision: state.hasUnsavedEdits ? state.currentRevision : nil,
+        scrolledAwayTextHeight: selectionScrolledAway ? textView.frame.height : nil)
+    }
+
+    private var selectionScrolledAway: Bool {
+        guard let manager = textView.layoutManager, let container = textView.textContainer else { return false }
+        var visible = scrollView.contentView.bounds
+        // The translucent header covers the top inset.
+        visible.origin.y += scrollView.contentInsets.top - textView.textContainerOrigin.y
+        visible.size.height -= scrollView.contentInsets.top
+        guard visible.height > 0 else { return false }
+        let characters = manager.characterRange(forGlyphRange: manager.glyphRange(forBoundingRect: visible, in: container), actualGlyphRange: nil)
+        let selection = textView.selectedRange()
+        // A caret at the end of the visible characters is on the next, hidden line, except at the end of the text.
+        if selection.length == 0, selection.location == NSMaxRange(characters) {
+            return selection.location < (textView.textStorage?.length ?? 0)
+        }
+        return selection.location < characters.location || NSMaxRange(selection) > NSMaxRange(characters)
+    }
+
+    /// Fits saved ranges to the current text. AppKit requires whole characters and sorted, separate ranges.
+    private static func validSelections(_ ranges: [NSRange], in text: String) -> [NSValue] {
+        let text = text as NSString
+        let fitted = ranges.map { range -> NSRange in
+            let location = min(range.location, text.length)
+            let length = min(range.length, text.length - location)
+            guard location < text.length else { return NSRange(location: location, length: 0) }
+            guard length > 0 else {
+                return NSRange(location: text.rangeOfComposedCharacterSequence(at: location).location, length: 0)
+            }
+            return text.rangeOfComposedCharacterSequences(for: NSRange(location: location, length: length))
+        }
+        var result: [NSRange] = []
+        for range in fitted.filter({ $0.length > 0 }).sorted(by: { $0.location < $1.location }) {
+            if let last = result.last, NSMaxRange(last) > range.location { result[result.count - 1] = NSUnionRange(last, range) }
+            else { result.append(range) }
+        }
+        // Several insertion points are not a valid selection.
+        if result.isEmpty { result = [fitted.first ?? NSRange(location: 0, length: 0)] }
+        return result.map { NSValue(range: $0) }
+    }
+
+    /// Scrolls to the nearest position that the current text allows. The top of the text sits below the header.
+    private func scroll(to origin: NSPoint) {
+        if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+        let clip = scrollView.contentView
+        let top = -clip.contentInsets.top
+        let bottom = max(top, textView.frame.height + clip.contentInsets.bottom - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: min(max(0, origin.x), max(0, textView.bounds.width - clip.bounds.width)),
+                                y: min(max(top, origin.y), bottom)))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     /// Called synchronously after the window has its final frame; no delayed work can
@@ -122,22 +177,16 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         // Restore only onto the text the position was captured for: the file, or the same unsaved edit.
         let unsaved: EditRevision? = state.hasUnsavedEdits ? state.currentRevision : nil
         guard position.fileModifiedAt == note.fileRevision?.modifiedAt, position.unsavedRevision == unsaved,
-              !textView.hasMarkedText(), !textView.isWritingToolsActive else { return }
+              !textView.isComposing else { return }
         scrollView.superview?.layoutSubtreeIfNeeded()
-        if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
-        let length = (textView.string as NSString).length
-        let ranges = position.selections.map { selection in
-            let location = min(selection.location, length)
-            return NSValue(range: NSRange(location: location, length: min(selection.length, length - location)))
-        }
-        textView.selectedRanges = ranges.isEmpty ? [NSValue(range: NSRange(location: 0, length: 0))] : ranges
-        let clip = scrollView.contentView
-        clip.scroll(to: NSPoint(x: min(position.scrollX, max(0, textView.bounds.width - clip.bounds.width)),
-                                y: position.scrollY <= 0 ? -scrollView.contentInsets.top
-                                    : min(position.scrollY, max(0, textView.bounds.height - clip.bounds.height))))
-        scrollView.reflectScrolledClipView(clip)
+        textView.selectedRanges = Self.validSelections(position.selections.map {
+            NSRange(location: $0.location, length: $0.length)
+        }, in: textView.string)
+        // A saved zero means the top of the text, below the header.
+        scroll(to: NSPoint(x: position.scrollX, y: position.scrollY <= 0 ? -scrollView.contentInsets.top : position.scrollY))
         textView.preventAutomaticFocus = !position.hasActiveCaret
-        if !ranges.isEmpty { textView.scrollRangeToVisible(textView.selectedRange()) }
+        let keepsViewport = position.scrolledAwayTextHeight.map { abs($0 - textView.frame.height) < 1 } ?? false
+        if !position.selections.isEmpty, !keepsViewport { textView.scrollRangeToVisible(textView.selectedRange()) }
         if !position.hasActiveCaret, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
         }
@@ -162,6 +211,11 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
 
     func apply(_ settings: AppSettings) {
         self.settings = EditorTypography.normalized(settings)
+        guard !textView.isComposing else {
+            typographyDeferred = true
+            return
+        }
+        typographyDeferred = false
         var settings = self.settings
         if let fontSizeOverride {
             settings.fontSize = fontSizeOverride
@@ -186,7 +240,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     func applyBackground() {
         let color = NoteTonePalette.surface(backgroundTone)
         textView.backgroundColor = color
-        textView.textColor = NoteTonePalette.readable(.textColor, on: color)
+        if textView.isComposing { typographyDeferred = true }
+        else { textView.textColor = NoteTonePalette.readable(.textColor, on: color) }
         textView.insertionPointColor = NoteTonePalette.readable(.textColor, on: color)
         scrollView.backgroundColor = color
         scrollView.contentView.backgroundColor = color
@@ -210,6 +265,12 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             enqueue(.writing(false))
             if let reload = deferredReload { applyExternal(reload) }
         }
+        endComposition()
+    }
+    private func endComposition() {
+        guard !textView.isComposing else { return }
+        if typographyDeferred { apply(settings) }
+        compositionEnded?()
     }
 
     private func enqueue(_ item: Delivery) {
@@ -239,19 +300,24 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         case let .edit(edit, composing: true):
             try? await store.setWriting(true, for: edit.id)
             let status = await store.submit(edit)
-            statusChanged?(status)
+            // A result for an earlier binding says nothing about the file shown now.
+            if edit.locationRevision == note.locationRevision { statusChanged?(status) }
         case let .edit(edit, composing: false):
             do { try await store.finishWriting(edit) }
+            catch where edit.locationRevision != note.locationRevision {}
             catch { statusChanged?(.failed(edit.revision, NoteFailureMapping.operationError(error), journaled: false)) }
         }
     }
 
 
     private func finishInteraction() {
+        guard !rebinding else { return }
         capture()
         if !state.hasUnsavedEdits, let reload = deferredReload { applyExternal(reload) }
+        endComposition()
     }
     func capture() {
+        guard !rebinding else { return }
         // Read once. Each NSTextView.string read copies all the text.
         let text = textView.string
         let changed = text != lastCapturedText
@@ -307,13 +373,20 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     func applyRebinding(_ updated: NoteSnapshot) -> Bool {
         guard updated.id == note.id, updated.collectionToken == note.collectionToken,
               updated.locationRevision.rawValue > note.locationRevision.rawValue else { return false }
-        let revision = max(state.currentRevision, updated.editRevision)
-        state = NoteSaveState(savedRevision: revision)
-        // A dropped delivery can hold the end of a composition.
-        if !outbox.isEmpty { outbox = [.writing(false)] }
-        deferredReload = nil
+        // Ending the composition and replacing the text both report changes. None is an edit of the new file.
+        rebinding = true
+        if textView.hasMarkedText() { textView.inputContext?.discardMarkedText() }
         textView.unmarkText()
         textView.string = updated.text
+        rebinding = false
+        let revision = max(state.currentRevision, updated.editRevision)
+        state = NoteSaveState(savedRevision: revision)
+        // A dropped or running delivery can leave the composition open in the store.
+        if composing || !outbox.isEmpty {
+            outbox = []
+            enqueue(.writing(false))
+        }
+        deferredReload = nil
         textView.undoManager?.removeAllActions()
         lastCapturedText = updated.text
         note = updated
@@ -322,6 +395,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         updateEditability()
         titleChanged?(updated.title)
         documentStateChanged?()
+        endComposition()
         return true
     }
 
@@ -370,14 +444,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         if textView.string != updated.text {
             textView.string = updated.text
             textView.undoManager?.removeAllActions()
-            let length = (updated.text as NSString).length
-            textView.selectedRanges = selection.map { value in
-                let range = value.rangeValue
-                let location = min(range.location, length)
-                return NSValue(range: NSRange(location: location, length: min(range.length, length - location)))
-            }
-            scrollView.contentView.scroll(to: origin)
-            scrollView.reflectScrolledClipView(scrollView.contentView)
+            textView.selectedRanges = Self.validSelections(selection.map(\.rangeValue), in: updated.text)
+            scroll(to: origin)
         }
         hasRecoverableBuffer = false
         updateEditability()
