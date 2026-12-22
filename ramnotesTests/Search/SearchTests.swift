@@ -199,7 +199,7 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(list.tableView(list.table, pasteboardWriterForRow: 0), "Unavailable originals must not be offered as drag exports.")
         let cell = try XCTUnwrap(list.tableView(list.table, viewFor: list.table.tableColumns[0], row: 0))
         let button = try XCTUnwrap(cell.accessibilityChildren()?.compactMap { $0 as? NSButton }
-            .first { $0.toolTip == note.fileURL.path })
+            .first { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
         XCTAssertEqual(button.accessibilityRole(), .button)
         button.performClick(nil)
         XCTAssertEqual(located, note.id)
@@ -899,7 +899,7 @@ extension SearchTests {
         XCTAssertEqual(button.accessibilityRole(), .button)
         XCTAssertEqual(button.title, "")
         XCTAssertEqual(button.imagePosition, .imageOnly)
-        XCTAssertEqual(button.toolTip, "/notes/a.txt")
+        XCTAssertEqual(button.toolTip, PathIsolation.isolate("/notes/a.txt"))
         XCTAssertEqual(button.accessibilityLabel(), "Change note location: \(PathIsolation.isolate("/notes/a.txt"))")
         button.performClick(nil)
         XCTAssertTrue(located)
@@ -923,7 +923,7 @@ extension SearchTests {
         try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
         XCTAssertGreaterThan(list.tableView(list.table, heightOfRow: 0), 0)
         XCTAssertEqual(list.tableView(list.table, heightOfRow: 0), list.tableView(list.table, heightOfRow: 1))
-        let location = try XCTUnwrap(buttons.first { $0.toolTip == note.fileURL.path })
+        let location = try XCTUnwrap(buttons.first { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
         XCTAssertEqual(location.cell?.lineBreakMode, .byTruncatingMiddle)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             cell.appearance = NSAppearance(named: appearance)
@@ -946,7 +946,7 @@ extension SearchTests {
         let cell = try XCTUnwrap(list.tableView(list.table, viewFor: list.table.tableColumns[0], row: 0))
         let children = cell.accessibilityChildren() ?? []
         XCTAssertTrue(children.compactMap { ($0 as? NSTextField)?.stringValue }.contains { $0.contains("needle") })
-        XCTAssertTrue(children.compactMap { $0 as? NSButton }.contains { $0.toolTip == note.fileURL.path })
+        XCTAssertTrue(children.compactMap { $0 as? NSButton }.contains { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
         XCTAssertTrue(list.status.stringValue.contains("1 unavailable file"))
         XCTAssertEqual(list.menu(forRow: 0)?.items.first { $0.title == "Remove from List" }?.toolTip,
                        "Removing this entry does not delete any files.")
@@ -1114,7 +1114,7 @@ extension SearchTests {
             for view in descendants(of: cell) { view.userInterfaceLayoutDirection = direction }
             cell.frame = NSRect(x: 0, y: 0, width: 396, height: 110)
             for _ in 0..<3 { cell.needsLayout = true; cell.layoutSubtreeIfNeeded() }
-            let button = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? NSButton }.first { $0.toolTip == note.fileURL.path })
+            let button = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? NSButton }.first { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
             let buttonCell = try XCTUnwrap(button.cell as? NSButtonCell)
             let image = button.convert(buttonCell.imageRect(forBounds: button.bounds.insetBy(dx: 8, dy: 2)), to: cell)
             // The card content is inset 12 pt for the card and 12 pt inside it.

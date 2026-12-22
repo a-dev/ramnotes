@@ -1044,7 +1044,7 @@ extension RecoveryInteractionTests {
         XCTAssertFalse(stack.arrangedSubviews.contains { $0 is NSButton })
         let messages = stack.arrangedSubviews.compactMap { $0 as? FooterMessage }
         XCTAssertEqual(messages.count, 1)
-        XCTAssertEqual(messages.first?.toolTip, original.path)
+        XCTAssertEqual(messages.first?.toolTip, PathIsolation.isolate(original.path))
         messages.first?.press()
         XCTAssertEqual(host.revealed, [source])
     }

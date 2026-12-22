@@ -194,7 +194,7 @@ Add a translator comment to every string that is ambiguous, short, or has a plac
 Build each sentence from one format string. Never concatenate translated fragments.
 Never use display text as an identifier. Use `setAccessibilityIdentifier` for UI tests.
 Use `Date.FormatStyle` and `.formatted(...)` for dates and numbers. Never hard-code date patterns or separators.
-Wrap file paths and filenames inside sentences with `PathIsolation.isolate(_:)`.
+Wrap file paths and filenames inside sentences with `PathIsolation.isolate(_:)`. It also removes direction controls and turns control characters and line separators into spaces, so use it for tooltips and window titles too.
 
 Add the key to the catalog with a translation for each of the seven other languages, state `translated`. A command-line build does not write new keys into the catalog, so use Xcode or add them by hand.
 

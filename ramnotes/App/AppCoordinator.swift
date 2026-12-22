@@ -674,7 +674,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         retryBatchID = await store.retryableDefaultFolderBatch()?.id
         if let batch = result.batch {
             let renames = batch.entries.filter { $0.state == .moved && $0.sourceURL.lastPathComponent != $0.destination.lastPathComponent }
-            let failures = batch.entries.filter { $0.state != .moved }.map { String(localized: "\(NoteLocationPresentation.path($0.sourceURL)): \($0.message ?? String(localized: "Pending — continues automatically when RAMnotes is next active.", comment: "Reason shown for a note whose move has not finished yet"))", comment: "One line in the move result: a file path, then the reason it was not moved. Both values are inserted as is") }
+            let failures = batch.entries.filter { $0.state != .moved }.map { String(localized: "\(PathIsolation.isolate(NoteLocationPresentation.path($0.sourceURL))): \($0.message ?? String(localized: "Pending — continues automatically when RAMnotes is next active.", comment: "Reason shown for a note whose move has not finished yet"))", comment: "One line in the move result: a file path, then the reason it was not moved. Both values are inserted as is") }
             list.showActionResult(([String(localized: "Moved \(batch.entries.filter { $0.state == .moved }.count) of \(batch.entries.count) notes.", comment: "Result of moving notes to a new default folder. First count is notes moved, second is the total. Plural follows the total")] + renames.map { String(localized: "Renamed \(PathIsolation.isolate($0.sourceURL.lastPathComponent)) → \(PathIsolation.isolate($0.destination.lastPathComponent))", comment: "A file was renamed during a move to avoid a name clash. Both values are file names. The arrow separates old and new name") } + failures + [result.error?.localizedDescription].compactMap { $0 }).joined(separator: "\n"))
         }
         refreshList()
@@ -769,7 +769,7 @@ extension AppCoordinator: SettingsHost {
     var folderStatus: String {
         let status: String
         if switchingFolder { status = String(localized: "Saving edits and switching folder…", comment: "Settings status while the default folder is being changed") }
-        else if let folder { status = String(localized: "Default notes folder: \(NoteLocationPresentation.path(folder.url))", comment: "Settings status. The value is the path of the default notes folder") }
+        else if let folder { status = String(localized: "Default notes folder: \(PathIsolation.isolate(NoteLocationPresentation.path(folder.url)))", comment: "Settings status. The value is the path of the default notes folder") }
         else { status = String(localized: "Default notes folder: Unavailable — choose a folder.", comment: "Settings status when the default notes folder cannot be reached") }
         return status + (diagnostic.stringValue.isEmpty ? "" : "\n" + diagnostic.stringValue)
     }

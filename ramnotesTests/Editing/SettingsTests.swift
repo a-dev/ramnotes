@@ -311,6 +311,14 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(dismiss.frame.intersects(export.frame))
     }
 
+    func testPathIsolationReplacesControlsAndLineSeparatorsWithSpaces() {
+        XCTAssertEqual(PathIsolation.isolate("a\nSaved safely.txt"), "\u{2068}a Saved safely.txt\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("a\r\n\tb\u{85}c"), "\u{2068}a   b c\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("a\u{2028}b\u{2029}c"), "\u{2068}a b c\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("a\u{202E}txt.md"), "\u{2068}atxt.md\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("👩\u{200D}💻 notes.txt"), "\u{2068}👩\u{200D}💻 notes.txt\u{2069}")
+    }
+
     func testPathIsolationDropsDirectionControlsFromNames() {
         XCTAssertEqual(PathIsolation.isolate("a\u{2069}b\u{202E}txt.\u{2066}md\u{202C}"), "\u{2068}abtxt.md\u{2069}")
         XCTAssertEqual(PathIsolation.isolate("ملف\u{200F}.txt"), "\u{2068}ملف\u{200F}.txt\u{2069}")

@@ -192,7 +192,7 @@ final class NoteListCell: NSTableCellView {
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
-        locationButton.attributedTitle = NSAttributedString(string: customLocation ? locationTitle : "", attributes: [
+        locationButton.attributedTitle = NSAttributedString(string: customLocation ? PathIsolation.isolate(locationTitle) : "", attributes: [
             .font: NSFont.systemFont(ofSize: 11 * scale),
             .foregroundColor: unavailable ? NoteTonePalette.readable(.systemRed, on: .controlBackgroundColor) : NoteTonePalette.readable(.secondaryLabelColor, on: .controlBackgroundColor),
             .paragraphStyle: paragraph
@@ -204,7 +204,7 @@ final class NoteListCell: NSTableCellView {
         locationButton.needsDisplay = true
         locationButton.configureTint(customLocation: customLocation, unavailable: unavailable)
         locationButton.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        locationButton.toolTip = path
+        locationButton.toolTip = PathIsolation.isolate(path)
         locationButton.setAccessibilityLabel(String(localized: "Change note location: \(PathIsolation.isolate(path))", comment: "Accessibility label of the location button in a note row. The value is a file path"))
         locationButton.onAction = locationAction
         let title = trashed ? failureTitle : unavailable ? failureTitle + (excerpt == NoteSnapshot.emptyPreview || issueText != nil ? "" : "\n" + excerpt) : excerpt

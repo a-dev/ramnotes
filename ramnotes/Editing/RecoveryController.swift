@@ -107,12 +107,12 @@ final class RecoveryController {
             let text = notice.originalMissing
                 ? String(localized: "Original missing. Local text preserved: \(name)", comment: "Note list footer about a recovery note. The value is the original file name")
                 : String(localized: "External change. Local text preserved: \(name)", comment: "Note list footer about a recovery note. The value is the original file name")
-            stack.addArrangedSubview(FooterMessage(text, toolTip: notice.originalURL.path) { [weak self] in
+            stack.addArrangedSubview(FooterMessage(text, toolTip: PathIsolation.isolate(notice.originalURL.path)) { [weak self] in
                 self?.reveal(notice)
             })
         }
         for record in presentation.records {
-            stack.addArrangedSubview(FooterMessage(Self.listedText(record), toolTip: record.originalURL.path,
+            stack.addArrangedSubview(FooterMessage(Self.listedText(record), toolTip: PathIsolation.isolate(record.originalURL.path),
                 help: String(localized: "Open Preserved Text", comment: "Note row context menu item that opens the text kept for an unavailable note")) { [weak self] in
                 self?.openRetained(record)
             })

@@ -102,7 +102,7 @@ final class RecoveryWindowController: NSWindowController {
     required init?(coder: NSCoder) { nil }
 
     private static func title(for record: RetainedEditSummary) -> String {
-        String(localized: "Recovery — \(record.originalURL.lastPathComponent)", comment: "Title of the recovery viewer window. The value is the original file name")
+        String(localized: "Recovery — \(PathIsolation.isolate(record.originalURL.lastPathComponent))", comment: "Title of the recovery viewer window. The value is the original file name")
     }
 
     /// Replaces the text with a newer version of the same recovery record.

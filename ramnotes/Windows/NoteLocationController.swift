@@ -118,7 +118,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
         if self.isCustomPath {
             folderLabel.stringValue = NoteLocationPresentation.path(file)
             folderLabel.setAccessibilityLabel(String(localized: "Current file path: \(PathIsolation.isolate(NoteLocationPresentation.path(file)))", comment: "Accessibility label of the file path in the Note location panel. The value is a file path"))
-            folderLabel.toolTip = NoteLocationPresentation.path(file)
+            folderLabel.toolTip = PathIsolation.isolate(NoteLocationPresentation.path(file))
         }
         fitContent()
         window.initialFirstResponder = available && !self.isCustomPath ? basename : cancel
@@ -127,7 +127,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
     private func updateFolder() {
         folderLabel.stringValue = NoteLocationPresentation.path(destinationFolder)
-        folderLabel.toolTip = NoteLocationPresentation.path(destinationFolder)
+        folderLabel.toolTip = PathIsolation.isolate(NoteLocationPresentation.path(destinationFolder))
         folderLabel.setAccessibilityLabel(String(localized: "Destination folder: \(PathIsolation.isolate(NoteLocationPresentation.path(destinationFolder)))", comment: "Accessibility label of the destination folder in the Note location panel. The value is a folder path"))
     }
     private func fitContent() {
