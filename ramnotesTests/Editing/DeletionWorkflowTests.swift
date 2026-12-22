@@ -1,5 +1,6 @@
 import ramnotesDomain
 import XCTest
+import Synchronization
 @testable import ramnotes
 
 @MainActor
@@ -200,6 +201,68 @@ final class LocationWorkflowTests: XCTestCase {
         XCTAssertEqual(recordedRevision, EditRevision(rawValue: 2))
     }
 
+    private func setup(_ fixture: TestFixture, fault: @escaping StorageFault = { _ in }) async throws -> (NoteStore, NoteSnapshot, URL) {
+        let store = try NoteStore(support: fixture.root, fault: fault)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+        let directory = selection.url.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return (store, note, directory)
+    }
+
+    func testClosedNoteWithUnsavedEditsMovesWithItsLatestText() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture)
+        guard case .pending = await store.submit(EditSnapshot(id: note.id, collectionToken: note.collectionToken, revision: EditRevision(rawValue: 7),
+            baseRevision: note.fileRevision, text: "unsaved", locationRevision: note.locationRevision)) else { return XCTFail("The edit was not accepted") }
+        let target = directory.appendingPathComponent("moved.txt")
+        let result = try await LocationWorkflow(notes: store).move(note, to: target)
+        guard case .moved = result.outcome else { return XCTFail("Unexpected: \(result)") }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "unsaved")
+    }
+
+    func testRetryKeepsLiveEditorTextAndMovesTheEditor() async throws {
+        let fixture = try TestFixture()
+        let blocked = Mutex(true)
+        let (store, note, directory) = try await setup(fixture, fault: {
+            if $0 == .moveFilesystem, blocked.withLock({ $0 }) { throw NoteOperationError.permissionDenied }
+        })
+        let target = directory.appendingPathComponent("moved.txt")
+        let editor = NoteEditorController(note: note, store: store)
+        let workflow = LocationWorkflow(notes: store)
+        guard case let .interrupted(id) = try await workflow.move(note, to: target, editor: editor).outcome else { return XCTFail("Expected interruption") }
+        XCTAssertTrue(editor.textView.isEditable)
+        editor.textView.string = "typed after the interruption"
+        blocked.withLock { $0 = false }
+        guard case .moved = try await workflow.move(note, to: target, retry: id, editor: editor).outcome else { return XCTFail("Retry failed") }
+        XCTAssertEqual(editor.note.fileURL, target)
+        XCTAssertTrue(editor.textView.isEditable)
+        XCTAssertEqual(editor.textView.string, "typed after the interruption")
+        try await editor.flush()
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "typed after the interruption")
+    }
+
+    func testRetryLocksEditorDeliversTextAcceptsLocationAndReleasesLock() async throws {
+        let note = NoteSnapshot(id: NoteID(), collectionToken: CollectionToken(),
+            fileURL: URL(fileURLWithPath: "/notes/b.md"), fileRevision: nil, text: "draft", availability: .available)
+        for (outcome, events) in [(NoteMoveResult.Outcome.moved, ["lock", "prepareRetry", "acceptLocation", "unlock"]),
+                                  (.unchanged, ["lock", "prepareRetry", "unlock"])] {
+            let editor = StubLocationEditor(note: note, moveRevision: EditRevision(rawValue: 1))
+            let workflow = LocationWorkflow(notes: StubLocationStorage(readResult: .success(note), moveOutcome: outcome))
+            _ = try? await workflow.move(note, to: note.fileURL, retry: UUID(), editor: editor)
+            XCTAssertEqual(editor.events, events)
+        }
+    }
+
+    func testFailedReadAfterADurableMoveIsNotAFailedMove() async throws {
+        let note = NoteSnapshot(id: NoteID(), collectionToken: CollectionToken(),
+            fileURL: URL(fileURLWithPath: "/notes/a.md"), fileRevision: nil, text: "draft", availability: .available)
+        let editor = StubLocationEditor(note: note, moveRevision: EditRevision(rawValue: 0))
+        let workflow = LocationWorkflow(notes: StubLocationStorage(readResult: .failure(NoteOperationError.unavailable), moveOutcome: .moved))
+        guard case .moved = try await workflow.move(note, to: URL(fileURLWithPath: "/notes/b.md"), editor: editor).outcome else { return XCTFail("The move was reported as failed") }
+        XCTAssertEqual(editor.events, ["lock", "prepareMove", "unlock"])
+    }
+
     func testMoveRejectsStaleLocationRevisionAndReleasesEditorLock() async throws {
         let token = CollectionToken()
         let expected = NoteSnapshot(id: NoteID(), collectionToken: token,
@@ -277,7 +340,7 @@ private final class StubLocationEditor: LocationEditor {
     func beginEditingLock(_ token: UUID) -> UUID { events.append("lock"); return token }
     func endEditingLock(_ token: UUID) { events.append("unlock") }
     func prepareForTrackingRemoval() async throws { events.append("prepareRemoval") }
-    func prepareForMove() async throws -> EditRevision { events.append("prepareMove"); return moveRevision }
+    func prepareForMove(retrying: Bool) async throws -> EditRevision { events.append(retrying ? "prepareRetry" : "prepareMove"); return moveRevision }
     func acceptLocation(_ note: NoteSnapshot) { events.append("acceptLocation"); acceptedNote = note; self.note = note }
 }
 
@@ -300,7 +363,8 @@ private actor StubLocationStorage: NoteLocations {
     }
 
     func retryLocationOperation(_ id: UUID) async throws -> NoteMoveResult {
-        throw NoteOperationError.unavailable
+        guard case .moved = moveOutcome else { throw NoteOperationError.unavailable }
+        return NoteMoveResult(noteID: try readResult.get().id, location: NoteLocation(id: try readResult.get().id, revision: LocationRevision()), outcome: moveOutcome)
     }
     func acquireFile(_ url: URL) async throws -> any FileGrant { StubFileGrant(url: url) }
     func acquireDestinationFile(_ url: URL) async throws -> any FileGrant { StubFileGrant(url: url) }
@@ -321,7 +385,7 @@ private actor StubLocationStorage: NoteLocations {
         if let relinkError { throw relinkError }
         return try readResult.get()
     }
-    func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision) async -> NoteMoveResult {
+    func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision?) async -> NoteMoveResult {
         moveCalls += 1
         lastMoveEditRevision = editRevision
         return NoteMoveResult(noteID: id, location: NoteLocation(id: id, revision: locationRevision.advanced()), outcome: moveOutcome)

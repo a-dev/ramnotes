@@ -27,7 +27,7 @@ protocol NoteLocations: Sendable {
     func removeUnavailableNote(_ id: NoteID, collectionToken: CollectionToken, locationRevision: LocationRevision) async throws
     func renewFileAccess(_ id: NoteID, file: any FileGrant, collectionToken: CollectionToken, locationRevision: LocationRevision) async throws -> NoteSnapshot
     func relinkNote(_ id: NoteID, file: any FileGrant, collectionToken: CollectionToken, locationRevision: LocationRevision) async throws -> NoteSnapshot
-    func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision) async -> NoteMoveResult
+    func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision?) async -> NoteMoveResult
 }
 
 protocol EditorNotes: NoteEditing, NoteLocations {

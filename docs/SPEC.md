@@ -50,7 +50,7 @@ Drop files from Finder or choose File > Add Existing Files to register originals
 | Locate File | Binds the note to the selected file. A different identity keeps old retained text separate. |
 | Remove from List | Forgets an unavailable note and its retained text. The file stays on disk. Save a Copy first to keep unsaved text. |
 
-Removal rechecks a missing original. If the file has returned, the note stays registered.
+Removal rechecks a missing original. If the file has returned, the note stays registered. For a note with an interrupted move, removal first tries to finish the move. If that finds the file, the note stays. If Move To can still finish the move, choose it first.
 
 Changing the default folder offers to move its notes. If you decline, the old notes become custom-path notes. Existing custom-path notes stay in place. When a name already exists, the move adds a numbered suffix starting at ` (2)` and preserves the extension case. Launch, activation, and volume mounts can resume interrupted moves. Choose Move To again to retry one. If the note is unavailable, click its location in the list instead. If the original is gone and the copy is unchanged, the retry finishes the move. If the move cannot finish safely, it ends, and every remaining file stays. The note stays at its old location, and is a missing note if the original is gone.
 

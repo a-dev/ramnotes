@@ -6,7 +6,10 @@ extension NoteStore {
     /// `CollectionCatalog.forgetting`), recovery journals, and buffers. Deletes no note file.
     func removeUnavailableNote(_ id: NoteID, collectionToken token: CollectionToken, locationRevision: LocationRevision) throws {
         try validate(token)
-        guard let location = identities.identity(id), location.revision.matches(locationRevision) else { throw NoteOperationError.staleLocation }
+        guard identities.identity(id)?.revision.matches(locationRevision) == true else { throw NoteOperationError.staleLocation }
+        guard !session.writing.contains(id) else { throw NoteOperationError.conflict }
+        try settleMoveBeforeRemoval(id)
+        guard let location = identities.identity(id) else { throw NoteOperationError.staleLocation }
         // Resolve again at both checkpoints: a moved or returned file stays registered.
         func originalIsMissing() -> Bool {
             if let descriptor = location.fileAccess,
@@ -18,7 +21,6 @@ extension NoteStore {
             }
             return StorageFiles.isMissing(URL(fileURLWithPath: location.path))
         }
-        guard !session.writing.contains(id) else { throw NoteOperationError.conflict }
         let availability = records[id]?.availability ?? location.availability
         let needsMissingCheck = availability == .missingOriginal
         guard NoteTrackingRemovalPolicy.permitsRemoval(availability: availability,
@@ -55,12 +57,15 @@ extension NoteStore {
     }
 
     /// Detaches journals that replay can no longer place: the note is unregistered, and the record
-    /// names neither a folder nor a reserved promotion. Run it after `replayRecovery`, which handles
-    /// the other records.
+    /// names no reserved promotion. Run it after `replayRecovery`, which moves the text of the default
+    /// folder to recovery notes. A crash can leave the journal of a custom-path note that a finished move
+    /// of another note removed. While the default folder is unavailable, records with a folder wait.
     func detachUnregisteredJournals() {
         let registered = registeredNoteIDs()
         for record in recovery.load().records where !record.trackingRemoved && record.promotionURL == nil
-            && record.folderIdentity == nil && !registered.contains(record.noteID) {
+            && !registered.contains(record.noteID)
+            && (record.folderIdentity == nil || defaultAccessFailure == nil && activeFolderIdentity != nil
+                && record.folderIdentity != activeFolderIdentity) {
             do { try journals.detach(record) }
             catch { emit(.failed(record.noteID, NoteFailureMapping.operationError(error))) }
         }

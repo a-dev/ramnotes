@@ -65,8 +65,7 @@ extension NoteStore {
             if let requestedID, original.id != requestedID { continue }
             if unfinished.contains(original.id) {
                 var retained = original
-                // Without a parent identity, the file at the path belongs to a note that moved there.
-                if original.parentResource == nil || (try? StorageFiles.supported(URL(fileURLWithPath: original.path))) != true {
+                if !holdsOwnFile(original) {
                     retained.availability = .unavailable(reason: String(localized: "A location operation needs retry or review.", comment: "Reason shown for a note whose unfinished move or rename must be retried"))
                 }
                 custom.append(retained)

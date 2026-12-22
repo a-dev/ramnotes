@@ -13,24 +13,36 @@ enum LocationFiles {
     /// `url` is the file the effects will touch: under coordination, the claimed URL.
     static func verifySource(_ source: NoteLocationRecord, revision: FileRevision?, at url: URL) throws {
         guard let revision, try StorageFiles.supported(url),
-              try StorageFiles.resourceID(url.deletingLastPathComponent()) == source.parentResource,
+              isInRecordedFolder(source, at: url),
               try evidence(url) == source.resource ?? missingFileID,
               try StorageFiles.locationRevision(url) == revision else { throw NoteOperationError.conflict }
         guard try StorageFiles.linkCount(url) ?? 1 <= 1 else { throw NoteOperationError.conflict }
+    }
+
+    /// A file grant can come without access to the folder. Then the file ID must prove the original, so a
+    /// file without an ID does not pass. A folder that can be read must be the recorded one.
+    static func isInRecordedFolder(_ source: NoteLocationRecord, at url: URL) -> Bool {
+        guard let recorded = source.parentResource,
+              let current = try? StorageFiles.resourceID(url.deletingLastPathComponent()) else {
+            return source.resource != nil && source.resource != missingFileID
+        }
+        return current == recorded
     }
 
     /// True only when nothing is left at the path of the original and its volume is reachable. The folder of
     /// the original can be gone too. A lost volume or denied access is never a deletion.
     static func isSourceMissing(_ source: NoteLocationRecord, at url: URL) -> Bool {
         if StorageFiles.isMissing(url) { return true }
-        guard let parent = source.parentResource, parent.hasPrefix("vol:"), let end = parent.lastIndex(of: ":") else { return false }
+        guard let known = source.parentResource ?? source.resource, known.hasPrefix("vol:"), let end = known.lastIndex(of: ":") else { return false }
         var existing = url, info = stat()
         while lstat(existing.path, &info) != 0 {
             guard errno == ENOENT, existing.path != "/" else { return false }
             existing.deleteLastPathComponent()
         }
-        return existing != url && (try? StorageFiles.resourceID(existing))?.hasPrefix(parent[...end]) == true
+        return existing != url && (try? StorageFiles.resourceID(existing))?.hasPrefix(known[...end]) == true
     }
+
+    static func isReadable(_ url: URL) -> Bool { FileManager.default.isReadableFile(atPath: url.path) }
 
     /// True when a different file took the path of the original. An edit in place keeps the file ID, and a
     /// restored copy keeps the bytes, so both must differ.

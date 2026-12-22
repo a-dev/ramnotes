@@ -6,7 +6,7 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     let id: UUID
     let noteID: NoteID
     let collectionToken: CollectionToken
-    let originalURL: URL
+    private(set) var originalURL: URL
     var folderIdentity: String? = nil
     var originalResourceIdentity: String? = nil
     let baseRevision: FileRevision?
@@ -20,6 +20,15 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     var promotionParentResource: String? = nil
     var promotionResource: String? = nil
     var promotedNoteID: NoteID?
+
+    /// The same text for the new location of its note. A reserved promotion stays, so a retry reuses its file.
+    func moved(to url: URL, folderIdentity: String?, resourceIdentity: String?) -> RecoveryRecord {
+        var copy = self
+        copy.originalURL = url
+        copy.folderIdentity = folderIdentity
+        copy.originalResourceIdentity = resourceIdentity
+        return copy
+    }
 }
 
 struct NoteAccessDescriptor: Codable, Equatable, Sendable {

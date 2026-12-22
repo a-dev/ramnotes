@@ -21,16 +21,7 @@ enum RecoveryPolicy {
                         verifiedRelocation: Bool = false) -> RecoveryRecord {
         if let prior, prior.editRevision == edit.revision, prior.text == edit.text {
             guard verifiedRelocation, let folderIdentity, let resourceIdentity else { return prior }
-            var rebound = RecoveryRecord(id: prior.id, noteID: prior.noteID, collectionToken: prior.collectionToken,
-                originalURL: url, folderIdentity: folderIdentity, originalResourceIdentity: resourceIdentity,
-                baseRevision: prior.baseRevision, editRevision: prior.editRevision, text: prior.text,
-                createdAt: prior.createdAt, reason: prior.reason, promotedNoteID: prior.promotedNoteID)
-            rebound.trackingRemoved = prior.trackingRemoved
-            rebound.promotionURL = prior.promotionURL
-            rebound.promotionAccess = prior.promotionAccess
-            rebound.promotionParentResource = prior.promotionParentResource
-            rebound.promotionResource = prior.promotionResource
-            return rebound
+            return prior.moved(to: url, folderIdentity: folderIdentity, resourceIdentity: resourceIdentity)
         }
         // Only a later edit continues the prior record. Anything else is separate text.
         let prior = prior.flatMap { $0.editRevision < edit.revision ? $0 : nil }

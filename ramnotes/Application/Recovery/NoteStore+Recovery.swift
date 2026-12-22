@@ -122,7 +122,7 @@ extension NoteStore {
                                         recoveryNoteID: note.id, sourceNoteID: edit.id)
             try checkpointMemoryCatalog { catalog in
                 catalog.recoveryLinks[record.id] = notice
-                catalog.notes[note.id]?.access = record.promotionAccess
+                if catalog.notes[note.id]?.fileAccess == nil { catalog.notes[note.id]?.access = record.promotionAccess }
             }
             accessLeases[note.id] = [promotionLease ?? retainedDefault].compactMap { $0 }
             startObserving()

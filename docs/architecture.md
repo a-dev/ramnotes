@@ -65,7 +65,7 @@ A revision counts as journaled only when the active slot holds that exact revisi
 Detaching writes the `Retained/` record before it empties the slot.
 
 Startup replays journals before it cleans up unregistered notes. Discovery can drop a missing note whose journal holds the only copy of its text. Replay promotes that text to a recovery note.
-Startup cleanup then detaches an unregistered note's journal that has no folder identity and no reserved promotion. It never deletes text. All other journals stay in their slots for a later replay.
+Startup cleanup then detaches an unregistered note's journal that has no reserved promotion and names no folder. While the default folder is available, it also detaches one that names another folder. Detached text stays listed in Recovery, and cleanup never deletes text. All other journals stay in their slots for a later replay.
 
 ### Catalog checkpoints
 
@@ -176,6 +176,7 @@ The barrier orders writes. Power loss can still discard the newest checkpoint fr
 `LocationOperationState` defines evidence requirements and stage transitions. Incomplete evidence cannot authorize execution.
 `LocationFiles.coordinate` retains one two-file coordination claim through verification and durable checkpoints.
 It checks resource identity, parent identity, revision, and link count before effects.
+A file grant can come without access to the source folder. The file ID must then prove the original, and an original without a file ID does not move.
 Cross-volume cleanup verifies both copies before source removal. Restart leaves replacements at the old path untouched.
 
 A copy is verified by its content digest and file ID. Its date is not compared, because HFS+, FAT, and ExFAT truncate dates. The source must still match its exact revision before removal.
@@ -184,25 +185,29 @@ A same-volume rename is verified by the file ID of the original. On a volume wit
 A case-only rename changes one folder entry, so it is always a rename. It runs only after both spellings prove to be one file, so it cannot replace a different file.
 
 A move is rejected with `destinationOccupied` when another note is registered at the destination, even if the file of that note is missing. Default-folder reservations skip such names.
-A commit after source removal cannot be rejected. If another registration holds the path, the moved note owns the file there. A second registration of the same file, or a missing default-folder note, leaves the catalog. Its unsaved text moves to one recovery note, or stays as one detached record if it was only in the journal of a custom-path note.
+A commit after source removal cannot be rejected. If another registration holds the path, the moved note owns the file there. A second registration of the same file, or a missing default-folder note, leaves the catalog. Its unsaved text moves to one recovery note, or stays as one detached record if it was only in the journal of a custom-path note, for example after a crash.
 A missing custom-path note, or a note with its own unfinished move, stays in the catalog without its parent identity. The list shows it as unavailable, also after the file of the moved note gets a new file ID. The user can locate it or remove it.
 
 A failure between a copy and its checkpoint leaves both files and a `prepared` operation. Automatic resume never continues from matching text.
 Retry by the user continues when the source is intact and the file at the destination has the same bytes and the copied date. The recorded path was free when the operation started.
 If the source is missing on a reachable volume, Retry finishes the move when the destination has the same bytes. This also finishes a rename on a volume without file IDs.
 If a different file took the source path after a verified copy, Retry finishes the move and does not touch that file. Both the file ID and the digest must differ from the source, and the copy must still match its checkpoint.
-Otherwise, Retry ends the operation if it finds other content at the destination, a changed source, or a verified copy that was edited. The note keeps the file at its source path. If the source is missing, the note becomes a missing note. Every file stays. RAMnotes removes a destination file only when it just created that file and the flush failed.
+Otherwise, Retry ends the operation if it finds other content at the destination, a changed source, a missing destination folder, or a verified copy that was edited or deleted. The note keeps the file at its source path. If the source is missing, the note becomes a missing note. Every file stays. RAMnotes removes a destination file only when it just created that file and the flush failed.
 After a verified copy, if the source is gone, Retry binds the note to the note file at the recorded path.
 
 `FolderScanner` hides the destination of an unfinished move, for folder and file grants, before and after the checkpoint. Until the source is removed, it hides a copy only while the source is intact, so the only remaining copy is always listed. When Retry finishes the move, that second registration leaves the catalog as described above. A different file at that path is a normal note.
 A scan reports each NoteID once, also when the default folder is unreadable.
+
+Resume and Retry restore the grants of both files. `LocationWorkflow` locks the open editor for Retry as for a first move, but only journals its text, because no save can run before the move ends. The text then follows the note.
+A closed note has no editor revision. Storage flushes its pending edits before the move.
 
 Move To uses this transaction with a destination-file grant from the Save panel.
 File-only moves copy before removing the source, even on the same volume. A case-only rename is the exception.
 The transaction checkpoints the new file bookmark after destination verification and before source removal.
 A crash before that checkpoint can require selecting the destination again. The recorded operation remains available for verified retry.
 Access leases remain active through effects, persistence, and observer updates.
-After catalog commit, the workflow rebinds journals and pending edits before completion.
+After catalog commit, the workflow rebinds journals and pending edits before completion. A journal keeps its reserved recovery file.
+The committed location is final. An outside edit, a deletion, or a lost disk does not stop completion. A moved note keeps only its file grant.
 
 Moves flush destination files. Parent syncing requires folder access, so file-only moves cannot promise directory durability across power loss.
 Identity checks and catalog checkpoints still precede source removal.
@@ -220,6 +225,7 @@ Save a Copy completes composition and locks editing without flushing or resolvin
 The original binding, retained edits, and conflict state remain intact.
 
 `NoteTrackingRemovalPolicy` checks availability before removal. For a missing original, storage rechecks the bookmark and path. It commits catalog removal before clearing journals and releasing grants.
+An unfinished move is settled first, as Retry does, and the note stays if its file is found. Removal is refused while the original is in place or while Retry can still finish the move. If a disk, folder, or file of the move is lost, removal forgets the move and leaves every remaining file.
 
 ## Trash and export
 

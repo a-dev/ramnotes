@@ -416,7 +416,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     func move(to url: URL) async throws -> NoteMoveResult {
         try await locations.move(note, to: url, editor: self)
     }
-    func prepareForMove() async throws -> EditRevision {
+    func prepareForMove(retrying: Bool) async throws -> EditRevision {
         guard !textView.isWritingToolsActive else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish Writing Tools before moving the note.", comment: "Error when Writing Tools is active and the user moves a note"))
         }
@@ -424,6 +424,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         if textView.string != lastCapturedText { capture() }
         await delivery?.value
         try Task.checkCancellation()
+        guard !retrying else { return state.currentRevision }
         try await flushNote()
         if let status = await store.status(note.id) { receive(status) }
         return state.savedRevision

@@ -145,13 +145,13 @@ final class NoteRulesTests: XCTestCase {
         let id = NoteID()
         func state(stage: LocationOperationStage = .prepared, resource: String? = nil,
                    sourceID: NoteID? = nil, sourceResource: String? = "source",
-                   sourceParent: String? = "parent", revision: FileRevision? = FileRevision(fingerprint: "f", modifiedAt: .distantPast),
+                   revision: FileRevision? = FileRevision(fingerprint: "f", modifiedAt: .distantPast),
                    destinationParent: String? = "destination", name: String? = "Moved.txt") -> LocationOperationState {
             LocationOperationState(noteID: id, sourceID: sourceID ?? id, sourceResource: sourceResource,
-                sourceParentResource: sourceParent, expectedFileRevision: revision,
+                expectedFileRevision: revision,
                 destinationParentResource: destinationParent, destinationName: name, stage: stage, destinationResource: resource)
         }
-        for incomplete in [state(sourceID: NoteID()), state(sourceResource: nil), state(sourceParent: nil),
+        for incomplete in [state(sourceID: NoteID()), state(sourceResource: nil),
                            state(revision: nil), state(destinationParent: nil), state(name: nil),
                            state(name: "bad"), state(stage: .destinationVerified),
                            state(stage: .destinationVerified, resource: "")] {

@@ -22,20 +22,18 @@ public struct LocationOperationState: Equatable, Sendable {
     public let noteID: NoteID
     public let sourceID: NoteID
     public let sourceResource: String?
-    public let sourceParentResource: String?
     public let expectedFileRevision: FileRevision?
     public let destinationParentResource: String?
     public let destinationName: String?
     public private(set) var stage: LocationOperationStage
     public private(set) var destinationResource: String?
 
-    public init(noteID: NoteID, sourceID: NoteID, sourceResource: String?, sourceParentResource: String?,
+    public init(noteID: NoteID, sourceID: NoteID, sourceResource: String?,
                 expectedFileRevision: FileRevision?, destinationParentResource: String?, destinationName: String?,
                 stage: LocationOperationStage, destinationResource: String?) {
         self.noteID = noteID
         self.sourceID = sourceID
         self.sourceResource = sourceResource
-        self.sourceParentResource = sourceParentResource
         self.expectedFileRevision = expectedFileRevision
         self.destinationParentResource = destinationParentResource
         self.destinationName = destinationName
@@ -44,7 +42,7 @@ public struct LocationOperationState: Equatable, Sendable {
     }
 
     public func validateForExecution() throws {
-        guard noteID == sourceID, sourceResource != nil, sourceParentResource != nil,
+        guard noteID == sourceID, sourceResource != nil,
               expectedFileRevision != nil, destinationParentResource != nil,
               let destinationName, NoteFilename(destinationName) != nil,
               stage == .prepared || destinationResource?.isEmpty == false else { throw Failure.missingEvidence }
