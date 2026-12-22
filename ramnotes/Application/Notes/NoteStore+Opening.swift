@@ -69,9 +69,11 @@ extension NoteStore {
         let identity = (try? StorageFiles.resourceID(selectedURL)) ?? identities.mapping.first {
             Self.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), selectedURL)
         }?.parentResource
-        let custom = try customLocations(defaultURL: selectedURL)
+        // Resolving a bookmark for each note would dominate a launch. The listing proves which notes did not move.
+        let candidates = FolderScanner.Candidates.capture(selectedURL, failure: accessFailure)
+        let custom = try customLocations(defaultURL: selectedURL, unchanged: candidates.unchangedIDs(previous: identities.mapping))
         let result = try scanner.run(selectedURL, identities: identities, cache: bodyCache, collectionToken: token,
-                                     custom: custom, defaultFailure: accessFailure, check: { try Task.checkCancellation() })
+                                     custom: custom, defaultFailure: accessFailure, prepared: candidates, check: { try Task.checkCancellation() })
         // Commit first: it clears the failure of a note that the scan found again.
         try commitIdentities(result.discovery)
         let notes = result.snapshots.map { note in

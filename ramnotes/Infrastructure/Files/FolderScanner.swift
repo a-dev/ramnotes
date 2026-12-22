@@ -67,6 +67,8 @@ struct FolderScanner: Sendable {
     /// overlapping scans don't multiply disk load.
     private static let queue = DispatchQueue(label: "ramnotes.folder-scanner", qos: .utility)
     let readBody: @Sendable (URL) throws -> Data
+    /// Small, so that a file is rarely evicted between the placeholder check and the preparation.
+    private static let readBatch = 64
 
     func scan(_ folder: URL, identities: IdentityMap, cache: [String: CachedBody],
               collectionToken: CollectionToken, custom: [NoteLocationRecord] = [], defaultFailure: NoteOperationError? = nil, candidates: Candidates? = nil) async throws -> Scan {
@@ -138,8 +140,7 @@ struct FolderScanner: Sendable {
         }
         try Self.checkParents(parents)
         var cache = cache
-        var snapshots: [NoteSnapshot] = []
-        for identity in mapping {
+        func snapshot(_ identity: NoteLocationRecord, with coordinator: NSFileCoordinator? = nil) throws -> NoteSnapshot {
             try check()
             var note: NoteSnapshot
             if identity.availability != .available {
@@ -149,12 +150,28 @@ struct FolderScanner: Sendable {
                 // Enumeration is evidence for bookmark reuse, not permission to bind
                 // replacement bytes to the enumerated file's identity.
                 note = Self.snapshot(id: identity.id, url: URL(fileURLWithPath: identity.path), collectionToken: collectionToken,
-                    editRevision: EditRevision(rawValue: 0), cache: &cache, readBody: readBody)
+                    editRevision: EditRevision(rawValue: 0), cache: &cache, readBody: readBody, coordinator: coordinator)
                 note.locationRevision = identity.revision
                 if note.availability == .available { try Self.checkIdentity(identity) }
             }
-            snapshots.append(note)
+            return note
         }
+        // A launch reads every note, so prepare those reads in batches. Later scans read few files.
+        var loaded: [NoteID: NoteSnapshot] = [:]
+        let unread = mapping.filter { $0.availability == .available && cache[$0.path] == nil }
+        for start in stride(from: 0, to: unread.count, by: Self.readBatch) {
+            // Without a pool, the temporary objects of every read stay in memory until the scan ends.
+            try autoreleasepool {
+                let batch = unread[start..<min(start + Self.readBatch, unread.count)].filter {
+                    (try? StorageFiles.isPlaceholder(URL(fileURLWithPath: $0.path))) == false
+                }
+                guard !batch.isEmpty else { return }
+                try StorageFiles.prepareReading(batch.map { URL(fileURLWithPath: $0.path) }) { coordinator in
+                    for identity in batch { loaded[identity.id] = try snapshot(identity, with: coordinator) }
+                }
+            }
+        }
+        let snapshots = try mapping.map { try loaded[$0.id] ?? snapshot($0) }
         try Self.checkParents(parents)
         let live = Set(mapping.map(\.path))
         return Scan(discovery: IdentityDiscovery(folderIdentity: key, folderURL: folder, mapping: mapping),
@@ -192,9 +209,10 @@ struct FolderScanner: Sendable {
     }
 
     static func snapshot(id: NoteID, url: URL, collectionToken: CollectionToken, editRevision: EditRevision,
-                         cache: inout [String: CachedBody], readBody: @Sendable (URL) throws -> Data) -> NoteSnapshot {
+                         cache: inout [String: CachedBody], readBody: @Sendable (URL) throws -> Data,
+                         coordinator: NSFileCoordinator? = nil) -> NoteSnapshot {
         do {
-            let value = try read(url, cache: &cache, readBody: readBody)
+            let value = try read(url, cache: &cache, readBody: readBody, coordinator: coordinator)
             return NoteSnapshot(id: id, collectionToken: collectionToken, fileURL: url, fileRevision: value.revision, text: value.text, availability: .available, editRevision: editRevision, createdAt: value.createdAt)
         } catch {
             return NoteSnapshot(id: id, collectionToken: collectionToken, fileURL: url, fileRevision: nil, text: "", availability: StorageFiles.isMissing(url) ? .missingOriginal : .unavailable(reason: error.localizedDescription), accessFailure: NoteFailureMapping.accessFailure(error), editRevision: editRevision)
@@ -204,7 +222,8 @@ struct FolderScanner: Sendable {
     /// Takes the stamp before the read. If a write races the read, the stamp is old and
     /// mismatches next time. It never marks newer bytes as unchanged.
     static func read(_ url: URL, cache: inout [String: CachedBody],
-                     readBody: @Sendable (URL) throws -> Data) throws -> (text: String, revision: FileRevision, createdAt: Date?) {
+                     readBody: @Sendable (URL) throws -> Data,
+                     coordinator: NSFileCoordinator? = nil) throws -> (text: String, revision: FileRevision, createdAt: Date?) {
         let stamp = try? StorageFiles.stamp(url)
         // A symlink put in place of a moved file can have the same stamp. Check the file again.
         if let stamp, let cached = cache[url.path], cached.stamp == stamp, (try? StorageFiles.supported(url)) == true {
@@ -217,7 +236,7 @@ struct FolderScanner: Sendable {
             return (cached.text, cached.revision, stamp.created)
         }
         do {
-            let value = try StorageFiles.read(url, readBody: readBody)
+            let value = try StorageFiles.read(url, readBody: readBody, coordinator: coordinator ?? NSFileCoordinator(filePresenter: nil))
             if let stamp { cache[url.path] = CachedBody(stamp: stamp, text: value.text, revision: value.revision) }
             else { cache[url.path] = nil }
             return (value.text, value.revision, stamp?.created ?? StorageFiles.creationDate(url))

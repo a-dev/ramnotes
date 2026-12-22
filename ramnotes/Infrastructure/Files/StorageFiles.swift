@@ -212,12 +212,13 @@ enum StorageFiles {
 
     static func read(_ url: URL, readBody: @Sendable (URL) throws -> Data = readNote,
                      startDownload: (URL) throws -> Void = startDownloading,
-                     isPlaceholder: (URL) throws -> Bool = isPlaceholder) throws -> (text: String, revision: FileRevision) {
+                     isPlaceholder: (URL) throws -> Bool = isPlaceholder,
+                     coordinator: NSFileCoordinator = NSFileCoordinator(filePresenter: nil)) throws -> (text: String, revision: FileRevision) {
         guard try supported(url) else { throw NoteOperationError.unavailable }
         // Uncoordinated: a coordinated read of a placeholder would wait for the download.
         try requireDownloaded(url, startDownload: startDownload, isPlaceholder: isPlaceholder)
         // One claim, so that the date and the bytes describe the same write.
-        let (data, modified) = try coordinateReading(url) { claimed in
+        let (data, modified) = try coordinateReading(url, with: coordinator) { claimed in
             let data = try readBody(claimed)
             var claimed = claimed
             claimed.removeAllCachedResourceValues()
@@ -253,8 +254,8 @@ enum StorageFiles {
     }
 
     /// Runs `work` on a supported file under one coordinated read claim.
-    static func coordinateReading<T>(_ url: URL, work: (URL) throws -> T) throws -> T {
-        let coordinator = NSFileCoordinator(filePresenter: nil)
+    static func coordinateReading<T>(_ url: URL, with coordinator: NSFileCoordinator = NSFileCoordinator(filePresenter: nil),
+                                     work: (URL) throws -> T) throws -> T {
         var failure: NSError?
         var result: Result<T, Error>?
         coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { safeURL in
@@ -266,6 +267,20 @@ enum StorageFiles {
         if let failure { throw failure }
         guard let result else { throw NoteOperationError.unavailable }
         return try result.get()
+    }
+
+    /// Prepares many reads with one request to the coordination service, which otherwise costs about 1 ms per file.
+    /// This claims nothing: `work` still coordinates each read, with the coordinator that it receives.
+    /// Pass only downloaded files, because preparing a placeholder downloads it.
+    static func prepareReading(_ urls: [URL], work: (NSFileCoordinator) throws -> Void) throws {
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var result: Result<Void, Error>?
+        coordinator.prepare(forReadingItemsAt: urls, options: [], writingItemsAt: [], options: [], error: nil) { finished in
+            result = Result { try work(coordinator) }
+            finished()
+        }
+        // Preparation is only a speedup. Without it, each read makes its own request.
+        try result?.get() ?? work(NSFileCoordinator(filePresenter: nil))
     }
 
     /// Export targets come from a Save panel. When the file exists, the user has already

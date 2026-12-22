@@ -280,8 +280,8 @@ Editor metadata contains UTF-16 selection ranges, viewport coordinates, the text
 Restoration clamps positions after layout, keeps whole characters and separate ranges, and reveals the selection unless the user had scrolled it away and the text height is unchanged. Focus order is independent of the last edit.
 ### Reveal verification
 
-Before a note opens or reappears, `NoteStore` restores default-folder access. Then `FolderScanner` lists the supported files with their paths, file identities, and folder identity.
-The scan runs outside the `NoteStore` actor, so saves continue. `NoteStore` uses the same list for bookmark checks and discovery.
+Before a note opens or reappears, and when the app opens the notes folder, `NoteStore` restores default-folder access. Then `FolderScanner` lists the supported files with their paths, file identities, and folder identity.
+The scan in `openSelectedFolder` runs on the `NoteStore` actor. Later scans run outside it, so saves continue. `NoteStore` uses the same list for bookmark checks and discovery.
 
 `NoteStore` does not resolve the bookmark of a default-folder note when all these conditions are true:
 
@@ -294,6 +294,10 @@ The scan runs outside the `NoteStore` actor, so saves continue. `NoteStore` uses
 All other notes resolve their bookmarks. This includes custom-path notes and notes with missing or duplicate file identities.
 
 `StorageFiles.readNote` reads note bodies for scans, saves, moves, and registration. It opens the file once without following a symlink, checks the type and the size on that descriptor, and reads at most `noteSizeLimit` plus one byte. `requireNoteSize` applies the same limit before a write. Do not read note files with `Data(contentsOf:)`.
+
+Each file is read under its own coordinated claim. For files without cached text, for example at launch, the scanner first calls `StorageFiles.prepareReading` with batches of 64 files. This replaces most of the separate requests to the coordination service. The preparation gives no claim. The scanner leaves out files that are not downloaded, because the preparation would download them.
+
+After `openSelectedFolder`, the app reconciles once. This pass finds changes made before the folder observer started, and records the file dates for the editors. It uses the cached text of unchanged files.
 
 The scanner checks each file identity after it reads the text, and the folder identity before and after the scan.
 `NoteStore` advances `scanEpoch` when the records, identities, default folder, or access failures change.

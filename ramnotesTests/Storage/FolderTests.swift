@@ -1210,6 +1210,96 @@ extension FolderTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.fileURL.path))
     }
 
+    func testLaunchResolvesBookmarksOnlyForNotesThatAreNotInPlace() async throws {
+        let fixture = try TestFixture()
+        let hooks = FolderHookRecorder()
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks.hooks)
+        let folder = await store.defaultFolder()
+        for index in 0..<4 { try Data("note \(index)".utf8).write(to: folder.appendingPathComponent("\(index).txt")) }
+        let first = try await store.openSelectedFolder()
+        XCTAssertEqual(first.notes.count, 4)
+
+        let reads = CollectionReadRecorder(), beforeLaunch = hooks.counts
+        let unchanged = try NoteStore(support: fixture.root, folderAccessHooks: hooks.hooks, readBody: reads.read)
+        let second = try await unchanged.openSelectedFolder()
+        XCTAssertEqual(Set(second.notes.map(\.id)), Set(first.notes.map(\.id)))
+        XCTAssertEqual(hooks.counts.resolved, beforeLaunch.resolved)
+        XCTAssertEqual(hooks.counts.bookmarked, beforeLaunch.bookmarked)
+        XCTAssertEqual(reads.paths.count, 4)
+        // The app reconciles after it opens the folder. That pass must not repeat the reads.
+        try await unchanged.reconcile(collectionToken: second.collectionToken)
+        XCTAssertEqual(hooks.counts.resolved, beforeLaunch.resolved)
+        XCTAssertEqual(reads.paths.count, 4)
+
+        let note = try XCTUnwrap(first.notes.first)
+        let moved = try makeFolder(named: "Outside", in: fixture.root, text: "sibling").appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: note.fileURL, to: moved)
+        hooks.redirect(note.fileURL, to: moved)
+        let beforeMove = hooks.counts.resolved
+        let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks.hooks)
+        let third = try await restarted.openSelectedFolder()
+        XCTAssertEqual(third.notes.first { $0.id == note.id }?.fileURL, moved)
+        XCTAssertEqual(third.notes.count, 4)
+        // The check of the default folder resolves the bookmark once, and the restoration once more.
+        XCTAssertEqual(hooks.counts.resolved, beforeMove + 2)
+    }
+
+    func testLaunchReadsManyNotesUnderCoordinationAndKeepsEachResult() async throws {
+        let fixture = try TestFixture()
+        let folder = fixture.root.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func url(_ index: Int) -> URL { folder.appendingPathComponent("\(index).txt") }
+        for index in 0..<150 { try Data("note \(index)".utf8).write(to: url(index)) }
+        try Data([0xff, 0xfe, 0xfd]).write(to: url(70))
+        let busy = url(1)
+        // The scan reads 0.txt first, then 1.txt in the same batch. The writer starts between them.
+        let store = try NoteStore(support: fixture.root, readBody: { file in
+            if file.lastPathComponent == "0.txt" {
+                let written = DispatchSemaphore(value: 0)
+                let writer = Thread {
+                    NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: busy, options: [], error: nil) { claimed in
+                        try? Data("half".utf8).write(to: claimed)
+                        written.signal()
+                        Thread.sleep(forTimeInterval: 0.5)
+                        try? Data("complete".utf8).write(to: claimed)
+                    }
+                }
+                writer.qualityOfService = .userInitiated
+                writer.start()
+                XCTAssertEqual(written.wait(timeout: .now() + 10), .success)
+            }
+            return try Data(contentsOf: file)
+        })
+
+        let selection = try await store.openSelectedFolder()
+        XCTAssertEqual(selection.notes.count, 150)
+        for note in selection.notes {
+            let index = try XCTUnwrap(Int(note.fileURL.deletingPathExtension().lastPathComponent))
+            switch index {
+            case 70: XCTAssertEqual(note.accessFailure?.reason, .unsupportedEncoding)
+            case 1: XCTAssertEqual(note.text, "complete", "The read must wait for the writer.")
+            default: XCTAssertEqual(note.text, "note \(index)")
+            }
+        }
+        let restarted = try NoteStore(support: fixture.root)
+        let reopened = try await restarted.openSelectedFolder()
+        let paths = Dictionary(uniqueKeysWithValues: selection.notes.map { ($0.id, $0.fileURL) })
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: reopened.notes.map { ($0.id, $0.fileURL) }), paths)
+    }
+
+    func testCancelledScanStopsBetweenFilesOfABatch() throws {
+        let fixture = try TestFixture()
+        let folder = fixture.root.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0..<10 { try Data("text".utf8).write(to: folder.appendingPathComponent("\(index).txt")) }
+        let reads = CollectionReadRecorder()
+        XCTAssertThrowsError(try FolderScanner(readBody: reads.read).run(folder, identities: IdentityMap(), cache: [:],
+            collectionToken: CollectionToken(), custom: [], check: { if reads.paths.count == 3 { throw CancellationError() } })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(reads.paths.count, 3)
+    }
+
     func testUnavailableCustomFileRemainsTrackedWithoutSiblingDiscovery() async throws {
         let fixture = try TestFixture()
         let hooks = FolderHookRecorder()

@@ -194,16 +194,18 @@ actor NoteStore {
         // A file bookmark lets us find a moved note after a restart without guessing
         // from its name or text. A bookmark resolves by path first, so one made at an earlier path
         // can lead to another note's file. Replace it.
-        for index in mapping.indices where mapping[index].availability == .available
-            && (accessFailures[mapping[index].id] == nil || relocated.contains(mapping[index].id)) {
+        let unmarked = mapping.indices.filter { index in
+            guard mapping[index].availability == .available,
+                  accessFailures[mapping[index].id] == nil || relocated.contains(mapping[index].id) else { return false }
+            guard let stored = mapping[index].fileAccess else { return true }
             let url = URL(fileURLWithPath: mapping[index].path)
-            if let stored = mapping[index].fileAccess {
-                guard stored.url.path != url.path, !StorageFiles.sameFile(stored.url, url),
-                      (try? StorageFiles.fileResourceID(url)) == mapping[index].resource else { continue }
-            }
-            if let bookmark = try? folderAccess.hooks.bookmark(url) {
-                mapping[index].fileAccess = NoteAccessDescriptor(url: url, bookmark: bookmark, scope: .file)
-            }
+            return stored.url.path != url.path && !StorageFiles.sameFile(stored.url, url)
+                && (try? StorageFiles.fileResourceID(url)) == mapping[index].resource
+        }
+        let bookmarks = folderAccess.bookmarks(for: unmarked.map { URL(fileURLWithPath: mapping[$0].path) })
+        for (index, bookmark) in zip(unmarked, bookmarks) {
+            guard let bookmark else { continue }
+            mapping[index].fileAccess = NoteAccessDescriptor(url: URL(fileURLWithPath: mapping[index].path), bookmark: bookmark, scope: .file)
         }
         _ = updated.set(mapping, parentResource: discovery.folderIdentity)
         guard updated.catalog.notes != identities.catalog.notes || identitiesDirty else { return }

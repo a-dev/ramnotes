@@ -144,6 +144,19 @@ final class FolderAccess: Sendable {
                                     scope: local && scope != .file ? .appContainer : scope)
     }
 
+    /// One bookmark per URL in the same order, or nil where macOS refuses. A first launch needs one for each
+    /// note, so a few threads share the work. Blocks until all are done.
+    func bookmarks(for urls: [URL]) -> [Data?] {
+        let results = Mutex([Data?](repeating: nil, count: urls.count)), workers = min(4, urls.count)
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+            for index in stride(from: worker, to: urls.count, by: workers) {
+                let bookmark = try? hooks.bookmark(urls[index])
+                results.withLock { $0[index] = bookmark }
+            }
+        }
+        return results.withLock { $0 }
+    }
+
     /// Resolves the bookmark, starts access, then renews a stale bookmark. The caller saves the result.
     func restore(_ descriptor: NoteAccessDescriptor) throws -> (FolderLease, NoteAccessDescriptor) {
         let resolved: (url: URL, stale: Bool)?
