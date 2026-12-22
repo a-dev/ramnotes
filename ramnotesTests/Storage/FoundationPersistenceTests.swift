@@ -41,7 +41,8 @@ final class FoundationPersistenceTests: XCTestCase {
         var value = old
         let timestamp = Date(timeIntervalSince1970: 12345)
         value.editorPosition = EditorPosition(selections: [.init(location: 3, length: 4)],
-            scrollX: 0, scrollY: 250, hasActiveCaret: false, fileModifiedAt: timestamp)
+            scrollX: 0, scrollY: 250, hasActiveCaret: false, fileModifiedAt: timestamp,
+            firstLine: .init(location: 90, offset: 4.5, layout: "560 Font 18 27"))
         value.acceptedFileModifiedAt = timestamp
         value.externalChangeNoticeAt = timestamp
         let decoded = try JSONDecoder().decode(NoteWindowMetadata.self, from: JSONEncoder().encode(value))
@@ -54,6 +55,11 @@ final class FoundationPersistenceTests: XCTestCase {
         let value = try JSONDecoder().decode(EditorPosition.self, from: data)
         XCTAssertEqual(value.selections, [.init(location: 3, length: 4)])
         XCTAssertEqual(value.scrollX, 0)
+        XCTAssertNil(value.firstLine)
+        for (location, offset) in [(-1, 0.0), (0, .nan), (0, .infinity)] {
+            XCTAssertNil(EditorPosition(selections: [], scrollX: 0, scrollY: 0, hasActiveCaret: false, fileModifiedAt: nil,
+                firstLine: .init(location: location, offset: offset, layout: "")).firstLine)
+        }
         let nonfinite = EditorPosition(selections: [], scrollX: .infinity, scrollY: .nan,
             hasActiveCaret: false, fileModifiedAt: nil)
         XCTAssertEqual(nonfinite.scrollX, 0)

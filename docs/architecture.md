@@ -276,8 +276,11 @@ Batch Open uses one presentation generation and focuses the last selected note.
 `NoteListController` sends actions through `NoteListDelegate`. Each row uses a verified snapshot and any unsaved editor text.
 `SearchIndex` reads application search documents, including file creation dates. Presentation formats results and availability messages.
 
-Editor metadata contains UTF-16 selection ranges, viewport coordinates, the text height if the selection was scrolled away, caret state, and accepted file timestamps, without note text.
-Restoration clamps positions after layout, keeps whole characters and separate ranges, and reveals the selection unless the user had scrolled it away and the text height is unchanged. Focus order is independent of the last edit.
+Editor metadata contains UTF-16 selection ranges, the first visible line, viewport coordinates, the text height if the selection was scrolled away, caret state, and accepted file timestamps, without note text.
+Restoration keeps whole characters and separate ranges. It reveals the selection unless the user had scrolled it away and the layout (view width, font, and line height) is unchanged. Focus order is independent of the last edit.
+
+The first visible line is the UTF-16 offset of its first character, the distance from the top of the line to the visible top, and the layout. Restoration lays out only that paragraph and the viewport, so the time to open a note does not depend on its length. The heights of other text are then estimates, and a pixel offset or a text height from one opening means nothing in the next.
+A position from an older version has no first line. Restoration then lays out all text once, uses the pixel offset, and compares the text height. The next capture saves the first line. An older version ignores the first line and uses the pixel offset, which can be inexact in a long note.
 ### Reveal verification
 
 Before a note opens or reappears, and when the app opens the notes folder, `NoteStore` restores default-folder access. Then `FolderScanner` lists the supported files with their paths, file identities, and folder identity.

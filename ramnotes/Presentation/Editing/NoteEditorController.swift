@@ -119,7 +119,57 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         hasActiveCaret: textView.window?.firstResponder === textView,
         fileModifiedAt: note.fileRevision?.modifiedAt,
         unsavedRevision: state.hasUnsavedEdits ? state.currentRevision : nil,
-        scrolledAwayTextHeight: selectionScrolledAway ? textView.frame.height : nil)
+        scrolledAwayTextHeight: selectionScrolledAway ? textView.frame.height : nil,
+        firstLine: firstVisibleLine)
+    }
+
+    /// Identifies what decides the line breaks of a text. It uses the scroll view's width because
+    /// a scroller that appears during restoration narrows the text.
+    private var layoutIdentity: String {
+        let font = textView.font
+        return "\(scrollView.frame.width) \(font?.fontName ?? "") \(font?.pointSize ?? 0) \(textView.defaultParagraphStyle?.minimumLineHeight ?? 0)"
+    }
+
+    private var firstVisibleLine: EditorPosition.Line? {
+        // The translucent header covers the top inset.
+        let top = scrollView.contentView.bounds.minY + scrollView.contentInsets.top - textView.textContainerOrigin.y
+        let point = NSPoint(x: 0, y: max(0, top))
+        let line: (location: Int, frame: NSRect)
+        if let manager = textView.textLayoutManager {
+            guard let fragment = manager.textLayoutFragment(for: point) else { return nil }
+            let lines = Self.lines(of: fragment, in: manager)
+            guard let found = lines.last(where: { $0.frame.minY <= point.y }) ?? lines.first else { return nil }
+            line = found
+        } else {
+            guard let manager = textView.layoutManager, let container = textView.textContainer, manager.numberOfGlyphs > 0 else { return nil }
+            var glyphs = NSRange()
+            let frame = manager.lineFragmentRect(forGlyphAt: manager.glyphIndex(for: point, in: container), effectiveRange: &glyphs)
+            line = (manager.characterIndexForGlyph(at: glyphs.location), frame)
+        }
+        return EditorPosition.Line(location: line.location, offset: top - line.frame.minY, layout: layoutIdentity)
+    }
+
+    /// The lines of one paragraph, with frames in text container coordinates.
+    private static func lines(of fragment: NSTextLayoutFragment, in manager: NSTextLayoutManager) -> [(location: Int, frame: NSRect)] {
+        let start = manager.offset(from: manager.documentRange.location, to: fragment.rangeInElement.location)
+        let origin = fragment.layoutFragmentFrame.origin
+        return fragment.textLineFragments.map {
+            (start + $0.characterRange.location, $0.typographicBounds.offsetBy(dx: origin.x, dy: origin.y))
+        }
+    }
+
+    /// The frame of the line that contains a character. TextKit 2 lays out only that paragraph.
+    private func lineFrame(at location: Int) -> NSRect? {
+        let location = min(location, (textView.textStorage?.length ?? 0) - 1)
+        guard location >= 0 else { return nil }
+        guard let manager = textView.textLayoutManager else {
+            return textView.layoutManager.map { $0.lineFragmentRect(forGlyphAt: $0.glyphIndexForCharacter(at: location), effectiveRange: nil) }
+        }
+        guard let start = manager.location(manager.documentRange.location, offsetBy: location) else { return nil }
+        manager.ensureLayout(for: NSTextRange(location: start))
+        return manager.textLayoutFragment(for: start).flatMap { fragment in
+            Self.lines(of: fragment, in: manager).last { $0.location <= location }?.frame
+        }
     }
 
     /// Windows ask for this often, so it must not read `layoutManager` of a TextKit 2 view.
@@ -178,16 +228,38 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         return result.map { NSValue(range: $0) }
     }
 
-    /// Scrolls to the nearest position that the current text allows. The top of the text sits below the header.
-    private func scroll(to origin: NSPoint) {
+    /// Makes the text height exact. The cost grows with the length of the note.
+    private func layOutAllText() {
         if let manager = textView.textLayoutManager { manager.ensureLayout(for: manager.documentRange) }
         else if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+    }
+
+    /// Scrolls to the nearest position that the current text height allows. The top of the text sits below the header.
+    private func scroll(to origin: NSPoint) {
         let clip = scrollView.contentView
         let top = -clip.contentInsets.top
         let bottom = max(top, textView.frame.height + clip.contentInsets.bottom - clip.bounds.height)
         clip.scroll(to: NSPoint(x: min(max(0, origin.x), max(0, textView.bounds.width - clip.bounds.width)),
                                 y: min(max(top, origin.y), bottom)))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// Shows the same first line without laying out the text before it. Returns false if there is no such line.
+    private func scroll(to line: EditorPosition.Line, x: CGFloat) -> Bool {
+        if textView.textLayoutManager == nil { layOutAllText() }
+        let clip = scrollView.contentView
+        // An offset inside a line means nothing at another line height. Above the text it is the margin.
+        let offset = line.layout == layoutIdentity ? line.offset : min(line.offset, 0)
+        // Laying out the viewport replaces estimated heights, which can move the line. The second pass normally settles.
+        for _ in 0..<4 {
+            guard let frame = lineFrame(at: line.location) else { return false }
+            let previous = clip.bounds.origin
+            let y = textView.textContainerOrigin.y + frame.minY + offset - scrollView.contentInsets.top
+            scroll(to: NSPoint(x: x, y: y))
+            textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            if clip.bounds.origin == previous { break }
+        }
+        return true
     }
 
     /// Called synchronously after the window has its final frame; no delayed work can
@@ -204,10 +276,17 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         textView.selectedRanges = Self.validSelections(position.selections.map {
             NSRange(location: $0.location, length: $0.length)
         }, in: textView.string)
-        // A saved zero means the top of the text, below the header.
-        scroll(to: NSPoint(x: position.scrollX, y: position.scrollY <= 0 ? -scrollView.contentInsets.top : position.scrollY))
+        let keepsViewport: Bool
+        if let line = position.firstLine, scroll(to: line, x: position.scrollX) {
+            keepsViewport = position.scrolledAwayTextHeight != nil && line.layout == layoutIdentity
+        } else {
+            // Only the exact text height gives a position without a first line its meaning. The top needs no height.
+            if position.scrollY > 0 || position.scrolledAwayTextHeight != nil { layOutAllText() }
+            // A saved zero means the top of the text, below the header.
+            scroll(to: NSPoint(x: position.scrollX, y: position.scrollY <= 0 ? -scrollView.contentInsets.top : position.scrollY))
+            keepsViewport = position.scrolledAwayTextHeight.map { abs($0 - textView.frame.height) < 1 } ?? false
+        }
         textView.preventAutomaticFocus = !position.hasActiveCaret
-        let keepsViewport = position.scrolledAwayTextHeight.map { abs($0 - textView.frame.height) < 1 } ?? false
         if !position.selections.isEmpty, !keepsViewport { textView.scrollRangeToVisible(textView.selectedRange()) }
         if !position.hasActiveCaret, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
@@ -511,7 +590,10 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
             textView.string = updated.text
             textView.undoManager?.removeAllActions()
             textView.selectedRanges = Self.validSelections(selection.map(\.rangeValue), in: updated.text)
-            scroll(to: origin)
+            if !resetsPosition {
+                layOutAllText()
+                scroll(to: origin)
+            }
         }
         hasRecoverableBuffer = false
         updateEditability()

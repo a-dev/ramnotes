@@ -1200,6 +1200,158 @@ extension EditorTests {
         XCTAssertNil(editor.editorPosition.scrolledAwayTextHeight, "The caret is at the visible end")
     }
 
+    private func reopen(_ note: NoteSnapshot, store: NoteStore, at position: EditorPosition, contentSize: NSSize? = nil, fontSize: Double? = nil,
+                        scrollerStyle: NSScroller.Style = .overlay) throws -> NoteWindowController {
+        let controller = NoteWindowController(editor: NoteEditorController(note: note, store: store))
+        controller.editor.scrollView.scrollerStyle = scrollerStyle
+        controller.editor.setFontSize(fontSize)
+        if let contentSize { controller.window?.setContentSize(contentSize) }
+        controller.editor.restorePosition(try JSONDecoder().decode(EditorPosition.self, from: JSONEncoder().encode(position)))
+        controller.window?.layoutIfNeeded()
+        controller.window?.displayIfNeeded()
+        return controller
+    }
+
+    /// The paragraph below the header. Reading it lays out only visible text.
+    private func firstVisibleParagraph(_ editor: NoteEditorController) -> String {
+        let view = editor.textView, visible = editor.scrollView.contentView.bounds
+        // In the margin above the text, AppKit returns the end of the text.
+        let y = max(visible.minY + editor.scrollView.contentInsets.top, view.textContainerOrigin.y) + 1
+        let index = view.characterIndexForInsertion(at: NSPoint(x: visible.midX, y: y))
+        let text = view.string as NSString
+        return text.substring(with: text.paragraphRange(for: NSRange(location: index, length: 0)))
+    }
+
+    private func laidOutParagraphs(_ editor: NoteEditorController) throws -> Int {
+        let manager = try XCTUnwrap(editor.textView.textLayoutManager)
+        var count = 0
+        manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: []) {
+            if $0.state == .layoutAvailable { count += 1 }
+            return true
+        }
+        return count
+    }
+
+    private static let largeText = (0..<3000).map { "Paragraph \($0) " + String(repeating: "with some words ", count: $0 % 9) }.joined(separator: "\n")
+
+    func testALargeNoteKeepsItsFirstVisibleTextOverRepeatedReopening() async throws {
+        let rightToLeft = (0..<3000).map { "פסקה \($0) " + String(repeating: "עם כמה מילים ", count: $0 % 9) }.joined(separator: "\n")
+        for (text, scrollerStyle) in [(Self.largeText, NSScroller.Style.overlay), (Self.largeText, .legacy), (rightToLeft, .overlay)] {
+            let prepared = try await makeEditorNote(text: text)
+            for (target, caretScrolledAway) in [(1500, true), (1500, false), (2999, true), (2999, false)] {
+                var controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+                controller.editor.scrollView.scrollerStyle = scrollerStyle
+                controller.window?.contentView?.layoutSubtreeIfNeeded()
+                let lines = text.components(separatedBy: "\n")
+                let selection = NSRange(location: lines[..<target].reduce(0) { $0 + $1.utf16.count + 1 }, length: 0)
+                controller.editor.textView.setSelectedRange(selection)
+                controller.editor.textView.scrollRangeToVisible(selection)
+                if caretScrolledAway { controller.editor.textView.setSelectedRange(NSRange(location: 3, length: 0)) }
+                controller.window?.displayIfNeeded()
+                let expected = firstVisibleParagraph(controller.editor), offset = try XCTUnwrap(controller.editor.editorPosition.firstLine?.offset)
+                let shown = try XCTUnwrap(lines.firstIndex { expected.hasPrefix($0) && !$0.isEmpty })
+                XCTAssertTrue((target - 20...target).contains(shown), "The test must start near paragraph \(target)")
+
+                for cycle in 1...5 {
+                    controller = try reopen(prepared.note, store: prepared.store, at: controller.editor.editorPosition, scrollerStyle: scrollerStyle)
+                    XCTAssertEqual(firstVisibleParagraph(controller.editor), expected, "paragraph \(target), cycle \(cycle)")
+                    XCTAssertEqual(try XCTUnwrap(controller.editor.editorPosition.firstLine?.offset), offset, accuracy: 1, "paragraph \(target), cycle \(cycle)")
+                }
+                XCTAssertLessThan(try laidOutParagraphs(controller.editor), 300, "Reopening must not lay out the whole note")
+            }
+        }
+    }
+
+    func testAPositionWithoutAFirstLineStillRestoresTheSameText() async throws {
+        let prepared = try await makeEditorNote(text: Self.largeText)
+        let original = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        original.window?.contentView?.layoutSubtreeIfNeeded()
+        let manager = try XCTUnwrap(original.editor.textView.textLayoutManager)
+        manager.ensureLayout(for: manager.documentRange)
+        original.editor.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 60_000))
+        let expected = firstVisibleParagraph(original.editor)
+        original.editor.textView.setSelectedRange(NSRange(location: original.editor.textView.characterIndexForInsertion(at: NSPoint(x: 100, y: 60_200)), length: 0))
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original.editor.editorPosition)) as? [String: Any])
+        XCTAssertNotNil(fields.removeValue(forKey: "firstLine"))
+        XCTAssertNil(fields["scrolledAwayTextHeight"])
+        let old = try JSONDecoder().decode(EditorPosition.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertNil(old.firstLine)
+
+        let restored = try reopen(prepared.note, store: prepared.store, at: old)
+
+        XCTAssertEqual(restored.editor.scrollView.contentView.bounds.origin.y, 60_000, accuracy: 0.5)
+        XCTAssertEqual(firstVisibleParagraph(restored.editor), expected)
+        let again = try reopen(prepared.note, store: prepared.store, at: restored.editor.editorPosition)
+        XCTAssertEqual(firstVisibleParagraph(again.editor), expected, "The next opening uses the newly saved first line")
+    }
+
+    func testAFirstLineSurvivesNewWidthAndTypeAndRevealsAHiddenCaret() async throws {
+        let prepared = try await makeEditorNote(text: Self.largeText)
+        let original = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        original.window?.contentView?.layoutSubtreeIfNeeded()
+        let view = original.editor.textView, clip = original.editor.scrollView.contentView
+        let selection = (Self.largeText as NSString).range(of: "Paragraph 2003 ")
+        view.setSelectedRange(selection)
+        view.scrollRangeToVisible(selection)
+        clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + 150))
+        original.window?.displayIfNeeded()
+        let visible = original.editor.editorPosition, expected = firstVisibleParagraph(original.editor)
+        XCTAssertNil(visible.scrolledAwayTextHeight)
+        for (width, fontSize) in [(900.0, 18.0), (420, 18), (560, 10)] {
+            let restored = try reopen(prepared.note, store: prepared.store, at: visible, contentSize: NSSize(width: width, height: 460), fontSize: fontSize)
+            XCTAssertEqual(firstVisibleParagraph(restored.editor), expected, "width \(width), size \(fontSize)")
+        }
+
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        let away = original.editor.editorPosition
+        XCTAssertNotNil(away.scrolledAwayTextHeight)
+        XCTAssertEqual(firstVisibleParagraph(try reopen(prepared.note, store: prepared.store, at: away).editor), expected)
+        for (width, fontSize) in [(900.0, 18.0), (560, 24)] {
+            let restored = try reopen(prepared.note, store: prepared.store, at: away, contentSize: NSSize(width: width, height: 460), fontSize: fontSize)
+            XCTAssertEqual(firstVisibleParagraph(restored.editor), "Paragraph 0 \n", "width \(width), size \(fontSize)")
+        }
+    }
+
+    func testAnExternalChangeOfALargeNoteShowsTheTopWithoutLayingOutAllText() async throws {
+        let prepared = try await makeEditorNote(text: "before\n" + Self.largeText)
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let end = NSRange(location: (prepared.note.text as NSString).length, length: 0)
+        controller.editor.textView.setSelectedRange(end)
+        controller.editor.textView.scrollRangeToVisible(end)
+        let changed = NoteSnapshot(id: prepared.note.id, collectionToken: prepared.note.collectionToken, fileURL: prepared.note.fileURL,
+            fileRevision: FileRevision(fingerprint: "changed", modifiedAt: .distantFuture), text: Self.largeText,
+            availability: .available, fileObservation: .disk)
+
+        let manager = try XCTUnwrap(controller.editor.textView.textLayoutManager), layouts = ParagraphLayoutCounter()
+        XCTAssertNil(manager.delegate)
+        manager.delegate = layouts
+
+        XCTAssertTrue(controller.editor.applyExternal(changed))
+
+        XCTAssertEqual(firstVisibleParagraph(controller.editor), "Paragraph 0 \n")
+        XCTAssertEqual(controller.editor.scrollView.contentView.bounds.minY, -controller.editor.scrollView.contentInsets.top, accuracy: 0.5)
+        XCTAssertEqual(controller.editor.textView.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertLessThan(layouts.count, 300)
+    }
+
+    func testAPositionReadInTextKit1ReopensAtTheSameText() async throws {
+        let prepared = try await makeEditorNote(text: Self.largeText)
+        let original = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        original.window?.contentView?.layoutSubtreeIfNeeded()
+        let view = original.editor.textView
+        view.layoutManager?.ensureLayout(for: try XCTUnwrap(view.textContainer))
+        XCTAssertNil(view.textLayoutManager)
+        original.editor.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 60_000))
+        let expected = firstVisibleParagraph(original.editor)
+
+        let restored = try reopen(prepared.note, store: prepared.store, at: original.editor.editorPosition)
+
+        XCTAssertNotNil(restored.editor.textView.textLayoutManager)
+        XCTAssertEqual(firstVisibleParagraph(restored.editor), expected)
+        XCTAssertLessThan(try laidOutParagraphs(restored.editor), 300)
+    }
+
     func testACaretInAShortNoteIsNeverScrolledAway() async throws {
         for text in ["", "one", "one\ntwo", "one\ntwo\n"] {
             let prepared = try await makeEditorNote(text: text)
@@ -1309,5 +1461,14 @@ extension EditorTests {
 
         XCTAssertEqual(view.string, committed)
         XCTAssertTrue(controller.editor.state.hasUnsavedEdits)
+    }
+}
+
+/// TextKit 2 asks its delegate for each paragraph it lays out, so this also counts layout it discards later.
+private final class ParagraphLayoutCounter: NSObject, NSTextLayoutManagerDelegate {
+    var count = 0
+    func textLayoutManager(_ manager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation, in element: NSTextElement) -> NSTextLayoutFragment {
+        count += 1
+        return NSTextLayoutFragment(textElement: element, range: element.elementRange)
     }
 }
