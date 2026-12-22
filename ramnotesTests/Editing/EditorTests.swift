@@ -933,6 +933,45 @@ extension EditorTests {
         XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 3, length: 0))
     }
 
+    func testReadingThePositionKeepsTextKit2AndSeesAScrolledAwayCaret() async throws {
+        let text = (0..<300).map { "Paragraph \($0)" }.joined(separator: "\n")
+        let prepared = try await makeEditorNote(text: text)
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let editor = controller.editor
+        XCTAssertNotNil(editor.textView.textLayoutManager)
+        editor.scrollView.contentView.scroll(to: NSPoint(x: 0, y: -editor.scrollView.contentInsets.top))
+        XCTAssertNil(editor.editorPosition.scrolledAwayTextHeight, "The caret is at the visible top")
+        let manager = try XCTUnwrap(editor.textView.textLayoutManager)
+        manager.ensureLayout(for: manager.documentRange)
+        editor.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 2000))
+        let saved = editor.editorPosition
+        XCTAssertNotNil(saved.scrolledAwayTextHeight)
+        XCTAssertNotNil(editor.textView.textLayoutManager, "Reading the position must not switch the view to TextKit 1")
+
+        editor.scrollView.contentView.scroll(to: .zero)
+        editor.restorePosition(saved)
+        XCTAssertEqual(editor.scrollView.contentView.bounds.origin.y, 2000, accuracy: 0.5)
+        editor.textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        editor.textView.scrollRangeToVisible(editor.textView.selectedRange())
+        XCTAssertNil(editor.editorPosition.scrolledAwayTextHeight, "The caret is at the visible end")
+    }
+
+    func testACaretInAShortNoteIsNeverScrolledAway() async throws {
+        for text in ["", "one", "one\ntwo", "one\ntwo\n"] {
+            let prepared = try await makeEditorNote(text: text)
+            let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+            controller.window?.contentView?.layoutSubtreeIfNeeded()
+            let editor = controller.editor
+            editor.scrollView.contentView.scroll(to: NSPoint(x: 0, y: -editor.scrollView.contentInsets.top))
+            for location in 0...(text as NSString).length {
+                editor.textView.setSelectedRange(NSRange(location: location, length: 0))
+                XCTAssertNil(editor.editorPosition.scrolledAwayTextHeight, "\(text.debugDescription) at \(location)")
+            }
+            XCTAssertNotNil(editor.textView.textLayoutManager)
+        }
+    }
+
     func testRestorePositionKeepsAShortNoteBelowTheHeader() async throws {
         let prepared = try await makeEditorNote(text: "short")
         let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))

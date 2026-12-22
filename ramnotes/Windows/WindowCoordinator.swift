@@ -162,14 +162,20 @@ final class WindowCoordinator: LifecycleEditors {
     /// Applies one verified result only if the editor and location did not move during verification.
     @discardableResult private func presentVerified(_ note: NoteSnapshot, result: Result<NoteSnapshot, Error>, focus: Bool,
                                  generation: UUID, revision: EditRevision?, positionRevision: UInt64?) -> Bool {
-        guard presentationGeneration == generation else { return false }
+        guard presentationGeneration == generation else {
+            Log.windows.notice("dropped open: newer navigation")
+            return false
+        }
         let editor = windows[note.id]?.editor
         switch result {
         case .success(let verified):
             guard editor?.state.currentRevision == revision,
                   editor?.positionRevision == positionRevision,
                   verified.collectionToken == notes[note.id]?.collectionToken,
-                  verified.locationRevision == notes[note.id]?.locationRevision else { return false }
+                  verified.locationRevision == notes[note.id]?.locationRevision else {
+                Log.windows.notice("dropped open: the note changed during verification")
+                return false
+            }
             acceptFileObservation(verified)
             windows[note.id]?.editor.applyExternal(verified)
             present(verified, focus: focus)
@@ -493,7 +499,9 @@ final class WindowCoordinator: LifecycleEditors {
     }
     private func recordFocus(_ id: NoteID) {
         guard !hidingGroup else { return }
-        presentationGeneration = UUID()
+        // A window that we opened can become key late, while the next note opens. Only the user's
+        // move to another note is newer navigation.
+        if id != requestedFocus { presentationGeneration = UUID() }
         captureGeometry(id)
         if !focusSeeded { focusCounter = max(focusCounter, metadata.notes.values.map(\.focusOrder).max() ?? 0) }
         focusCounter += 1

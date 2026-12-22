@@ -476,6 +476,26 @@ final class WindowTests: XCTestCase {
         }
     }
 
+    func testLateFocusOfAnOpenedNoteDoesNotCancelTheNextOpen() async throws {
+        let gate = ReadGate()
+        let prepared = try await makeWindowNotes(count: 3, readBody: gate.read)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide); gate.release() }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        let first = prepared.notes[0], next = prepared.notes[1]
+        await coordinator.openVerified(first)
+        try Data("changed before presentation".utf8).write(to: next.fileURL)
+        gate.stall(next.fileURL)
+        let opening = Task { await coordinator.openVerified(next) }
+        try await waitUntil { gate.isStalled }
+        coordinator.windows[first.id]?.focused?()
+        gate.release()
+        await opening.value
+        XCTAssertFalse(gate.timedOut)
+        XCTAssertNotNil(coordinator.windows[next.id], "The late focus of the first note is not newer navigation")
+        XCTAssertEqual(coordinator.requestedFocus, next.id)
+    }
+
     func testVerifiedOpenReadsDiskBeforeCreatingWindow() async throws {
         let prepared = try await makeRecoveryNote()
         let coordinator = WindowCoordinator(store: prepared.store)

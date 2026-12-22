@@ -672,8 +672,9 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         if table.clickedRow >= 0 { openSelected() }
     }
     private func openSelected() {
-        guard actionsAllowed() else { return }
+        guard actionsAllowed() else { Log.windows.notice("ignored open: commands are not allowed now"); return }
         let selected = selectedNotes.filter { availability(of: $0) == .available }
+        if selected.isEmpty { Log.windows.notice("ignored open: no available note is selected") }
         if selected.count == 1 { delegate?.open(selected[0]) }
         else if !selected.isEmpty { delegate?.openBatch(selected) }
     }

@@ -121,14 +121,32 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         scrolledAwayTextHeight: selectionScrolledAway ? textView.frame.height : nil)
     }
 
+    /// Windows ask for this often, so it must not read `layoutManager` of a TextKit 2 view.
+    /// That read alone switches the view to TextKit 1 for good.
     private var selectionScrolledAway: Bool {
-        guard let manager = textView.layoutManager, let container = textView.textContainer else { return false }
         var visible = scrollView.contentView.bounds
         // The translucent header covers the top inset.
-        visible.origin.y += scrollView.contentInsets.top - textView.textContainerOrigin.y
+        visible.origin.y += scrollView.contentInsets.top
         visible.size.height -= scrollView.contentInsets.top
         guard visible.height > 0 else { return false }
-        let characters = manager.characterRange(forGlyphRange: manager.glyphRange(forBoundingRect: visible, in: container), actualGlyphRange: nil)
+        let characters: NSRange
+        if textView.textLayoutManager != nil {
+            // In the margins above and below the text, AppKit returns the end of the text.
+            let top = textView.textContainerOrigin.y + 1
+            let bottom = max(top, textView.frame.height - textView.textContainerInset.height - 1)
+            func index(_ x: CGFloat, _ y: CGFloat) -> Int {
+                textView.characterIndexForInsertion(at: NSPoint(x: x, y: min(max(top, y), bottom)))
+            }
+            let first = index(visible.minX, visible.minY), last = index(visible.maxX, visible.maxY)
+            // Include the line break, as the glyph range below does.
+            let text = textView.string as NSString
+            let end = last < text.length ? NSMaxRange(text.rangeOfComposedCharacterSequence(at: last)) : last
+            characters = NSRange(location: first, length: max(0, end - first))
+        } else {
+            guard let manager = textView.layoutManager, let container = textView.textContainer else { return false }
+            visible.origin.y -= textView.textContainerOrigin.y
+            characters = manager.characterRange(forGlyphRange: manager.glyphRange(forBoundingRect: visible, in: container), actualGlyphRange: nil)
+        }
         let selection = textView.selectedRange()
         // A caret at the end of the visible characters is on the next, hidden line, except at the end of the text.
         if selection.length == 0, selection.location == NSMaxRange(characters) {
@@ -161,7 +179,8 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
 
     /// Scrolls to the nearest position that the current text allows. The top of the text sits below the header.
     private func scroll(to origin: NSPoint) {
-        if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+        if let manager = textView.textLayoutManager { manager.ensureLayout(for: manager.documentRange) }
+        else if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
         let clip = scrollView.contentView
         let top = -clip.contentInsets.top
         let bottom = max(top, textView.frame.height + clip.contentInsets.bottom - clip.bounds.height)
