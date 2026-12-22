@@ -107,6 +107,9 @@ A note found at a new path gets a new bookmark.
 
 Compare locations with `StorageFiles.sameFile` and `StorageFiles.sameDirectory`, which resolve symlinks in ancestor folders. Stored paths keep their spelling. For custom notes, a different spelling of the same path is not a move and does not advance the location revision.
 
+`NoteFilename` has two rules. A name that the user types has at most 255 UTF-16 units in decomposed form, as APFS counts, and no `/`, `:`, or control characters. An existing file can have any name that discovery accepts, for example a `:`, which Finder shows as `/`. Such a note can keep its name in moves, format conversion, and default-folder batches. `NumberedNoteFilenames` shortens the stem of a numbered name to that limit. If the volume refuses a name, the move ends.
+`StorageFiles.supported` rejects AppleDouble files: the name starts with `._` and the data starts with the AppleDouble magic number. RAMnotes never deletes them. Folder listings from macOS omit all names that start with `._`, so a note cannot get such a name.
+
 Filename generation uses the domain word list. Exclusive creation retries name collisions. See [word list attribution](../ramnotes/App/ThirdPartyNotices.txt).
 
 `registerFile` validates the file, acquires file access, reads UTF-8 under coordination, and checkpoints the catalog before publication.
@@ -118,7 +121,7 @@ Finder drops can provide sandbox-granted URLs without a security scope.
 If scope acquisition fails, the adapter creates and resolves a file bookmark to obtain a scoped URL.
 
 Custom notes retain file grants. Default-folder discovery and creation retain a directory grant.
-Access renewal verifies the tracked file identity and checkpoints its bookmark before replacing leases.
+Access renewal verifies the tracked file identity and checkpoints its bookmark and folder identity before replacing leases. It fails if another note is registered at that path.
 Background saves never open permission panels. Cancellation and failure release temporary leases, including those of a failed folder open.
 
 Stored parent grants migrate per note to verified file bookmarks without requesting new folder access.
@@ -216,7 +219,9 @@ A default-folder change flushes edits and captures the old folder's membership.
 One catalog write commits the new default and batch intent. Retries use that membership and skip completed moves.
 Reservations ignore case and include the names of missing registered notes. Exclusive creation protects files that appear during a move.
 
-A different-resource relink detaches old retained text with replay disabled before committing the new binding.
+A different-resource relink copies the old retained text to a detached record, then commits the new binding, then empties the active journal. A failed relink leaves the journal and the pending edit in use.
+The committed location names the detached journal, so a journal left behind by a crash is detached at the next launch and never replayed onto the new file.
+The relink also clears the retained buffer and the write history of the old file. The revision of the detached edit stays used.
 The editor receives `rebound`, installs a clean session, and clears Undo and queued old-binding deliveries.
 Revision guards reject stale submissions. Matching text never authorizes replay onto the selected resource.
 

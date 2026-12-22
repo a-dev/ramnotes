@@ -21,25 +21,6 @@ struct PreparedDefaultFolderChange: Sendable {
     let unchanged: Bool
 }
 
-private struct DefaultFolderFilenameCandidates {
-    private let original: String
-    private let stem: String
-    private let ext: String
-    private var suffix = 1
-
-    init(original: String) {
-        self.original = original
-        let suffixLength = (NoteFilename.fileExtension(of: original)?.suffix.count) ?? 0
-        self.stem = String(original.dropLast(suffixLength))
-        self.ext = String(original.suffix(suffixLength))
-    }
-
-    mutating func next() -> String {
-        defer { suffix += 1 }
-        return suffix == 1 ? original : "\(stem) (\(suffix))\(ext)"
-    }
-}
-
 extension NoteStore {
     func prepareDefaultFolder(to requested: URL, moveExisting: Bool,
                               from token: CollectionToken) throws -> PreparedDefaultFolderChange {
@@ -110,7 +91,7 @@ extension NoteStore {
             catalog.notes[current.id] = current
             if prepared.moveExisting {
                 let original = URL(fileURLWithPath: current.path).lastPathComponent
-                var candidates = DefaultFolderFilenameCandidates(original: original)
+                var candidates = NumberedNoteFilenames(original: original)
                 var name = candidates.next()
                 while reserved.contains(name.lowercased()) {
                     name = candidates.next()
@@ -132,6 +113,8 @@ extension NoteStore {
             if location.fileAccess == nil || location.fileAccess?.url.path != location.path {
                 let url = URL(fileURLWithPath: location.path)
                 location.fileAccess = NoteAccessDescriptor(url: url, bookmark: try folderAccess.hooks.bookmark(url), scope: .file)
+            } else if accessFailures[location.id] != nil, let bookmark = try? folderAccess.hooks.bookmark(URL(fileURLWithPath: location.path)) {
+                location.fileAccess?.bookmark = bookmark
             }
             catalog.notes[location.id] = location
         }
@@ -157,6 +140,8 @@ extension NoteStore {
         activeFolderIdentity = prepared.destinationResource
         defaultAccessFailure = nil
         for var note in destinationScan.snapshots {
+            // The folder grant now covers a note that had a failed file grant.
+            if note.availability == .available { accessFailures[note.id] = nil }
             note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
             let existing = records[note.id] != nil
             records[note.id] = note
@@ -270,7 +255,7 @@ extension NoteStore {
                     }
                     if occupied(entry.destination) {
                         let original = URL(fileURLWithPath: entry.source.path).lastPathComponent
-                        var candidates = DefaultFolderFilenameCandidates(original: original)
+                        var candidates = NumberedNoteFilenames(original: original)
                         let reserved = Set(batch.entries.enumerated().filter { $0.offset != index }.map { $0.element.destination.lastPathComponent.lowercased() })
                         var name = candidates.next()
                         while reserved.contains(name.lowercased()) || occupied(destinationLease.url.appendingPathComponent(name)) {

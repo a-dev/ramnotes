@@ -6,11 +6,14 @@ enum RecoveryPolicy {
     enum Replay: Equatable { case retain, save, promote }
 
     static func replay(_ record: RecoveryRecord, folderAvailable: Bool,
-                       activeFolderIdentity: String?, trackedParent: String?, tracked: Bool) -> Replay {
+                       activeFolderIdentity: String?, trackedParent: String?, trackedResource: String? = nil,
+                       tracked: Bool) -> Replay {
         guard !record.trackingRemoved, folderAvailable else { return .retain }
         if record.promotionURL == nil {
             if let identity = record.folderIdentity {
-                guard identity == activeFolderIdentity || (tracked && trackedParent == identity) else { return .retain }
+                // A crash can come after the catalog has the new folder of the file and before the journal does.
+                let sameFile = record.originalResourceIdentity != nil && record.originalResourceIdentity == trackedResource
+                guard identity == activeFolderIdentity || (tracked && (trackedParent == identity || sameFile)) else { return .retain }
             } else if !tracked { return .retain }
         }
         return record.promotionURL != nil || record.reason != .saveFailure ? .promote : .save

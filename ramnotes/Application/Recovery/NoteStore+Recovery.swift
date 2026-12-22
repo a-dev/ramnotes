@@ -213,8 +213,14 @@ extension NoteStore {
         let loaded = recovery.load()
         for record in loaded.records {
             let id = record.noteID
+            if !record.trackingRemoved, identities.identity(id)?.detachedJournal == record.id {
+                // A crash or an error came between the relink and the removal of this journal.
+                do { try journals.detach(record) } catch { emit(.failed(id, NoteFailureMapping.operationError(error))) }
+                continue
+            }
             let decision = RecoveryPolicy.replay(record, folderAvailable: folder != nil,
                 activeFolderIdentity: activeFolderIdentity, trackedParent: identities.identity(id)?.parentResource,
+                trackedResource: identities.identity(id)?.resource,
                 tracked: records[id] != nil)
             guard decision != .retain else { continue }
             // This session already has later text of the note. The record waits for the next launch.

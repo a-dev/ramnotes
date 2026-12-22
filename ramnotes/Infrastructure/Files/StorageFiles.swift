@@ -16,7 +16,9 @@ enum StorageFiles {
     }
 
     static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.standardizedFileURL.path == rhs.standardizedFileURL.path || comparisonPath(lhs) == comparisonPath(rhs)
+        // Different names never match. Checking them first avoids disk access for unrelated locations.
+        lhs.standardizedFileURL.path == rhs.standardizedFileURL.path
+            || lhs.lastPathComponent == rhs.lastPathComponent && comparisonPath(lhs) == comparisonPath(rhs)
     }
 
     /// The same rule for folders. A folder that is itself a symlink matches its target.
@@ -112,7 +114,16 @@ enum StorageFiles {
     static func supported(_ url: URL) throws -> Bool {
         guard NoteFileExtension(urlPathExtension: url.pathExtension) != nil else { return false }
         let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey])
-        return values.isRegularFile == true && values.isSymbolicLink != true && values.isPackage != true
+        return values.isRegularFile == true && values.isSymbolicLink != true && values.isPackage != true && !isAppleDouble(url)
+    }
+
+    /// The metadata file `._name` that macOS writes next to `name` on FAT and ExFAT. The magic number must
+    /// match too, because a user's note can have such a name.
+    private static func isAppleDouble(_ url: URL) -> Bool {
+        guard url.lastPathComponent.utf8.starts(with: "._".utf8), !isDataless(url),
+              let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        return (try? file.read(upToCount: 4)) == Data([0x00, 0x05, 0x16, 0x07])
     }
 
     static func read(_ url: URL, readBody: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) },

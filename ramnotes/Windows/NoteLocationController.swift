@@ -144,7 +144,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
         guard !busy, available else { return }
         let filename = Self.filename(draft: basename.stringValue, original: original)
         if !toDefault {
-            guard NoteFilename(filename) != nil else {
+            guard NoteFilename.permits(filename, renaming: original.lastPathComponent) else {
                 showMessage(NoteOperationError.invalidFilename.localizedDescription)
                 return
             }

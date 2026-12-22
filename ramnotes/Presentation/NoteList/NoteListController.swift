@@ -461,7 +461,7 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         guard actionsAllowed(),
               let urls = pasteboard.readObjects(forClasses: [NSURL.self],
                 options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty,
-              urls.allSatisfy({ $0.isFileURL && NoteFilename($0.lastPathComponent) != nil }) else { return nil }
+              urls.allSatisfy({ $0.isFileURL && NoteFilename(existing: $0.lastPathComponent) != nil }) else { return nil }
         return urls
     }
 

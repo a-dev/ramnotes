@@ -20,8 +20,7 @@ extension NoteStore: NoteTrashing {
         let fileLease: FolderLease
         if let fileAccess = location.fileAccess {
             fileLease = try folderAccess.restore(fileAccess).0
-        } else if Self.sameDirectory(parent, defaultFolder()),
-                  let defaultLease = lease, Self.sameDirectory(parent, defaultLease.url) {
+        } else if let defaultLease = lease, Self.sameDirectory(parent, defaultLease.url) {
             // Older default-folder catalog entries can rely on the already retained folder
             // grant. Do not acquire a new parent grant as a fallback.
             fileLease = defaultLease

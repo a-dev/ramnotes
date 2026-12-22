@@ -141,7 +141,9 @@ extension NoteStore {
             guard editRevision == nil || editRevision == flushed,
                   let note = records[id], note.availability == .available,
                   let source = identities.identity(id), source.revision == locationRevision else { throw NoteOperationError.conflict }
-            guard NoteFilename(destination.lastPathComponent) != nil else { throw NoteOperationError.invalidFilename }
+            guard NoteFilename.permits(destination.lastPathComponent, renaming: URL(fileURLWithPath: source.path).lastPathComponent) else {
+                throw NoteOperationError.invalidFilename
+            }
             // Default-folder batches retain folder grants; a Save panel grants only its selected file.
             let parent: FolderLease
             let destinationAccess: NoteAccessDescriptor
@@ -199,12 +201,13 @@ extension NoteStore {
                         return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(.cancelled))
                     }
                 }
-                if NoteFailureMapping.operationError(error) == .destinationOccupied,
+                // The name is taken, or the volume refused it. Nothing was created or moved.
+                if failure == .destinationOccupied || failure == .invalidFilename,
                    identities.catalog.operations[intent.id]?.stage == .prepared,
                    (try? verifyLocationSource(intent.source, revision: intent.expectedFileRevision)) != nil {
                     if (try? intent.transition { try $0.abandonPrepared() }) != nil,
                        (try? persistLocationOperation(intent)) != nil {
-                        return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(.destinationOccupied))
+                        return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(failure))
                     }
                 }
                 // The source may have moved already. Report an interruption, not an untouched source.
@@ -293,7 +296,7 @@ extension NoteStore {
         let parentURL = operation.destination.scope == .file ? parent.url.deletingLastPathComponent() : parent.url
         guard let name = operation.destinationName,
               try StorageFiles.resourceID(parentURL) == operation.destinationParentResource else { throw NoteOperationError.unavailable }
-        guard NoteFilename(name) != nil else { throw NoteOperationError.invalidFilename }
+        guard operation.stage != .prepared || NoteFilename.canCreate(name) else { throw NoteOperationError.invalidFilename }
         let source = URL(fileURLWithPath: operation.source.path)
         let target = parentURL.appendingPathComponent(name)
         // FAT and ExFAT have no exclusive rename. Copy exclusively instead, also for an operation saved as a rename.
@@ -456,7 +459,7 @@ extension NoteStore {
             let location = (identities.identity(operation.noteID) ?? operation.source).applicationLocation
             let destination = operation.destination.url
             let folder = operation.destination.scope == .file ? destination.deletingLastPathComponent() : destination
-            if retrying, failure == .conflict || failure == .destinationOccupied || StorageFiles.isFolderMissing(folder),
+            if retrying, failure == .conflict || failure == .destinationOccupied || failure == .invalidFilename || StorageFiles.isFolderMissing(folder),
                releaseSource(operationID) {
                 return NoteMoveResult(noteID: operation.noteID, location: location, outcome: .failed(failure))
             }

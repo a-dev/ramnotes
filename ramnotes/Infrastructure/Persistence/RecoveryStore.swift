@@ -41,11 +41,28 @@ struct RecoveryStore: Sendable {
     /// Makes the text durable as a detached record, then empties the active slot.
     /// A damaged slot stays for review.
     func detach(_ record: RecoveryRecord) throws {
+        try copyDetached(record)
+        guard active(record.noteID) != nil else { return }
+        try removeActive(record.noteID)
+    }
+
+    /// Makes the same detached records as `detach`, but keeps the active slot.
+    func copyDetached(_ record: RecoveryRecord) throws {
         try fault(.journal)
         try retain(record)
-        guard let previous = active(record.noteID) else { return }
-        if !record.supersedes(previous) { try retain(previous) }
-        try removeActive(record.noteID)
+        if let previous = active(record.noteID), !record.supersedes(previous) { try retain(previous) }
+    }
+
+    /// Drops the detached copy of a record that the active slot still holds in full.
+    func dropCopy(ofActive record: RecoveryRecord) {
+        let copy = retainedURL(record.id)
+        guard active(record.noteID) == record, let data = try? Data(contentsOf: copy),
+              (try? Self.decode(data))?.text == record.text else { return }
+        try? FileManager.default.removeItem(at: copy)
+    }
+
+    private func retainedURL(_ id: UUID) -> URL {
+        root.appendingPathComponent("Retained", isDirectory: true).appendingPathComponent(id.uuidString + ".json")
     }
 
     /// The readable record in the active slot.
@@ -65,8 +82,10 @@ struct RecoveryStore: Sendable {
         try StorageFiles.syncDirectory(root)
     }
 
-    /// Writes a detached copy. Does not touch the active slot.
+    /// Writes a detached copy, unless it already holds later text of this record. Does not touch the active slot.
     func retain(_ record: RecoveryRecord) throws {
+        if let data = try? Data(contentsOf: retainedURL(record.id)), let kept = try? Self.decode(data),
+           kept.editRevision > record.editRevision { return }
         var record = record
         record.trackingRemoved = true
         let directory = root.appendingPathComponent("Retained", isDirectory: true)

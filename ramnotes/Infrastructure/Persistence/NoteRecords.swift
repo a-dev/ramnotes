@@ -47,6 +47,8 @@ struct NoteLocationRecord: Codable, Equatable, Sendable {
     var fileAccess: NoteAccessDescriptor? = nil
     var availability: NoteAvailability = .available
     var revision = LocationRevision()
+    /// The journal that held text of the previous binding when this file was linked. Replay must not save it here.
+    var detachedJournal: UUID? = nil
 }
 
 struct LocationOperation: Codable, Equatable, Sendable {

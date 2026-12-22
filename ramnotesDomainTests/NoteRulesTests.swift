@@ -66,6 +66,39 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertEqual(NoteFilename("README.MD")?.fileExtension, .markdown)
     }
 
+    func testTypedNameRejectsSeparatorsInsideCharactersControlsAndLongNames() {
+        for name in ["a/\u{301}b.md", "a:\u{301}b.md", "a\nb.md", "a\tb.md", "a\u{7f}b.md", "a\u{85}b.md", "._note.md",
+                     String(repeating: "é", count: 126) + ".txt"] {
+            XCTAssertNil(NoteFilename(name), name)
+        }
+        XCTAssertNotNil(NoteFilename(String(repeating: "é", count: 126) + ".md"))
+        XCTAssertNotNil(NoteFilename(String(repeating: "e\u{301}", count: 126) + ".md"), "URLs return decomposed names")
+        XCTAssertNotNil(NoteFilename("👩‍💻 e\u{301}.md"))
+    }
+
+    func testExistingNameAcceptsWhatDiscoveryFinds() {
+        for name in ["a:b.md", "  .md", "a\nb.txt", String(repeating: "a", count: 300) + ".md"] {
+            XCTAssertEqual(NoteFilename(existing: name)?.rawValue, name)
+        }
+        for name in [".md", "note", "a/b.md", "a/\u{301}b.md", "a\0.md"] { XCTAssertNil(NoteFilename(existing: name), name) }
+        XCTAssertTrue(NoteFilename.permits("a:b.txt", renaming: "a:b.md"))
+        XCTAssertFalse(NoteFilename.permits("a:b.md", renaming: "a.md"))
+        let japanese = String(repeating: "本", count: 100)
+        XCTAssertNotNil(NoteFilename(japanese + ".md"), "The limit counts characters, not bytes")
+        XCTAssertTrue(NoteFilename.permits(japanese + ".txt", renaming: japanese + ".md"))
+        XCTAssertFalse(NoteFilename.permits(String(repeating: "a", count: 300) + ".md", renaming: "a:b.md"))
+        XCTAssertFalse(NoteFilename.permits("._a.md", renaming: "a:b.md"))
+    }
+
+    func testNumberedNamesKeepTheExtensionAndFitTheLimit() {
+        var short = NumberedNoteFilenames(original: "Note.TXT")
+        XCTAssertEqual([short.next(), short.next(), short.next()], ["Note.TXT", "Note (2).TXT", "Note (3).TXT"])
+        var long = NumberedNoteFilenames(original: String(repeating: "👩‍💻", count: 50) + ".md")
+        // One character has 5 UTF-16 units, so 49 of them fit.
+        XCTAssertEqual([long.next(), long.next()],
+            [String(repeating: "👩‍💻", count: 50) + ".md", String(repeating: "👩‍💻", count: 49) + " (2).md"])
+    }
+
     func testLocationAdvancementRejectsStaleRequest() {
         let old = LocationRevision()
         var current = old

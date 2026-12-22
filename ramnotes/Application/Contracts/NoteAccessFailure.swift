@@ -21,6 +21,8 @@ struct NoteAccessFailure: Equatable, Sendable {
 enum NoteFailureMapping {
     static func operationError(_ error: Error) -> NoteOperationError {
         if let typed = error as? NoteOperationError { return typed }
+        let ns = error as NSError
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(ENAMETOOLONG) { return .invalidFilename }
         return .accessFailure(accessFailure(error))
     }
 

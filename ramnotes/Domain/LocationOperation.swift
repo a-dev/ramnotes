@@ -44,7 +44,7 @@ public struct LocationOperationState: Equatable, Sendable {
     public func validateForExecution() throws {
         guard noteID == sourceID, sourceResource != nil,
               expectedFileRevision != nil, destinationParentResource != nil,
-              let destinationName, NoteFilename(destinationName) != nil,
+              let destinationName, NoteFilename(existing: destinationName) != nil,
               stage == .prepared || destinationResource?.isEmpty == false else { throw Failure.missingEvidence }
     }
 

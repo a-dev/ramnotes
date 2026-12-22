@@ -52,5 +52,15 @@ struct CollectionSession {
         conflictRecoveries = conflictRecoveries.filter { $0.value.recoveryNoteID != id }
     }
 
+    /// The note now has a different file. What this session wrote to the old file proves nothing about it.
+    mutating func rebind(_ id: NoteID) {
+        saveTasks.removeValue(forKey: id)?.cancel()
+        lastWritten[id] = nil
+        ownBases[id] = nil
+        retryCounts[id] = nil
+        journalRecords[id] = nil
+        conflictRecoveries[id] = nil
+    }
+
     func cancelSaves() { for task in Array(saveTasks.values) + Array(journalTasks.values) { task.cancel() } }
 }
