@@ -147,6 +147,8 @@ extension NoteStore {
     /// Runs after the catalog link is durable, also when a retry finds the link of an earlier attempt.
     private func publishPromotion(_ notice: RecoveryNotice, of source: NoteID) {
         if !notices.contains(notice) { notices.append(notice) }
+        // First, because a notice whose recovery note is unknown looks stale to the observer.
+        if let note = records[notice.recoveryNoteID] { emit(.discovered(note)) }
         emit(.notice(notice))
         // A file still in Trash keeps its registration, row, and window metadata.
         let inTrash = identities.identity(source).map {
@@ -156,7 +158,6 @@ extension NoteStore {
             records[source] = nil
             emit(.removed(source, collectionToken))
         }
-        if let note = records[notice.recoveryNoteID] { emit(.discovered(note)) }
     }
 
     /// Writes a later edit of a conflicted note into the recovery note of the same conflict.

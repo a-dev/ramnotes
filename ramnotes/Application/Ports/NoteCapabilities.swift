@@ -48,6 +48,7 @@ protocol RecoveryNotes: NoteTrashing {
     func status(_ id: NoteID) async -> StorageSaveStatus?
     func read(_ id: NoteID, collectionToken: CollectionToken) async throws -> NoteSnapshot
     func forgetRecoveryNotices(_ recoveryURLs: Set<URL>) async throws
+    func retainedRecovery() async -> (edits: [RetainedEditSummary], diagnostics: [String])
 }
 
 /// Recovery presentation exports preserved text through this capability. Composition supplies

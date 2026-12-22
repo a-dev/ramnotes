@@ -774,9 +774,10 @@ final class ExternalTests: XCTestCase {
         attempts.succeed()
         var events = await store.events().makeAsyncIterator()
         guard case .recovered = await store.save(edit) else { return XCTFail("Expected the finished promotion") }
+        // The app drops a notice whose recovery note it does not know yet.
+        _ = try await nextEvent(from: &events) { if case let .discovered(note) = $0 { note.text == "unsaved" } else { false } }
         _ = try await nextEvent(from: &events) { if case .notice = $0 { true } else { false } }
         _ = try await nextEvent(from: &events) { if case let .removed(id, _) = $0 { id == edit.id } else { false } }
-        _ = try await nextEvent(from: &events) { if case let .discovered(note) = $0 { note.text == "unsaved" } else { false } }
         let notices = await store.recoveryNotices()
         XCTAssertEqual(notices.count, 1)
         XCTAssertEqual(try promotedNotes(in: prepared.folder).count, 1)

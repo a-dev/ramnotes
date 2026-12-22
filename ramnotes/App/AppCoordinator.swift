@@ -104,11 +104,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification,
-                     NSApplication.didHideNotification, NSApplication.didUnhideNotification,
-                     NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification,
-                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
-                     NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification] {
+        for name in AutoHideCondition.changeNotifications {
             NotificationCenter.default.addObserver(self, selector: #selector(appWindowStateChanged), name: name, object: nil)
         }
         #if DEBUG
@@ -152,25 +148,36 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         if folder == nil || lifecycle.state == .failed { reconnectFolder() }
         else if retryBatchID != nil { resumeDefaultMove() }
     }
+    /// A request that waits for storage keeps the list if any of its callers asked for it.
+    private var revealIncludesList = false
     private func revealNotesWhenReady(withList: Bool = false) {
         if setupDeferred {
             setupDeferred = false
             launchOrigin.manualReopen()
             Task {
                 await startStorage()
+                // The user cancelled the first folder setup, so the app quits.
+                guard !readyToQuit else { return }
                 revealNotesWhenReady(withList: withList)
             }
             return
         }
+        revealIncludesList = revealIncludesList || withList
         lifecycle.reveal = { [weak self] in
             guard let self else { return }
-            guard let windows = self.windows else { self.showList(nil); return }
-            Task { [weak self] in
-                await windows.revealVerified()
-                if withList { self?.showList(nil) }
-            }
+            let withList = revealIncludesList
+            revealIncludesList = false
+            revealNotes(withList: withList)
         }
         lifecycle.requestReveal()
+    }
+    private func revealNotes(withList: Bool) {
+        guard let windows else { showList(nil); return }
+        Task { [weak self] in
+            let completed = await windows.revealVerified()
+            // Hide, or a note the user chose meanwhile, also cancels the list.
+            if withList, completed { self?.showList(nil) }
+        }
     }
     private var setupDeferred = false
 
@@ -277,7 +284,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             windows = coordinator
             coordinator.settings = settings
             coordinator.listVisible = { [weak self] in self?.list.isVisible == true }
-            coordinator.hideList = { [weak self] in self?.list.hide() }
+            coordinator.hideList = { [weak self] in
+                self?.list.hide()
+                self?.revealIncludesList = false
+                self?.lifecycle.cancelPendingReveal()
+            }
             coordinator.createNote = { [weak self] in self?.newNote(nil) }
             coordinator.showList = { [weak self] in self?.showList(nil) }
             coordinator.showSettings = { [weak self] in self?.showSettings(nil) }
@@ -289,6 +300,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             coordinator.openStateChanged = { [weak self] in self?.discovery.refreshTones() }
             coordinator.changed = { [weak self] in self?.persistMetadata() }
+            coordinator.notesChanged = { [weak self] in
+                self?.refreshList()
+                Task { [weak self] in
+                    let edits = await store.retainedRecovery().edits
+                    guard let self, self.store === store else { return }
+                    recovery.retainedEdits = edits
+                }
+            }
             let selection: FolderSelection
             if let initialSelection {
                 selection = initialSelection
@@ -311,7 +330,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             try await store.reconcile(collectionToken: selection.collectionToken)
             coordinator.metadata = loadedCollection.value
             adopt(await store.collectionReadSnapshot(), .initialRestoration)
-            diagnostic.stringValue = (selection.recoveryDiagnostics + [loadedCollection.diagnostic?.localizedDescription].compactMap { $0 }).joined(separator: "\n")
+            diagnostic.stringValue = (selection.recoveryDiagnostics + [loadedCollection.diagnostic?.localizedDescription, loaded.diagnostic?.localizedDescription].compactMap { $0 }).joined(separator: "\n")
 #if DEBUG
             if RecoveryLayoutFixture.requested {
                 recoveryLayoutFixtureSupport = try await RecoveryLayoutFixture.seed(
@@ -319,7 +338,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                     folderState: folderState, recovery: recovery, windows: coordinator)
             }
 #endif
-            if let message = loaded.diagnostic?.localizedDescription { diagnostic.stringValue = message }
             refreshList()
             if retryBatchID != nil { Task { @MainActor in self.resumeDefaultMove() } }
             return true
@@ -338,7 +356,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
     /// A recovery notice surfaces the note list once storage is ready and the app is on screen.
     private var revealsListForNotice: Bool {
-        storageReady && (windows?.anyGroupVisible == true || (launchOrigin.finished && !launchOrigin.hidden))
+        !setupDeferred && lifecycle.canPresentList && (windows?.anyGroupVisible == true || (launchOrigin.finished && !launchOrigin.hidden))
     }
     func persistMetadata() {
         guard let value = windows?.metadata else { return }
@@ -377,14 +395,19 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             refreshList()
         case .notice:
             // The store holds the notice before it emits. Re-read its list rather than keep a copy.
-            // A folder switch or a newer projection during the await makes this result stale.
-            let token = folder?.collectionToken, generation = recovery.projectionGeneration
+            // Before the first load ends, the note view is empty and every notice looks stale. The load projects them.
+            guard folder != nil, let store else { return }
             Task { [weak self] in
-                guard let self, let store = self.store else { return }
-                let notices = await store.recoveryNotices()
-                guard token == self.folder?.collectionToken, generation == self.recovery.projectionGeneration else { return }
-                self.recovery.project(notices)
-                if self.revealsListForNotice { self.showList(nil) }
+                while let self, self.store === store {
+                    let generation = recovery.projectionGeneration
+                    let notices = await store.recoveryNotices()
+                    // A reload projected its own, possibly earlier, read during the await.
+                    guard generation == recovery.projectionGeneration else { continue }
+                    guard self.store === store else { return }
+                    recovery.project(notices)
+                    if revealsListForNotice { showList(nil) }
+                    return
+                }
             }
         case let .failed(_, error): diagnostic.stringValue = String(localized: "Storage needs attention: \(error.localizedDescription)", comment: "Shown when the notes store reports a failure. The value is the system error")
         }
@@ -437,6 +460,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             showNotesFolder: { [weak self] in self?.showNotesFolder() },
             addExistingFiles: { [weak self] in self?.addExistingFiles(nil) },
             trashActiveNote: { [weak self] in self?.trashActiveNote(nil) },
+            deleteSearchText: { [weak self] in
+                guard let self, NSApp.keyWindow === list.window else { return false }
+                return discovery.deleteSearchText()
+            },
             toggleList: { [weak self] in self?.toggleList() },
             nextNote: { [weak self] in self?.nextNote(nil) },
             previousNote: { [weak self] in self?.previousNote(nil) },
@@ -518,7 +545,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     private func showList(_ sender: Any?) {
         if setupDeferred || lifecycle.state == .idle || lifecycle.state == .loading {
-            revealNotesWhenReady()
+            revealNotesWhenReady(withList: true)
             return
         }
         let sourceNoteID = windows?.windows.first { $0.value.window === NSApp.keyWindow }?.key
@@ -691,21 +718,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         Task { [weak self] in self?.windows?.updateAutoHideTimer() }
     }
 
-    private func toggleNotes(_ request: ToggleRequest = .toggle) {
-        guard storageReady else { revealNotesWhenReady(); return }
-        guard let windows else { showList(nil); return }
-        if request.hides(groupVisible: windows.anyGroupVisible) { windows.perform(.hide) }
-        else { Task { await windows.revealVerified() } }
+    private func toggleNotes(_ request: ToggleRequest = .toggle, withList: Bool = false) {
+        // Hiding only orders windows out and records their geometry, so it does not wait for a
+        // folder change or a format conversion. A reveal does.
+        if let windows, request.hides(groupVisible: windows.anyGroupVisible) { windows.perform(.hide) }
+        else if storageReady { revealNotes(withList: withList) }
+        else { revealNotesWhenReady(withList: withList) }
     }
-    private func toggleNotesWithList(_ request: ToggleRequest = .toggle) {
-        guard storageReady else { revealNotesWhenReady(withList: true); return }
-        if request.hides(groupVisible: windows?.anyGroupVisible == true) { windows?.perform(.hide); return }
-        Task { [weak self] in
-            guard let self else { return }
-            await windows?.revealVerified()
-            showList(nil)
-        }
-    }
+    private func toggleNotesWithList(_ request: ToggleRequest = .toggle) { toggleNotes(request, withList: true) }
     private func quit(_ sender: Any?) { NSApp.terminate(nil) }
 }
 

@@ -79,6 +79,38 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
     }
 
+    func testConversionPromptsDoNotAttachToAClosedSettingsWindow() async throws {
+        let host = FormatSettingsHost()
+        host.candidateNames = ["a.md"]
+        host.suspendFirstDiscovery = true
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        let window = try XCTUnwrap(coordinator.fileFormatPopUp?.window)
+        var parents: [NSWindow?] = []
+        coordinator.presentFormatAlert = { _, parent in parents.append(parent); return .alertFirstButtonReturn }
+        host.conversionError = .conflict
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { host.firstDiscoveryWaiting }
+        window.close()
+        host.finishFirstDiscovery()
+        try await waitUntil { parents.count == 2 }
+        XCTAssertTrue(parents.allSatisfy { $0 == nil }, "The prompt and the failure alert need a visible parent")
+    }
+
+    func testSettingsAndRecoveryWindowsMoveToTheActiveSpace() async throws {
+        let prepared = try await makeRecoveryNote()
+        let record = RetainedEditSummary(RecoveryRecord(id: UUID(), noteID: prepared.note.id, collectionToken: prepared.collectionToken,
+            originalURL: prepared.note.fileURL, baseRevision: nil, editRevision: EditRevision(rawValue: 1),
+            text: "text", createdAt: Date(), reason: .saveFailure))
+        let list = ListWindowController()
+        list.showFailure("message") {}
+        defer { list.hide() }
+        for window in [SettingsController(settings: AppSettings()).window, RecoveryWindowController(record: record).window, list.window] {
+            XCTAssertEqual(window?.collectionBehavior.contains(.moveToActiveSpace), true)
+        }
+    }
+
     func testUnavailableFolderSkipsPromptWithoutError() async throws {
         let app = AppCoordinator()
         let prepared = try await app.prepareFormatConversion(to: .markdown)
@@ -663,6 +695,44 @@ final class NoteLocationControllerTests: XCTestCase {
             XCTAssertEqual(actions, [title])
         }
     }
+    func testLocationPanelSwitchesToTheRequestedNote() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        for name in ["First.txt", "Second.txt"] { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
+        let token = CollectionToken()
+        let notes = try await store.discover(in: folder, collectionToken: token)
+        for note in notes { try FileManager.default.removeItem(at: note.fileURL) }
+        let host = LocationActionsHost(store: store, folder: FolderSelection(url: folder, collectionToken: token, notes: notes, recoveryDiagnostics: []))
+        let actions = NoteFileActions(discovery: NoteListController())
+        actions.host = host
+        var dismissed: [String] = []
+        actions.showLocation(notes[0]) { dismissed.append("first") }
+        try await waitUntil { actions.locationController != nil }
+        let first = try XCTUnwrap(actions.locationController)
+
+        actions.showLocation(notes[0])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(actions.locationController === first, "The same note keeps its panel")
+
+        actions.showLocation(notes[1]) { dismissed.append("second") }
+        try await waitUntil { actions.locationController !== first }
+        let second = try XCTUnwrap(actions.locationController)
+        XCTAssertEqual(first.window?.isVisible, false)
+        XCTAssertEqual(second.basename.stringValue, notes[1].fileURL.deletingPathExtension().lastPathComponent)
+        XCTAssertEqual(dismissed, [])
+        second.close()
+        XCTAssertEqual(dismissed, ["second"])
+        XCTAssertNil(actions.locationController)
+
+        actions.showLocation(notes[0]) { dismissed.append("first") }
+        try await waitUntil { actions.locationController != nil }
+        actions.showLocation(notes[0])
+        try await Task.sleep(for: .milliseconds(100))
+        actions.locationController?.close()
+        XCTAssertEqual(dismissed, ["second", "first"], "A second request from the list keeps the note window's callback")
+    }
+
     func testAccessRepairLabelAndMissingFileRemovalExplanation() throws {
         func buttons(_ controller: NoteLocationController) throws -> [NSButton] {
             func collect(_ view: NSView) -> [NSButton] {
@@ -973,12 +1043,29 @@ private extension String {
 }
 
 @MainActor
+private final class LocationActionsHost: NoteFileActionsHost {
+    let store: NoteStore?
+    let folder: FolderSelection?
+    let folderState = FolderState()
+    var windows: WindowCoordinator? { nil }
+    var defaultNewFileFormat: NoteFileExtension { .text }
+    var locationWorkflow: LocationWorkflow? { nil }
+    var noteListWindow: NSWindow? { nil }
+    var fileActionsBlocked: Bool { false }
+    init(store: NoteStore, folder: FolderSelection) { self.store = store; self.folder = folder }
+    func refreshList() {}
+    func refreshListNow() {}
+    func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) {}
+}
+
+@MainActor
 private final class FormatSettingsHost: SettingsHost {
     var candidateNames: [String] = []
     var suspendFirstDiscovery = false
     var firstDiscoveryWaiting = false
     private var firstDiscovery: CheckedContinuation<Void, Never>?
     var convertCount = 0
+    var conversionError: NoteOperationError?
     var skipDiscovery = false
     var defaultFolderBusy: Bool { false }
     var folderStatus: String { "Folder" }
@@ -1003,6 +1090,7 @@ private final class FormatSettingsHost: SettingsHost {
     func finishFirstDiscovery() { firstDiscovery?.resume(); firstDiscovery = nil }
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
         convertCount += 1
+        if let conversionError { throw conversionError }
         return FormatConversionResult(entries: [])
     }
 }

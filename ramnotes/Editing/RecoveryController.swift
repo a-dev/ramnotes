@@ -48,6 +48,9 @@ final class RecoveryController {
         didSet {
             for record in oldValue where !retainedEdits.contains(where: { $0.id == record.id }) {
                 announcements.update(nil, for: record.id.uuidString)
+                if !NSApp.isHidden, let window = recoveryWindows[record.id]?.window, !window.isVisible, !window.isMiniaturized {
+                    recoveryWindows[record.id] = nil
+                }
             }
             for record in retainedEdits {
                 announcements.update(String(localized: "Recovery text is available for \(PathIsolation.isolate(record.originalURL.lastPathComponent)). Use Open Preserved Text on its note.", comment: "VoiceOver announcement. The value is a file name. Open Preserved Text must match the translated context menu item"),
@@ -204,11 +207,11 @@ final class RecoveryController {
             guard let note = controller?.editor.note else { return }
             self?.showLocation?(note, onDismiss)
         }
-        controller.exportRequested = { [weak controller] in
-            guard let controller, let window = controller.window else { return }
+        controller.exportRequested = { [weak self, weak controller] in
+            guard let self, let controller, let window = controller.window else { return }
             let panel = NSSavePanel()
             NoteFilePanelTypes.configureSavePanel(panel, sourceURL: controller.editor.note.fileURL,
-                defaultFormat: self.settings.defaultNewFileFormat,
+                defaultFormat: settings.defaultNewFileFormat,
                 suggestedBaseName: String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension"))
             panel.beginSheetModal(for: window) { response in
                 Task { @MainActor in controller.restoreRecoveryActionFocus(to: "Export") }
@@ -277,7 +280,12 @@ final class RecoveryController {
         guard openingRecords.insert(record.id).inserted else { return }
         Task { [weak self] in
             guard let self else { return }
-            defer { self.openingRecords.remove(record.id) }
+            let requested = record.id
+            defer { self.openingRecords.remove(requested) }
+            // Typing updates the journal after the caller read its record.
+            let current = await store?.retainedRecovery().edits ?? []
+            let newest = current.first { $0.id == record.id }
+            let record = newest ?? record
             var tone: NoteBackgroundTone?
             var fontSize: Double?
             if let metadataStore {
@@ -288,6 +296,8 @@ final class RecoveryController {
             if let loadTone { tone = await loadTone(record) }
             let controller = recoveryWindows[record.id] ?? RecoveryWindowController(record: record, backgroundTone: tone,
                 settings: settings, fontSize: fontSize, exporter: exporter)
+            // Without a journal, the caller's record can be older than the text this window already shows.
+            if let newest { controller.show(newest) }
             recoveryWindows[record.id] = controller
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)

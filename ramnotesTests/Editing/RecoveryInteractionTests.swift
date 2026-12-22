@@ -588,6 +588,108 @@ final class RecoveryInteractionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data("original".utf8))
     }
 
+    func testCloseWithoutSavingReturnsListSearchAndPositionToTheFile() async throws {
+        for changedOnDisk in [false, true] {
+            let prepared = try await makeRecoveryNote(failDestination: true)
+            let id = prepared.note.id
+            let coordinator = WindowCoordinator(store: prepared.store)
+            coordinator.open(prepared.note, focus: false)
+            coordinator.metadata.notes[id]?.acceptedFileModifiedAt = prepared.note.fileRevision?.modifiedAt
+            let controller = try XCTUnwrap(coordinator.windows[id])
+            let editor = controller.editor
+            editor.contentChanged = { coordinator.folderState.apply(.changed($0)) }
+            editor.textView.string = "a much longer secret draft"
+            editor.capture()
+            editor.textView.setSelectedRange(NSRange(location: 20, length: 3))
+            do { try await editor.flush(); XCTFail("The save must fail") } catch {}
+            XCTAssertEqual(coordinator.folderState.notes[id]?.text, "a much longer secret draft")
+            var listed: [NoteSnapshot] = []
+            coordinator.notesChanged = {
+                XCTAssertNil(coordinator.windows[id], "A dirty window would still list the draft")
+                listed = Array(coordinator.folderState.notes.values)
+            }
+            let disk = changedOnDisk ? "edited elsewhere" : "original"
+            if changedOnDisk {
+                try Data(disk.utf8).write(to: prepared.note.fileURL)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_750_000_000)], ofItemAtPath: prepared.note.fileURL.path)
+            }
+
+            coordinator.closeWithoutSaving(id)
+            try await waitUntil { !listed.isEmpty }
+
+            XCTAssertEqual(listed.map(\.text), [disk])
+            let index = SearchIndex()
+            let documents = listed.map { NoteListItem(note: $0, capture: nil, sourceAvailability: $0.availability).searchDocument }
+            let stale = await index.search(documents, query: SearchQuery(text: "secret", sort: .updated, ascending: false))
+            XCTAssertTrue(stale.isEmpty)
+            let attributes = try FileManager.default.attributesOfItem(atPath: prepared.note.fileURL.path)
+            let position = try XCTUnwrap(coordinator.metadata.notes[id]?.editorPosition)
+            XCTAssertNil(position.unsavedRevision)
+            XCTAssertEqual(try XCTUnwrap(position.fileModifiedAt).timeIntervalSince1970,
+                try XCTUnwrap(attributes[.modificationDate] as? Date).timeIntervalSince1970, accuracy: 0.001)
+            XCTAssertTrue(position.selections.allSatisfy { $0.location + $0.length <= disk.utf16.count })
+            XCTAssertEqual(coordinator.metadata.notes[id]?.isOpen, false)
+            let retained = await prepared.store.retainedEdits()
+            XCTAssertTrue(retained.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: prepared.note.fileURL), Data(disk.utf8))
+        }
+    }
+
+    func testReopenedRecoveryWindowShowsAndExportsTheNewestJournal() async throws {
+        let prepared = try await makeRecoveryNote(failDestination: true)
+        let editor = NoteEditorController(note: prepared.note, store: prepared.store)
+        func type(_ text: String) async throws -> RetainedEditSummary {
+            editor.textView.string = text
+            editor.capture()
+            do { try await editor.flush(); XCTFail("The save must fail") } catch {}
+            let edits = await prepared.store.retainedRecovery().edits
+            return try XCTUnwrap(edits.first)
+        }
+        let first = try await type("first draft")
+        let host = TestRecoveryHost(store: prepared.store)
+        let owner = RecoveryController(host: host, exporter: VerifiedRecoveryExporter())
+        owner.retainedEdits = [first]
+        owner.openRetained(first)
+        try await waitUntil { owner.recoveryWindows[first.id] != nil }
+        let window = try XCTUnwrap(owner.recoveryWindows[first.id])
+        XCTAssertEqual(window.textView.string, "first draft")
+
+        let second = try await type("second draft")
+        XCTAssertEqual(second.id, first.id, "The record keeps its identity across edits")
+        // The host still holds the earlier record.
+        owner.openRetained(first)
+        try await waitUntil { window.textView.string == "second draft" }
+        XCTAssertTrue(owner.recoveryWindows[first.id] === window)
+        let target = prepared.fixture.root.appendingPathComponent("export.txt")
+        window.export(to: target)
+        try await waitUntil { (try? String(contentsOf: target, encoding: .utf8)) == "second draft" }
+
+        // The journal is gone, and the host still holds the first record.
+        try await prepared.store.discardEdits(prepared.note.id, through: editor.state.currentRevision)
+        window.window?.orderOut(nil)
+        owner.openRetained(first)
+        try await waitUntil { window.window?.isVisible == true }
+        XCTAssertEqual(window.textView.string, "second draft")
+
+        owner.retainedEdits = []
+        XCTAssertNotNil(owner.recoveryWindows[first.id], "An open window keeps its text")
+        owner.retainedEdits = [second]
+        window.close()
+        owner.retainedEdits = []
+        XCTAssertNil(owner.recoveryWindows[first.id], "A closed window without a record is released")
+    }
+
+    func testNoteWindowDoesNotRetainItsRecoveryOwner() async throws {
+        let prepared = try await makeRecoveryNote()
+        let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
+        var owner: RecoveryController? = RecoveryController(host: TestRecoveryHost(store: prepared.store))
+        weak var weakOwner = owner
+        owner?.configureRecovery(controller)
+        owner = nil
+        XCTAssertNil(weakOwner)
+        withExtendedLifetime(controller) {}
+    }
+
     func testRestoredUnsavedEditReopensAtItsSavedCursorPosition() async throws {
         let prepared = try await makeRecoveryNote(failDestination: true)
         let id = prepared.note.id

@@ -11,7 +11,7 @@ The Commands button in the note list opens the app menus. Shift-Command-? opens 
 | Command-F | Find text in the current note |
 | Shift-Command-F | Search the collection |
 | Command-] or Command-[ | Open the next or previous note |
-| Command-Delete | Move the note to Trash |
+| Command-Delete | Move the note to Trash. While you edit text in the note list search field, delete back to the start of that text. |
 | Command-=, Command-minus, Command-0 | Increase, decrease, or reset the note font size |
 | Command-Comma | Open Settings |
 | Escape | Dismiss the current control, then hide the group on the next press |
@@ -32,7 +32,7 @@ After an external change, the footer shows the modification time. VoiceOver read
 
 When saving fails, the warning shows the actions available for that note. Export writes the displayed text to a file you choose. Restore File Access requires the original file. Locate File lets you select a new binding. Open Original and Open Recovery navigate between related notes. Close Without Saving asks before it discards the pending text and journal.
 
-Recovery windows show selectable, read-only text with an Export button. Warnings wrap at narrow widths. VoiceOver waits for a pause in typing before announcing a warning.
+Recovery windows show selectable, read-only text with an Export button. Open Preserved Text loads the newest preserved text, also into a window that is already open. Warnings wrap at narrow widths. VoiceOver waits for a pause in typing before announcing a warning.
 
 ## Note list
 

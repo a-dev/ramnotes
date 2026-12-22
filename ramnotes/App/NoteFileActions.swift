@@ -41,6 +41,7 @@ final class NoteFileActions {
     }
 
     private(set) var locationController: NoteLocationController?
+    private var locationNoteID: NoteID?
     private var unavailableActions: Set<NoteID> = []
     private var locationDismissedCallback: (() -> Void)?
     func showLocation(_ note: NoteSnapshot, onDismiss: (() -> Void)? = nil) {
@@ -63,12 +64,20 @@ final class NoteFileActions {
 
     private func showUnavailableLocation(_ note: NoteSnapshot, store: NoteStore, folder: FolderSelection, onDismiss: (() -> Void)?) {
         guard !blocked else { return }
-        if let locationController {
-            locationDismissedCallback = onDismiss
-            locationController.showWindow(nil)
-            return
+        if let current = locationController {
+            // A running change keeps its window, which shows the result.
+            guard locationNoteID != note.id, !current.busy else {
+                if locationNoteID == note.id, let onDismiss { locationDismissedCallback = onDismiss }
+                current.showWindow(nil)
+                return
+            }
+            // The new window takes the focus, so the old note's callback must not run for it.
+            locationDismissedCallback = nil
+            locationController = nil
+            current.close()
         }
         locationDismissedCallback = onDismiss
+        locationNoteID = note.id
         let controller = NoteLocationController(file: note.fileURL, defaultFolder: folder.url, available: notes[note.id]?.availability == .available, removable: notes[note.id]?.availability == .missingOriginal,
             accessFailure: notes[note.id]?.accessFailure, allowAccess: { [weak self] in self?.allowFolderAccess(note) }, saveCopy: { [weak self] in self?.saveCopy(note) },
             submit: { [weak self] target in
@@ -88,6 +97,7 @@ final class NoteFileActions {
             locate: { [weak self] in self?.locateNote(note) },
             remove: { [weak self] in self?.removeUnavailable(note) },
             dismissed: { [weak self] in
+                guard self?.locationController != nil else { return }
                 self?.locationController = nil
                 self?.discovery.returnFocus(to: note.id)
                 let callback = self?.locationDismissedCallback

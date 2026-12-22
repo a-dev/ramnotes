@@ -255,13 +255,15 @@ Operation-specific lock tokens control editor changes. Releasing one lock recomp
 Folder-change locks also cover editors opened during the transaction.
 Startup callers share one load task. Failed loads permit retry on activation or volume mount.
 Startup loads settings, recovery links, storage, recovery, and window metadata before reveal.
-One transaction at a time owns the store and the editors: a reconnection, a folder change (from its preparation on), a format conversion, or Quit. Others are rejected, and a reveal waits for the end.
+One transaction at a time owns the store and the editors: a reconnection, a folder change (from its preparation on), a format conversion, or Quit. Others are rejected, and a reveal waits for the end. Hiding notes needs no transaction and cancels a waiting reveal. A recovery notice opens the note list during any transaction except Quit.
 Quit waits until startup and the running transaction end. From the request until a failure, no other transaction can start. A failed Quit can be requested again.
 Folder changes and Quit lock editors and flush edits. They wait for consumers to apply all published store events. Then they capture positions and persist metadata before commit.
 Failure releases only that transaction's lock. Successful Quit retains its lock until termination.
 
 Group reveal flushes dirty editors and verifies all open notes with one reconciliation pass.
 Per-note guards still apply. Hide or newer navigation cancels remaining presentation.
+A note with a retained edit and no editor skips verification, because verification refuses pending edits. Its new editor takes the retained text.
+A note that leaves the Dock during a reveal can become key. `WindowCoordinator` does not record that handoff as focus and returns the keyboard to the selected note.
 Batch Open uses one presentation generation and focuses the last selected note.
 `NoteListController` preserves selection by NoteID across updates and defers sorting while hidden.
 `NoteListController` sends actions through `NoteListDelegate`. Each row uses a verified snapshot and any unsaved editor text.

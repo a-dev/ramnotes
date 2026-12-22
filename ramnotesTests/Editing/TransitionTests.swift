@@ -656,6 +656,27 @@ extension TransitionTests {
         XCTAssertEqual(lifecycle.state, .quitting)
     }
 
+    func testHideDuringConversionCancelsTheQueuedRevealAndTheListStaysAvailable() async throws {
+        let lifecycle = LifecycleController()
+        XCTAssertFalse(lifecycle.canPresentList, "Nothing is loaded yet")
+        await lifecycle.initialize { _ in true }
+        var reveals = 0
+        lifecycle.reveal = { reveals += 1 }
+        var gate: CheckedContinuation<Void, Never>?
+        let conversion = Task {
+            try await lifecycle.withFlushedEditors(nil) { await withCheckedContinuation { gate = $0 } }
+        }
+        while gate == nil { await Task.yield() }
+        XCTAssertTrue(lifecycle.canPresentList, "A recovery notice from the flush must bring up the note list")
+        lifecycle.requestReveal()
+        lifecycle.cancelPendingReveal()
+        gate?.resume()
+        try await conversion.value
+        XCTAssertEqual(reveals, 0)
+        try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }
+        XCTAssertFalse(lifecycle.canPresentList)
+    }
+
     func testFailedConversionReleasesTheLifecycleAndKeepsAFailedLoad() async throws {
         let lifecycle = LifecycleController()
         await lifecycle.initialize { _ in false }

@@ -15,7 +15,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
     private let isCustomPath: Bool
     private let submit: (URL) async throws -> Void
     private let dismissed: () -> Void
-    private var busy = false
+    private(set) var busy = false
     private var finished = false
     private var controls: [NSControl] = []
 

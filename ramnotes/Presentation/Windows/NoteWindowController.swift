@@ -77,6 +77,8 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     var focusLost: (() -> Void)?
     var focused: (() -> Void)?
     var geometryChanged: (() -> Void)?
+    /// The window leaves the Dock as part of a group, so AppKit must not give it the keyboard.
+    var restoringWithoutFocus = false
 
     // Edit > Undo goes through the window. Return the text view's history, not a separate one.
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
@@ -369,6 +371,10 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool { hideRequested?(); return false }
     func windowDidResignKey(_ notification: Notification) { focusLost?() }
     func windowDidBecomeKey(_ notification: Notification) { focused?() }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        // The key handoff can follow this notification in the same event.
+        Task { [weak self] in self?.restoringWithoutFocus = false }
+    }
     func windowDidMove(_ notification: Notification) { geometryChanged?() }
     func windowDidResize(_ notification: Notification) {
         updateErrorScrollHeight()

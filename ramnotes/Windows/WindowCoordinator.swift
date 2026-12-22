@@ -50,6 +50,8 @@ final class WindowCoordinator: LifecycleEditors {
     var openStateChanged: (() -> Void)?
     var toneChanged: (() -> Void)?
     var changed: (() -> Void)?
+    /// Note text changed without a store event, so the note list must read `folderState` again.
+    var notesChanged: (() -> Void)?
     var showList: (() -> Void)?
     var showSettings: (() -> Void)?
     var createNote: (() -> Void)?
@@ -115,6 +117,7 @@ final class WindowCoordinator: LifecycleEditors {
         guard let last = selected.last else { return }
         let generation = UUID()
         presentationGeneration = generation
+        requestedFocus = nil
         for note in selected {
             guard presentationGeneration == generation else { return }
             await verifyAndOpen(note, focus: note.id == last.id, generation: generation)
@@ -123,9 +126,7 @@ final class WindowCoordinator: LifecycleEditors {
 
     private func verifyAndOpen(_ note: NoteSnapshot, focus: Bool, generation: UUID) async {
         let editor = windows[note.id]?.editor
-        // A journal restored at launch is a pending edit with no editor yet. Verification
-        // refuses pending edits, so the editor takes the retained text first.
-        if editor == nil, retainedEdits[note.id] != nil {
+        if hasRestoredEdit(note.id) {
             guard presentationGeneration == generation else { return }
             present(note, focus: focus)
             return
@@ -161,18 +162,16 @@ final class WindowCoordinator: LifecycleEditors {
             // flush (for example a locked file) never leaves the open request with no result.
             controller.showBlocker(error)
             metadata.notes[note.id]?.isOpen = true
-            if focus {
-                requestedFocus = note.id
-                NSApp.activate(ignoringOtherApps: true)
-                controller.window?.makeKeyAndOrderFront(nil)
-                recordFocus(note.id)
-            } else { controller.window?.orderFront(nil) }
+            show(controller, note.id, focus: focus)
             openStateChanged?()
             return false
         }
     }
 
-    func revealVerified() async {
+    /// Shows the open notes, or the note list if none can be shown.
+    /// Returns false if Hide or newer navigation cancelled the reveal.
+    @discardableResult
+    func revealVerified() async -> Bool {
         let generation = UUID()
         presentationGeneration = generation
         let eligible = notes.values.filter { metadata.notes[$0.id]?.isOpen == true }.sorted {
@@ -180,7 +179,7 @@ final class WindowCoordinator: LifecycleEditors {
             let rhs = metadata.notes[$1.id]?.focusOrder ?? 0
             return lhs == rhs ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : lhs > rhs
         }
-        guard !eligible.isEmpty else { showList?(); return }
+        guard !eligible.isEmpty else { showList?(); return true }
         let ordered = Array(eligible.reversed())
         let guards = ordered.map { note in
             let editor = windows[note.id]?.editor
@@ -193,13 +192,14 @@ final class WindowCoordinator: LifecycleEditors {
         }
         let results: [NoteID: Result<NoteSnapshot, Error>]
         do {
-            results = try await store.verifyForPresentation(ordered.filter { flushFailures[$0.id] == nil })
+            results = try await store.verifyForPresentation(ordered.filter { flushFailures[$0.id] == nil && !hasRestoredEdit($0.id) })
         } catch {
-            guard presentationGeneration == generation else { return }
+            guard presentationGeneration == generation else { return false }
             results = Dictionary(ordered.map { ($0.id, .failure(error)) }, uniquingKeysWith: { lhs, _ in lhs })
         }
-        guard presentationGeneration == generation else { return }
+        guard presentationGeneration == generation else { return false }
         let presentable = guards.filter { note, _, _ in
+            if hasRestoredEdit(note.id) { return canPresent(notes[note.id] ?? note) }
             if flushFailures[note.id] != nil { return windows[note.id] != nil }
             switch results[note.id] {
             case .success(let verified):
@@ -210,15 +210,26 @@ final class WindowCoordinator: LifecycleEditors {
             case nil: return false
             }
         }
-        guard let selected = presentable.last?.0 else { return }
+        guard let selected = presentable.last?.0 else { showList?(); return true }
+        requestedFocus = nil
         for (note, revision, positionRevision) in presentable {
-            guard presentationGeneration == generation else { return }
+            guard presentationGeneration == generation else { return false }
+            if hasRestoredEdit(note.id) {
+                present(notes[note.id] ?? note, focus: note.id == selected.id)
+                continue
+            }
             let result = flushFailures[note.id].map { .failure($0) } ?? results[note.id]
             guard let result else { continue }
             presentVerified(note, result: result, focus: note.id == selected.id, generation: generation,
                             revision: revision, positionRevision: positionRevision)
         }
+        if !presentable.contains(where: { windows[$0.0.id]?.window?.isVisible == true }) { showList?() }
+        return true
     }
+
+    /// A journal restored at launch is a pending edit with no editor yet. Verification refuses
+    /// pending edits, so the editor takes the retained text first.
+    private func hasRestoredEdit(_ id: NoteID) -> Bool { windows[id] == nil && retainedEdits[id] != nil }
 
     func open(_ note: NoteSnapshot, new: Bool = false, focus: Bool = true) {
         presentationGeneration = UUID()
@@ -275,7 +286,10 @@ final class WindowCoordinator: LifecycleEditors {
             }
             controller.editor.positionChanged = { [weak self] in self?.scheduleGeometry(note.id) }
             controller.focusLost = { [weak self] in self?.captureGeometry(note.id) }
-            controller.focused = { [weak self] in self?.recordFocus(note.id) }
+            controller.focused = { [weak self, weak controller] in
+                if controller?.restoringWithoutFocus == true { self?.returnFocusToRequestedNote() }
+                else { self?.recordFocus(note.id) }
+            }
             controller.editor.textView.escape = { [weak self] in self?.perform(.escape(transientActive: false)) }
             (controller.window as? GroupWindow)?.escape = { [weak self] in self?.perform(.escape(transientActive: false)) }
             configureRecovery?(controller)
@@ -287,15 +301,32 @@ final class WindowCoordinator: LifecycleEditors {
         controller.setExternalChangeNotice(metadata.notes[note.id]?.externalChangeNoticeAt)
         controller.defaultFolder = defaultFolder
         controller.applyInterfaceScale(1.0)
-        if controller.window?.isMiniaturized == true { controller.window?.deminiaturize(nil) }
-        if focus {
-            requestedFocus = note.id
-            NSApp.activate(ignoringOtherApps: true)
-            controller.window?.makeKeyAndOrderFront(nil)
-            recordFocus(note.id)
-        } else { controller.window?.orderFront(nil) }
+        show(controller, note.id, focus: focus)
         openStateChanged?()
         changed?()
+    }
+    private func show(_ controller: NoteWindowController, _ id: NoteID, focus: Bool) {
+        if focus { controller.restoringWithoutFocus = false }
+        if controller.window?.isMiniaturized == true {
+            controller.restoringWithoutFocus = !focus
+            controller.window?.deminiaturize(nil)
+        }
+        if focus {
+            requestedFocus = id
+            NSApp.activate(ignoringOtherApps: true)
+            controller.window?.makeKeyAndOrderFront(nil)
+            recordFocus(id)
+        } else { controller.window?.orderFront(nil) }
+    }
+    /// AppKit can make a window key when it leaves the Dock, during or after the reveal.
+    /// That handoff is not a user focus change. While a reveal still runs, no note is requested yet.
+    private func returnFocusToRequestedNote() {
+        guard let requestedFocus else { return }
+        let generation = presentationGeneration
+        Task { [weak self] in
+            guard let self, presentationGeneration == generation else { return }
+            windows[requestedFocus]?.window?.makeKeyAndOrderFront(nil)
+        }
     }
     func focusAdjacentNote(backward: Bool, from currentWindow: NSWindow?) {
         // Window number is creation order, which focus changes don't affect.
@@ -400,7 +431,10 @@ final class WindowCoordinator: LifecycleEditors {
             // That platform handoff must not replace the user’s last focused note.
             hidingGroup = true
             defer { hidingGroup = false }
-            for controller in windows.values { controller.window?.orderOut(nil) }
+            for controller in windows.values {
+                controller.restoringWithoutFocus = false
+                controller.window?.orderOut(nil)
+            }
             hideList?()
         case let .escape(transientActive):
             guard !transientActive, NSApp.modalWindow == nil,
@@ -446,9 +480,14 @@ final class WindowCoordinator: LifecycleEditors {
         Task {
             defer { closing.remove(id) }
             do {
-                try await controller.editor.discardUnsavedEdits()
+                let saved = try await controller.editor.discardUnsavedEdits()
                 retainedEdits[id] = nil
+                if saved.collectionToken == notes[id]?.collectionToken {
+                    folderState.apply(.changed(saved))
+                    if saved.availability == .available { acceptFileObservation(saved) }
+                }
                 await finishClose(id, controller)
+                notesChanged?()
             } catch { controller.showBlocker(error) }
         }
     }
@@ -457,9 +496,10 @@ final class WindowCoordinator: LifecycleEditors {
         metadata.notes[id]?.isOpen = false
         controller.window?.close()
         windows[id] = nil
-        await store.pruneStatus(id)
+        // The note can reopen during the await. Its new window then owns the geometry task.
         geometryTasks[id]?.cancel()
         geometryTasks[id] = nil
+        await store.pruneStatus(id)
         openStateChanged?()
         changed?()
     }
@@ -533,6 +573,15 @@ final class WindowCoordinator: LifecycleEditors {
 
 /// A snapshot of the state that decides whether the auto-hide countdown runs.
 struct AutoHideCondition: Equatable {
+    /// AppKit posts one of these at every change of the condition.
+    static let changeNotifications = [
+        NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification,
+        NSApplication.didHideNotification, NSApplication.didUnhideNotification,
+        NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification,
+        NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+        NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification,
+        NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification
+    ]
     /// A note window is on screen and not minimized.
     var noteWindowShown: Bool
     var appHidden: Bool

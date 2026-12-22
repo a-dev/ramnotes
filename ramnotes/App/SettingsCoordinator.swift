@@ -39,8 +39,11 @@ final class SettingsCoordinator {
     private var formatRequest = UUID()
     var presentFormatAlert: @MainActor (NSAlert, NSWindow?) async -> NSApplication.ModalResponse = { alert, window in
         if let window { return await alert.beginSheetModal(for: window) }
+        NSApp.activate()
         return alert.runModal()
     }
+    /// The user can close Settings while a conversion runs. A closed window cannot hold a sheet.
+    private var alertParent: NSWindow? { controller?.window.flatMap { $0.isVisible ? $0 : nil } }
     weak var host: SettingsHost?
 
     /// Installs settings read from disk. Does not save them again.
@@ -151,7 +154,7 @@ final class SettingsCoordinator {
                       request == formatRequest, settings.defaultNewFileFormat == format,
                       !prepared.candidates.isEmpty else { return }
                 let alert = Self.conversionAlert(for: format)
-                let response = await presentFormatAlert(alert, controller?.window)
+                let response = await presentFormatAlert(alert, alertParent)
                 guard response == .alertFirstButtonReturn, request == formatRequest,
                       settings.defaultNewFileFormat == format else { return }
                 let result: FormatConversionResult
@@ -202,8 +205,8 @@ final class SettingsCoordinator {
     }
 
     private func present(_ alert: NSAlert) {
-        if let window = controller?.window { alert.beginSheetModal(for: window) }
-        else { alert.runModal() }
+        let window = alertParent
+        Task { [presentFormatAlert] in _ = await presentFormatAlert(alert, window) }
     }
 
     private func showFormatError(_ message: String, _ error: Error) {

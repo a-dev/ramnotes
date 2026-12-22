@@ -127,6 +127,7 @@ final class ListWindowController {
                                  backing: .buffered, defer: false)
         window.escape = { [weak self] in self?.escape() }
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.title = String(localized: "Note list", comment: "Title of the note list window and its visible heading")
         window.setAccessibilityIdentifier("Note list")
         window.titleVisibility = .hidden

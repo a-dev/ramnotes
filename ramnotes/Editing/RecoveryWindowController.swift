@@ -8,7 +8,7 @@ final class RecoveryWindowController: NSWindowController {
     let status = NSTextField(wrappingLabelWithString: "")
     let exportButton = NSButton(title: String(localized: "Export", comment: "Button that exports recovered text to a new file"), target: nil, action: nil)
 
-    private let record: RetainedEditSummary
+    private var record: RetainedEditSummary
     private let exporter: (any RecoveryTextExporting)?
     let announcements = AccessibilityAnnouncements()
     private var exportMessage: String?
@@ -28,8 +28,9 @@ final class RecoveryWindowController: NSWindowController {
             defer: false
         )
         super.init(window: window)
-        window.title = String(localized: "Recovery — \(record.originalURL.lastPathComponent)", comment: "Title of the recovery viewer window. The value is the original file name")
+        window.title = Self.title(for: record)
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.minSize = NSSize(width: 375, height: 260)
 
         textView.isRichText = false
@@ -90,6 +91,25 @@ final class RecoveryWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private static func title(for record: RetainedEditSummary) -> String {
+        String(localized: "Recovery — \(record.originalURL.lastPathComponent)", comment: "Title of the recovery viewer window. The value is the original file name")
+    }
+
+    /// Replaces the text with a newer version of the same recovery record.
+    func show(_ newer: RetainedEditSummary) {
+        guard newer != record else { return }
+        let textChanged = newer.text != record.text
+        record = newer
+        window?.title = Self.title(for: newer)
+        if textChanged {
+            // The last export result describes the earlier text.
+            exportMessage = nil
+            textView.string = newer.text
+            applyTypography()
+        }
+        status.stringValue = statusText()
+    }
 
     func apply(_ settings: AppSettings) {
         let normalized = EditorTypography.normalized(settings)

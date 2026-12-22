@@ -16,6 +16,13 @@ final class LifecycleController {
             }
         }
     }
+    /// An unfinished load has no notes to show, and Quit must not open windows.
+    var canPresentList: Bool {
+        switch state {
+        case .ready, .failed, .retrying, .switching, .converting: true
+        case .idle, .loading, .quitting: false
+        }
+    }
     private var observed: (any NoteNotifications)?
     /// Advances when an observation starts or stops. Work suspended under an older value must not install its result.
     private var observation = 0
@@ -88,6 +95,9 @@ final class LifecycleController {
         guard state == .ready || state == .failed else { pendingReveal = true; return }
         reveal()
     }
+
+    /// The user hid the notes after asking for them.
+    func cancelPendingReveal() { pendingReveal = false }
 
     func initialize(_ load: @escaping (UUID) async -> Bool) async {
         if let operation { await operation.value; return }

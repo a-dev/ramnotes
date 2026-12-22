@@ -448,8 +448,9 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         return copy
     }
 
-    /// Drops the text that could not be saved, after the user confirmed it.
-    func discardUnsavedEdits() async throws {
+    /// Drops the text that could not be saved, after the user confirmed it, and shows the
+    /// file's text again. Returns the note as read from the file, or as last saved if the read fails.
+    func discardUnsavedEdits() async throws -> NoteSnapshot {
         guard !textView.hasMarkedText(), !textView.isWritingToolsActive else { throw NoteOperationError.inputOutput(LocalizedStringResource("Finish text composition or Writing Tools before closing.", comment: "Error when text composition or Writing Tools is active and the user closes the note")) }
         let lock = beginEditingLock()
         defer { endEditingLock(lock) }
@@ -457,6 +458,15 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         await delivery?.value
         try Task.checkCancellation()
         try await store.discardEdits(note.id, through: state.currentRevision)
+        var saved = note
+        if let current = try? await store.read(note.id, collectionToken: note.collectionToken) {
+            saved = current
+            saved.fileObservation = .disk
+        }
+        state = NoteSaveState(savedRevision: saved.editRevision)
+        deferredReload = nil
+        applyExternal(saved)
+        return saved
     }
 
     func export(to url: URL) async throws {

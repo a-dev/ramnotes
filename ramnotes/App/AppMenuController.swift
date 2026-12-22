@@ -13,6 +13,8 @@ struct AppMenuCommands {
     var showNotesFolder: () -> Void
     var addExistingFiles: () -> Void
     var trashActiveNote: () -> Void
+    /// Deletes back to the start of the note list's search text. Returns false when no search text is being edited.
+    var deleteSearchText: () -> Bool
     var toggleList: () -> Void
     var nextNote: () -> Void
     var previousNote: () -> Void
@@ -182,6 +184,8 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
                     return true
                 }
                 let chord = ShortcutChord(event: event)
+                // Command-Delete is also a text command, and the text that has the caret wins.
+                if chord == .moveToTrash, self.commands.deleteSearchText() { return true }
                 switch AppShortcut.allCases.first(where: { self.settings().chord(for: $0) == chord }) {
                 case .nextNote: self.commands.nextNote()
                 case .previousNote: self.commands.previousNote()

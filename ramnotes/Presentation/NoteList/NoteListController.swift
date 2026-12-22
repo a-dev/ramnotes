@@ -52,6 +52,12 @@ final class NoteListController: NSObject, NSSearchFieldDelegate, NSTableViewData
         let selected = selectedNotes
         if selected.count == 1 { delegate?.trash(selected[0]) } else { delegate?.trashBatch(selected) }
     }
+    /// Returns false when the search field is empty or has no caret.
+    func deleteSearchText() -> Bool {
+        guard let editor = search.currentEditor(), !editor.string.isEmpty else { return false }
+        editor.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        return true
+    }
     var selectedNotes: [NoteSnapshot] { table.selectedRowIndexes.compactMap { results.indices.contains($0) ? results[$0].note : nil } }
     private let count = NSTextField(labelWithString: "")
     private static let dateFormatter: DateFormatter = {

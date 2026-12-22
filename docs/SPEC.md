@@ -10,9 +10,9 @@ The product name, generated filenames, default folder name, and stored keys stay
 
 ## Reveal and windows
 
-Manual launch and reopen show the open notes. If none are open, the note list appears. Login launch stays hidden. Closing a note removes it from the open group. Hiding the group preserves its windows and focus order. During group reveal, an open note that cannot be shown does not open the note list. Focus goes to the most recently focused note that can be shown.
+Manual launch and reopen show the open notes. If none are open, the note list appears. Login launch stays hidden. Closing a note removes it from the open group. Hiding the group preserves its windows and focus order. An open note with text that could not be saved appears with that text. During group reveal, an open note that cannot be shown does not open the note list, unless no open note can be shown. Focus goes to the most recently focused note that can be shown, also when other notes were minimized.
 
-Control-Backslash toggles the group. Control-Command-Backslash includes the list and focuses search. Either toggle hides a visible group. By default, a global shortcut or gesture from another active app always reveals its target. Change this behavior in Settings > Windows.
+Control-Backslash toggles the group. Control-Command-Backslash includes the list and focuses search. Either toggle hides a visible group, also while a folder change or a format conversion runs. A reveal waits until that work ends. Hiding the group cancels a reveal that still waits or runs. By default, a global shortcut or gesture from another active app always reveals its target. Change this behavior in Settings > Windows.
 
 In Settings > Windows, **Hide notes after inactivity** offers 1, 3, 5, or 10 minutes, or Never. The default is 3 minutes. The countdown starts when no RAMnotes window has focus: not a note window, the note list, or Settings. It needs a note window on screen, because otherwise there is nothing to hide. Minimized note windows do not count. Hiding RAMnotes, opening a sheet or modal dialog, or focusing any RAMnotes window stops the countdown. It starts again from the full delay when none of these apply. When it expires, RAMnotes hides the group just as the toggle shortcut does.
 
@@ -32,7 +32,7 @@ Opening a link preserves the selection and Undo history. Recovery text uses note
 
 A conflict preserves the file on disk and places local text in a recovery note. Further edits on the same conflicting base can update that recovery note. A missing file stays missing. RAMnotes never selects a replacement folder automatically. If storage is unavailable, the window offers Export. A permission error suspends automatic retries until another edit. If saving and journaling both fail, the editor can hold the only copy. Force quitting can lose that text.
 
-Close, Trash, and folder changes require preservation of pending text. Quit also accepts an exact journaled revision if saving fails. The next launch restores that text. Close Without Saving explicitly discards pending text after confirmation.
+Close, Trash, and folder changes require preservation of pending text. Quit also accepts an exact journaled revision if saving fails. The next launch restores that text. Close Without Saving explicitly discards pending text after confirmation. The note list and search then show the text of the file.
 
 ## Collection and locations
 

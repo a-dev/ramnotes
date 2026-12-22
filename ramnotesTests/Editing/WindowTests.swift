@@ -978,6 +978,190 @@ final class WindowTests: XCTestCase {
         XCTAssertNil(coordinator.windows[missing.id])
     }
 
+    func testVerifiedRevealShowsRestoredJournalText() async throws {
+        for count in [1, 2] {
+            let prepared = try await makeWindowNotes(failDestination: true, count: count)
+            let restored = prepared.notes[0]
+            let first = WindowCoordinator(store: prepared.store)
+            first.open(restored, focus: false)
+            let editor = try XCTUnwrap(first.windows[restored.id]?.editor)
+            editor.textView.string = "unsaved draft"
+            editor.capture()
+            do { try await editor.flush(); XCTFail("The save must fail") } catch {}
+            first.perform(.hide)
+
+            let relaunched = WindowCoordinator(store: prepared.store)
+            defer { relaunched.perform(.hide) }
+            relaunched.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+            relaunched.adoptRetainedEdits(await prepared.store.retainedEdits())
+            for (order, note) in prepared.notes.enumerated() {
+                relaunched.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true, focusOrder: UInt64(order + 1))
+            }
+            relaunched.showList = { XCTFail("The restored note is shown, so the list is not needed") }
+
+            let completed = await relaunched.revealVerified()
+
+            XCTAssertTrue(completed)
+            XCTAssertEqual(relaunched.windows[restored.id]?.window?.isVisible, true)
+            XCTAssertEqual(relaunched.windows[restored.id]?.editor.textView.string, "unsaved draft")
+            XCTAssertEqual(relaunched.windows[restored.id]?.editor.state.hasUnsavedEdits, true)
+            XCTAssertEqual(relaunched.windows.count, count)
+            XCTAssertEqual(relaunched.requestedFocus, prepared.notes.last?.id)
+        }
+    }
+
+    func testVerifiedRevealShowsListWhenNoOpenNoteCanBeShown() async throws {
+        let prepared = try await makeWindowNotes(count: 1)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        let note = prepared.notes[0]
+        coordinator.folderState.apply(.changed(note))
+        coordinator.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true)
+        try FileManager.default.removeItem(at: note.fileURL)
+        var listRequests = 0
+        coordinator.showList = { listRequests += 1 }
+        let completed = await coordinator.revealVerified()
+        XCTAssertTrue(completed)
+        XCTAssertEqual(listRequests, 1)
+        XCTAssertTrue(coordinator.windows.isEmpty)
+    }
+
+    func testRevealRestoresMinimizedNoteWithoutGivingItTheFocus() async throws {
+        let prepared = try await makeWindowNotes(count: 3)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        for note in prepared.notes { coordinator.open(note, focus: true) }
+        let oldest = try XCTUnwrap(coordinator.windows[prepared.notes[0].id])
+        let recent = prepared.notes[2]
+        let window = try XCTUnwrap(oldest.window)
+        window.miniaturize(nil)
+        try await waitUntil(timeout: .seconds(5)) { window.isMiniaturized }
+        for note in prepared.notes.dropFirst() { coordinator.windows[note.id]?.window?.orderOut(nil) }
+        let order = prepared.notes.map { coordinator.metadata.notes[$0.id]?.focusOrder }
+
+        // AppKit gives a window that leaves the Dock the key status, at once or later.
+        let becameKey = Notification(name: NSWindow.didBecomeKeyNotification, object: window)
+        var handoffs = 0
+        coordinator.openStateChanged = {
+            guard handoffs == 0 else { return }
+            handoffs += 1
+            oldest.windowDidBecomeKey(becameKey)
+        }
+        let completed = await coordinator.revealVerified()
+        oldest.windowDidBecomeKey(becameKey)
+
+        XCTAssertTrue(completed)
+        XCTAssertEqual(handoffs, 1)
+        XCTAssertFalse(window.isMiniaturized)
+        XCTAssertTrue(coordinator.windows.values.allSatisfy { $0.window?.isVisible == true })
+        XCTAssertEqual(coordinator.requestedFocus, recent.id)
+        XCTAssertEqual(coordinator.metadata.notes[prepared.notes[0].id]?.focusOrder, order[0])
+        XCTAssertEqual(coordinator.metadata.notes[prepared.notes[1].id]?.focusOrder, order[1])
+        XCTAssertGreaterThan(try XCTUnwrap(coordinator.metadata.notes[recent.id]?.focusOrder), try XCTUnwrap(order[2]))
+
+        try await waitUntil(timeout: .seconds(5)) { !oldest.restoringWithoutFocus }
+        oldest.windowDidBecomeKey(becameKey)
+        XCTAssertGreaterThan(try XCTUnwrap(coordinator.metadata.notes[prepared.notes[0].id]?.focusOrder),
+            try XCTUnwrap(coordinator.metadata.notes[recent.id]?.focusOrder), "A later focus change belongs to the user")
+    }
+
+    /// Needs an unlocked screen: AppKit makes no window key while the screen is locked.
+    func testRevealWithMinimizedNoteEndsWithMostRecentNoteKey() async throws {
+        let prepared = try await makeWindowNotes(count: 2)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        for note in prepared.notes { coordinator.open(note, focus: true) }
+        let minimized = try XCTUnwrap(coordinator.windows[prepared.notes[0].id])
+        let recent = try XCTUnwrap(coordinator.windows[prepared.notes[1].id]?.window)
+        minimized.window?.miniaturize(nil)
+        try await waitUntil(timeout: .seconds(5)) { minimized.window?.isMiniaturized == true }
+        recent.orderOut(nil)
+        await coordinator.revealVerified()
+        try await waitUntil(timeout: .seconds(5)) { !minimized.restoringWithoutFocus }
+        try await waitUntil(timeout: .seconds(5)) { recent.isKeyWindow }
+    }
+
+    func testUserFocusDuringBatchOpenCancelsTheRest() async throws {
+        let gate = ReadGate()
+        let prepared = try await makeWindowNotes(count: 3, readBody: gate.read)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide); gate.release() }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        let chosen = prepared.notes[0]
+        coordinator.open(chosen, focus: false)
+        let delayed = prepared.notes[1]
+        try Data("changed before presentation".utf8).write(to: delayed.fileURL)
+        gate.stall(delayed.fileURL)
+        let batch = Task { await coordinator.openBatchVerified(Array(prepared.notes.dropFirst())) }
+        try await waitUntil { gate.isStalled }
+        coordinator.windows[chosen.id]?.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        gate.release()
+        await batch.value
+        XCTAssertEqual(Set(coordinator.windows.keys), [chosen.id])
+    }
+
+    func testHideDuringRevealReportsCancellation() async throws {
+        let gate = ReadGate()
+        let prepared = try await makeWindowNotes(count: 1, readBody: gate.read)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { gate.release() }
+        let note = prepared.notes[0]
+        coordinator.folderState.apply(.changed(note))
+        coordinator.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true)
+        coordinator.showList = { XCTFail("Hide must also cancel the list") }
+        try Data("changed before presentation".utf8).write(to: note.fileURL)
+        gate.stall(note.fileURL)
+        let reveal = Task { await coordinator.revealVerified() }
+        try await waitUntil { gate.isStalled }
+        coordinator.perform(.hide)
+        gate.release()
+        let completed = await reveal.value
+        XCTAssertFalse(completed)
+        XCTAssertTrue(coordinator.windows.isEmpty)
+    }
+
+    func testAutoHideIsNotifiedWhenASheetOpensAndCloses() async throws {
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        parent.orderFront(nil)
+        defer { parent.orderOut(nil) }
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        @MainActor final class Log { var states: [Bool] = [] }
+        let log = Log()
+        // Read the state in a later turn, as the app does.
+        let tokens = AutoHideCondition.changeNotifications.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: parent, queue: nil) { _ in
+                Task { @MainActor in log.states.append(parent.attachedSheet != nil) }
+            }
+        }
+        defer { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
+        parent.beginSheet(sheet, completionHandler: nil)
+        try await waitUntil { log.states.contains(true) }
+        log.states = []
+        parent.endSheet(sheet)
+        try await waitUntil { log.states.contains(false) }
+    }
+
+    func testCommandDeleteEditsSearchTextBeforeItTrashesNotes() throws {
+        let list = NoteListController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.view
+        defer { window.contentView = nil }
+        XCTAssertFalse(list.deleteSearchText(), "Without a caret, the command belongs to the selected notes")
+        XCTAssertTrue(window.makeFirstResponder(list.search))
+        let editor = try XCTUnwrap(list.search.currentEditor())
+        XCTAssertFalse(list.deleteSearchText(), "Without search text, the command belongs to the selected notes")
+        editor.insertText("query text")
+        editor.selectedRange = NSRange(location: 6, length: 0)
+        XCTAssertTrue(list.deleteSearchText())
+        XCTAssertEqual(list.search.stringValue, "text")
+        XCTAssertTrue(list.deleteSearchText())
+        XCTAssertEqual(list.search.stringValue, "text")
+    }
+
     func testRevealRestoresOnlyActiveNotesAndFallsBackToList() async throws {
         let prepared = try await makeWindowNotes(count: 3)
         let coordinator = WindowCoordinator(store: prepared.store)
