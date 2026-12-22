@@ -575,8 +575,13 @@ final class EditorTests: XCTestCase {
                               plain: "x](https://evil.example) [y")
         // Each unescaped "](" starts a Markdown destination.
         let destinations = text.matches(of: /(?:^|[^\\])\]\(/).count
-        XCTExpectFailure("PastedLinks does not escape brackets in the link words. See S3 in docs/security-review.md.")
         XCTAssertEqual(destinations, 1, text)
+    }
+
+    func testPasteEscapesBracketsAndBackslashesOnlyInLinkWords() throws {
+        XCTAssertEqual(try pasted(
+            html: #"<p>a[0] \ <a href="https://example.com/a">array[0] \ n</a></p>"#, plain: #"a[0] \ array[0] \ n"#),
+            #"a[0] \ [array\[0\] \\ n](https://example.com/a)"#)
     }
 
     func testPasteLinksTheFirstLineOfALinkedBlock() throws {

@@ -118,7 +118,10 @@ enum PastedLinks {
             // A parenthesis in the address would end the Markdown link early.
             let address = link.url.absoluteString
                 .replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
-            result.replaceCharacters(in: link.range, with: "[\(result.substring(with: link.range))](\(address))")
+            // A bracket in the words could end them early and add a second destination. The backslash goes first.
+            var words = result.substring(with: link.range)
+            for mark in [#"\"#, "[", "]"] { words = words.replacingOccurrences(of: mark, with: #"\"# + mark) }
+            result.replaceCharacters(in: link.range, with: "[\(words)](\(address))")
         }
         return (result as String)
             .replacingOccurrences(of: "\u{FFFC}", with: "")
