@@ -4,16 +4,16 @@ Run these from the repository root:
 
 ```sh
 # Open and run the app in Xcode (select My Mac, then press Command-R).
-open ramnotes.xcodeproj
+open RAMnotes.xcodeproj
 
 # List the schemes and targets.
-xcodebuild -list -project ramnotes.xcodeproj
+xcodebuild -list -project RAMnotes.xcodeproj
 
 # Build the Debug app.
-xcodebuild -project ramnotes.xcodeproj -scheme ramnotes -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData build
+xcodebuild -project RAMnotes.xcodeproj -scheme ramnotes -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData build
 
 # Run the test targets.
-xcodebuild -project ramnotes.xcodeproj -scheme ramnotes -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData test
+xcodebuild -project RAMnotes.xcodeproj -scheme ramnotes -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData test
 ```
 
 See [docs/contribution.md](docs/contribution.md) for setup and test rules. See [docs/README.md](docs/README.md) for the spec, UI, and architecture.
