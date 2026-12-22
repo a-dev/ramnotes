@@ -107,8 +107,8 @@ final class RecoveryWindowController: NSWindowController {
 
     /// Replaces the text with a newer version of the same recovery record.
     func show(_ newer: RetainedEditSummary) {
-        guard newer != record else { return }
-        let textChanged = newer.text != record.text
+        let textChanged = !newer.text.hasSameBytes(as: record.text)
+        guard textChanged || newer != record else { return }
         record = newer
         window?.title = Self.title(for: newer)
         if textChanged {

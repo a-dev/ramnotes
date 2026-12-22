@@ -211,8 +211,8 @@ actor NoteStore {
             mapping[index].fileAccess = NoteAccessDescriptor(url: URL(fileURLWithPath: mapping[index].path), bookmark: bookmark, scope: .file)
         }
         _ = updated.set(mapping, parentResource: discovery.folderIdentity)
-        // A scheduled write already covers a deferred change. Without one, the last write failed.
-        guard updated.catalog.notes != identities.catalog.notes || (identitiesDirty && identityWrite == nil) else { return }
+        // A scheduled write already covers a deferred change. Without one, or with a removal left, the last write failed.
+        guard updated.catalog.notes != identities.catalog.notes || (identitiesDirty && (identityWrite == nil || !unwrittenRemovals.isEmpty)) else { return }
         try writeIdentities(updated)
         for id in relocated { accessFailures[id] = nil }
         for note in dropped { forget(note.id, path: note.path, keepingNotice: true) }
