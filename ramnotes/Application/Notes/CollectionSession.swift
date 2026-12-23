@@ -29,11 +29,22 @@ struct CollectionSession {
     }
     var retryCounts: [NoteID: Int] = [:]
     var journalRecords: [NoteID: RecoveryRecord] = [:]
-    /// Typing journals not yet on disk (see `StoreTiming.journalDebounce`), with their timers.
-    var deferredJournals: [NoteID: RecoveryRecord] = [:]
-    var journalTasks: [NoteID: Task<Void, Never>] = [:]
-    /// When each note's journal was last written, by the store clock.
-    var journaledAt: [NoteID: Date] = [:]
+    /// The pacing of one note's journal writes (see `StoreTiming.journalDebounce`).
+    struct JournalTimer {
+        /// The last write, by the store clock.
+        var writtenAt: Date
+        /// A typing journal not yet on disk.
+        var waiting: RecoveryRecord?
+        var task: Task<Void, Never>?
+
+        /// Drops the waiting record and its task. The last write time still paces the next one.
+        mutating func stop() {
+            waiting = nil
+            task?.cancel()
+            task = nil
+        }
+    }
+    var journalTimers: [NoteID: JournalTimer] = [:]
     var knownLocations: [NoteID: URL] = [:]
     /// The open conflict window of each source note: later edits on the same stale base
     /// update this recovery note instead of creating another one.
@@ -48,9 +59,7 @@ struct CollectionSession {
         completions[id] = nil
         retryCounts[id] = nil
         journalRecords[id] = nil
-        deferredJournals[id] = nil
-        journalTasks.removeValue(forKey: id)?.cancel()
-        journaledAt[id] = nil
+        journalTimers.removeValue(forKey: id)?.task?.cancel()
         knownLocations[id] = nil
         conflictRecoveries[id] = nil
         conflictRecoveries = conflictRecoveries.filter { $0.value.recoveryNoteID != id }
@@ -66,5 +75,5 @@ struct CollectionSession {
         conflictRecoveries[id] = nil
     }
 
-    func cancelSaves() { for task in Array(saveTasks.values) + Array(journalTasks.values) { task.cancel() } }
+    func cancelSaves() { for task in Array(saveTasks.values) + journalTimers.values.compactMap(\.task) { task.cancel() } }
 }

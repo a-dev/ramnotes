@@ -26,7 +26,7 @@ enum AppShortcut: CaseIterable, Sendable {
         case .resetFont: .resetFont
         }
     }
-    fileprivate var storage: WritableKeyPath<AppSettings, String?> {
+    fileprivate var storage: WritableKeyPath<AppSettings, StoredShortcut?> {
         switch self {
         case .noteList: \.noteListShortcut
         case .nextNote: \.nextNoteShortcut
@@ -42,14 +42,16 @@ enum AppShortcut: CaseIterable, Sendable {
 extension AppSettings {
     var openLinkChord: ShortcutChord? {
         let candidate = ShortcutChord.openLink
-        guard ShortcutChord(storedValue: shortcut) != candidate,
-              ShortcutChord(storedValue: listGlobalShortcut) != candidate,
+        guard shortcut?.chord != candidate,
+              listGlobalShortcut.chord != candidate,
               !AppShortcut.allCases.contains(where: { chord(for: $0) == candidate }) else { return nil }
         return candidate
     }
 
-    func chord(for shortcut: AppShortcut) -> ShortcutChord { ShortcutChord(storedValue: self[keyPath: shortcut.storage]) ?? shortcut.defaultChord }
-    mutating func setChord(_ chord: ShortcutChord, for shortcut: AppShortcut) { self[keyPath: shortcut.storage] = chord.storedValue }
+    var globalChord: ShortcutChord { shortcut?.chord ?? .default }
+    var listGlobalChord: ShortcutChord { listGlobalShortcut.chord ?? .toggleWithList }
+    func chord(for shortcut: AppShortcut) -> ShortcutChord { self[keyPath: shortcut.storage]?.chord ?? shortcut.defaultChord }
+    mutating func setChord(_ chord: ShortcutChord, for shortcut: AppShortcut) { self[keyPath: shortcut.storage] = StoredShortcut(chord) }
     var nextNoteChord: ShortcutChord { chord(for: .nextNote) }
     var previousNoteChord: ShortcutChord { chord(for: .previousNote) }
     /// True when another in-app command or AppKit already uses the chord.

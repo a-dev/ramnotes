@@ -46,7 +46,7 @@ final class FoundationPersistenceTests: XCTestCase {
         XCTAssertNil(settings.previousNoteShortcut)
         XCTAssertNil(settings.noteListShortcut)
         XCTAssertNil(settings.moveToTrashShortcut)
-        XCTAssertEqual(settings.shortcut, ShortcutChord(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(controlKey)).storedValue)
+        XCTAssertEqual(settings.shortcut?.string, ShortcutChord(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(controlKey)).storedValue)
     }
 
     func testCurrentWindowMetadataKeepsOpenState() throws {

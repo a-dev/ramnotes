@@ -52,16 +52,15 @@ extension NoteStore {
     /// Every journal write goes through here. A direct write supersedes a deferred one.
     func persistJournal(_ record: RecoveryRecord) throws {
         let id = record.noteID
-        session.deferredJournals[id] = nil
-        session.journalTasks.removeValue(forKey: id)?.cancel()
+        session.journalTimers[id]?.stop()
         try journals.persist(record)
-        session.journaledAt[id] = clock.now()
+        let now = clock.now()
+        session.journalTimers[id, default: CollectionSession.JournalTimer(writtenAt: now)].writtenAt = now
     }
 
     /// Moves text out of the note's active slot, so replay cannot write it to the note again.
     func detachJournal(_ record: RecoveryRecord) throws {
-        session.deferredJournals[record.noteID] = nil
-        session.journalTasks.removeValue(forKey: record.noteID)?.cancel()
+        session.journalTimers[record.noteID]?.stop()
         try journals.detach(record)
     }
 
@@ -70,13 +69,13 @@ extension NoteStore {
     func persistTypingJournal(_ record: RecoveryRecord) throws {
         let id = record.noteID
         let gap = timing.journalDebounce.timeInterval
-        let elapsed = session.journaledAt[id].map { clock.now().timeIntervalSince($0) } ?? .infinity
+        let elapsed = session.journalTimers[id].map { clock.now().timeIntervalSince($0.writtenAt) } ?? .infinity
         // A clock that moved back gives a negative time and would defer the journal without limit.
         guard gap > 0, (0..<gap).contains(elapsed) else { return try persistJournal(record) }
-        session.deferredJournals[id] = record
-        guard session.journalTasks[id] == nil else { return }
+        session.journalTimers[id]?.waiting = record
+        guard session.journalTimers[id]?.task == nil else { return }
         let delay = Duration.seconds(gap - elapsed)
-        session.journalTasks[id] = Task { [weak self] in
+        session.journalTimers[id]?.task = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
             await self?.flushDeferredJournal(id, timerFired: true)
         }
@@ -87,15 +86,15 @@ extension NoteStore {
         if timerFired {
             // A direct write can cancel this timer after its sleep ends. The entry then belongs to a newer timer.
             guard !Task.isCancelled else { return }
-            session.journalTasks[id] = nil
+            session.journalTimers[id]?.task = nil
         }
-        guard let record = session.deferredJournals[id] else { return }
+        guard let record = session.journalTimers[id]?.waiting else { return }
         do { try persistJournal(record) }
         catch { setStatus(id, .failed(record.editRevision, NoteFailureMapping.operationError(error), journaled: false)) }
     }
 
     func flushDeferredJournals() {
-        for id in Array(session.deferredJournals.keys) { flushDeferredJournal(id) }
+        for id in session.journalTimers.filter({ $0.value.waiting != nil }).map(\.key) { flushDeferredJournal(id) }
     }
 
     /// Removes the finished edit's journal, then forgets its record. The record stays if removal fails.
@@ -105,8 +104,7 @@ extension NoteStore {
     }
 
     func removeJournal(_ id: NoteID, through revision: EditRevision) throws {
-        session.deferredJournals[id] = nil
-        session.journalTasks.removeValue(forKey: id)?.cancel()
+        session.journalTimers[id]?.stop()
         try journals.remove(id, through: revision, session: collectionToken, recordID: session.journalRecords[id]?.id)
     }
 

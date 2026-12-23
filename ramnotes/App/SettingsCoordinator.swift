@@ -52,13 +52,13 @@ final class SettingsCoordinator {
         settings = EditorTypography.normalized(value)
         NSApp.appearance = settings.appearance.nativeAppearance
         controller?.reload(settings)
-        registerShortcut(ShortcutChord(storedValue: settings.shortcut) ?? .default, persist: false)
-        registerListShortcut(ShortcutChord(storedValue: settings.listGlobalShortcut) ?? .toggleWithList, persist: false)
+        registerShortcut(settings.globalChord, persist: false)
+        registerListShortcut(settings.listGlobalChord, persist: false)
         gesture.start(enabled: settings.menuBarGestureEnabled, horizontal: settings.menuBarHorizontalGestureEnabled)
     }
 
     func registerShortcut(_ chord: ShortcutChord, persist: Bool) {
-        if persist, settings.isTaken(chord) || chord == listShortcut.chord || chord == (ShortcutChord(storedValue: settings.listGlobalShortcut) ?? .toggleWithList) {
+        if persist, settings.isTaken(chord) || chord == listShortcut.chord || chord == settings.listGlobalChord {
             shortcutSettingsMessage = String(localized: "This shortcut is already used. Choose another combination.", comment: "Shown when a recorded shortcut conflicts with another")
             updateShortcutStatus()
             return
@@ -68,7 +68,7 @@ final class SettingsCoordinator {
         if status == 0 {
             message = ""
             if persist {
-                settings.shortcut = chord.storedValue
+                settings.shortcut = StoredShortcut(chord)
                 save()
             }
         } else if let current = shortcut.chord {
@@ -83,7 +83,7 @@ final class SettingsCoordinator {
     }
 
     func registerListShortcut(_ chord: ShortcutChord, persist: Bool) {
-        if persist, settings.isTaken(chord) || chord == shortcut.chord || chord == (ShortcutChord(storedValue: settings.shortcut) ?? .default) {
+        if persist, settings.isTaken(chord) || chord == shortcut.chord || chord == settings.globalChord {
             listShortcutSettingsMessage = String(localized: "This shortcut is already used. Choose another combination.", comment: "Shown when a recorded shortcut conflicts with another")
             updateShortcutStatus()
             return
@@ -91,7 +91,7 @@ final class SettingsCoordinator {
         let status = listShortcut.start(chord)
         if status == 0 {
             listShortcutSettingsMessage = ""
-            if persist { settings.listGlobalShortcut = chord.storedValue; save() }
+            if persist { settings.listGlobalShortcut = StoredShortcut(chord); save() }
         } else {
             if let current = listShortcut.chord {
                 let title = current.title

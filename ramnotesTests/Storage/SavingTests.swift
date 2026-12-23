@@ -1302,7 +1302,7 @@ extension SavingTests {
             withUnsafeCurrentTask { $0?.cancel() }
             await store.flushDeferredJournal(note.id, timerFired: true)
         }.value
-        let timer = await store.session.journalTasks[note.id]
+        let timer = await store.session.journalTimers[note.id]?.task
         XCTAssertNotNil(timer, "A cancelled timer must not drop the timer that replaced it.")
         XCTAssertEqual(recovery.load().records.map(\.text), ["ab"])
         try await store.flush(note.id)

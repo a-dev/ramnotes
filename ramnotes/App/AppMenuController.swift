@@ -276,7 +276,7 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
             item.keyEquivalentModifierMask = chord.menuModifierMask
             setTitle(commandMenuTitle(command), of: item, chord: chord)
         }
-        toggleNotesMenuItem?.title = String(localized: "Toggle Notes (\((ShortcutChord(storedValue: settings.shortcut) ?? .default).title))", comment: "View menu item that shows or hides all notes. The value is the configured global shortcut, such as ⌃⌥Space")
+        toggleNotesMenuItem?.title = String(localized: "Toggle Notes (\(settings.globalChord.title))", comment: "View menu item that shows or hides all notes. The value is the configured global shortcut, such as ⌃⌥Space")
         openLinkMenuItem?.keyEquivalent = settings.openLinkChord == nil ? "" : "\r"
         openLinkMenuItem?.keyEquivalentModifierMask = [.command, .option]
     }
