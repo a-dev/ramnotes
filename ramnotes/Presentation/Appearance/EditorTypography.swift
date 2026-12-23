@@ -24,7 +24,7 @@ enum EditorTypography {
     }
     static func normalized(_ input: AppSettings) -> AppSettings {
         var value = input
-        value.fontSize = value.fontSize.isFinite ? min(192, max(8, value.fontSize)) : 20
+        value.fontSize = value.fontSize.isFinite ? min(192, max(8, value.fontSize)) : AppSettings().fontSize
         value.lineHeight = value.lineHeight.isFinite ? min(384, max(value.fontSize, value.lineHeight)) : value.fontSize
         if value.fontFamily != "System", !NSFontManager.shared.availableFontFamilies.contains(value.fontFamily) { value.fontFamily = "System" }
         let faces = weights(for: value.fontFamily)

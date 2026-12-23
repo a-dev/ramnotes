@@ -724,8 +724,8 @@ final class SettingsTests: XCTestCase {
         settings.lineHeight = .infinity
 
         let nonfinite = EditorTypography.normalized(settings)
-        XCTAssertEqual(nonfinite.fontSize, 20)
-        XCTAssertEqual(nonfinite.lineHeight, 20)
+        XCTAssertEqual(nonfinite.fontSize, 18)
+        XCTAssertEqual(nonfinite.lineHeight, 18)
 
         settings.fontSize = -100
         settings.lineHeight = -1
