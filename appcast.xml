@@ -1,22 +1,46 @@
-<?xml version="1.0" standalone="yes"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>RAMnotes</title>
         <item>
-            <title>1.2.0</title>
-            <pubDate>Tue, 01 Dec 2026 01:07:57 +0400</pubDate>
-            <sparkle:version>4</sparkle:version>
-            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <title>1.3.0</title>
+            <pubDate>Wed, 23 Dec 2026 20:14:29 +0400</pubDate>
+            <sparkle:version>5</sparkle:version>
+            <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
-            <description><![CDATA[<h3>RAMnotes 1.2.0</h3>
+            <description><![CDATA[<h3>RAMnotes 1.3.0</h3>
+<h4>Before you update</h4>
+<p>If you never chose a default notes folder, RAMnotes asks you to choose one when you first open this version. It then moves the notes from its original built-in folder there. If you already chose a folder, it stays the same.</p>
+<h4>New</h4>
 <ul>
-  <li><strong>Markdown support.</strong> New notes are saved as Markdown (<code>.md</code>) by default. You can open and edit both <code>.md</code> and <code>.txt</code> files directly in RAMnotes. Markdown syntax stays visible as you edit.</li>
-  <li><strong>Choose your note format.</strong> In <strong>Settings → General</strong>, choose Markdown or Text for new notes. When you switch formats, RAMnotes can offer to convert eligible notes in your default folder.</li>
-  <li><strong>Toggle the note list.</strong> Use the same keyboard shortcut to show and hide the note list.</li>
-  <li><strong>Smoother note switching.</strong> RAMnotes skips unavailable notes when revealing your notes, so the note list stays closed.</li>
+  <li><strong>Dock and menu bar icons.</strong> RAMnotes now appears in the Dock and the menu bar. You can hide either icon or both in <strong>Settings → General</strong>.</li>
+  <li><strong>Choose your notes folder.</strong> A welcome window helps you select or create a folder for your notes. You can open that folder in Finder from the File menu or Settings.</li>
+  <li><strong>Links survive a paste.</strong> When you paste or drop formatted text, RAMnotes removes the formatting but keeps web and mail links as <code>[words](address)</code>.</li>
+  <li><strong>Clearer links.</strong> Hold Command over a link to underline it, then click to open it.</li>
+</ul>
+<h4>Improved</h4>
+<ul>
+  <li>Typing, launch, and the note list do less work, especially with long notes or many notes.</li>
+  <li>Shortcuts follow your keyboard layout. On German and similar layouts, Command-Plus now makes the text larger, and the default shortcut for the next note is Shift-Command-Ü. Shortcuts that you set yourself do not change.</li>
+  <li>The note list shows unsaved text that no longer belongs to a note, so you can open, export, or discard it.</li>
+  <li>RAMnotes now accepts only updates and update information signed with its release key.</li>
+</ul>
+<h4>Fixed</h4>
+<ul>
+  <li>Unsaved text is kept more reliably after a crash, a failed save, or a change made by another app.</li>
+  <li>Interrupted moves between folders and disks can finish or be retried safely.</li>
+  <li>Quit, folder changes, and format conversion no longer interfere with each other.</li>
+  <li>Focus, scroll position, and text typed with an input method stay correct when a note changes or returns.</li>
+  <li>Exporting over an existing file replaces it only after the new file is complete.</li>
+  <li>Sorting, drag and drop, and right-to-left layouts in the note list work correctly.</li>
+  <li>Files larger than 20 MB no longer load as notes, because they could use up memory at launch.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/a-dev/ramnotes/releases/download/1.2.0-4/RAMnotes-1.2.0-4.zip" length="4330419" type="application/octet-stream" sparkle:edSignature="bWMyhHOFeMexJSIOpGZXA4C1Btmoo17ZK8ipa5+6VSBNmFxKfv87pg3EKoezS6D9Tiy8LM4di5O99NkA1quxCA=="/>
+            <enclosure url="https://github.com/a-dev/ramnotes/releases/download/1.3.0-5/RAMnotes-1.3.0-5.zip" length="4563295" type="application/octet-stream" sparkle:edSignature="8j+kJADGFEuGwwbHtOUKF3PMvp5Wl/UgQp0tbhTi5ntZp3NoXZp0o3G17Z2+/BA0DRDdg/G7W19nh5OUOdzTAg=="></enclosure>
         </item>
     </channel>
-</rss>
+</rss><!-- sparkle-signatures:
+edSignature: VTdh4FYGd9SEo+4FFkG+xTW9WjOA8TrlWGN6jKPXWvECpeurzqEzZtId2vgOT/U0sbvbMxU4aATVfPK/z8egCQ==
+length: 3359
+-->
