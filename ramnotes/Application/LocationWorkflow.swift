@@ -59,7 +59,7 @@ final class LocationWorkflow {
     private func acceptLocation(of result: NoteMoveResult, collectionToken: CollectionToken,
                                 editor: (any LocationEditor)?) async {
         guard case .moved = result.outcome, let editor,
-              let moved = try? await notes.read(result.noteID, collectionToken: collectionToken) else { return }
+              let moved = try? await notes.read(result.location.id, collectionToken: collectionToken) else { return }
         editor.acceptLocation(moved)
     }
 

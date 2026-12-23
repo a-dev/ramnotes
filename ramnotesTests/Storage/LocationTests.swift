@@ -99,9 +99,9 @@ final class LocationTests: XCTestCase {
         let results = await store.registerFiles([valid, invalid], collectionToken: selection.collectionToken)
 
         XCTAssertEqual(results.map(\.url), [valid, invalid])
-        guard case let .success(registered) = results[0].outcome else { return XCTFail("Valid file was not registered") }
+        guard case let .added(registered) = results[0].outcome else { return XCTFail("Valid file was not registered") }
         XCTAssertEqual(registered.fileURL, valid)
-        guard case .failure = results[1].outcome else { return XCTFail("Invalid UTF-8 file was accepted") }
+        guard case .failed = results[1].outcome else { return XCTFail("Invalid UTF-8 file was accepted") }
         let records = await store.records
         XCTAssertEqual(records.values.map(\.id), [registered.id])
         XCTAssertEqual(try Data(contentsOf: invalid), Data([0xff, 0xfe]))
@@ -349,10 +349,10 @@ final class LocationTests: XCTestCase {
         let (store, note, directory) = try await setup(fixture, fault: { if $0 == .movePrepared { throw NoteOperationError.cancelled } })
         let target = directory.appendingPathComponent("copy.txt")
         let result = await move(store, note, to: target)
-        guard case let .interrupted(id) = result.outcome else { throw NoteOperationError.unavailable }
+        guard case let .interrupted(id, _) = result.outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
-        catalog.operations[id]?.crossVolume = true
+        catalog.operations[id]?.transfer = .copy
         try CatalogPersistence.save(catalog, at: catalogURL)
         return (note, target, id)
     }
@@ -392,7 +392,7 @@ final class LocationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
 
         try StorageFiles.copyExclusive(note.fileURL, to: target)
-        operation.destinationResource = try StorageFiles.fileResourceID(target)
+        operation.destinationResource = try LocationFiles.evidence(target)
         XCTAssertThrowsError(try LocationFiles.removeSource(operation, from: other, to: target,
             coordinator: NSFileCoordinator(), syncParentDirectory: true, fault: { _ in }))
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
@@ -744,11 +744,11 @@ final class LocationTests: XCTestCase {
             let fixture = try TestFixture()
             let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveCatalog { throw NoteOperationError.cancelled } })
             let target = directory.appendingPathComponent("target.txt")
-            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
             let catalogURL = fixture.root.appendingPathComponent("collection.json")
             var catalog = try CatalogPersistence.load(at: catalogURL)
             XCTAssertEqual(catalog.operations[id]?.stage, .sourceRemoved)
-            let other = NoteLocationRecord(id: NoteID(), resource: duplicate ? try StorageFiles.fileResourceID(target) : "vol:gone:1",
+            let other = NoteLocationRecord(id: NoteID(), resource: duplicate ? try LocationFiles.evidence(target) : "vol:gone:1",
                 path: target.path, parentResource: try StorageFiles.resourceID(directory),
                 fileAccess: NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file))
             catalog.notes[other.id] = other
@@ -777,10 +777,10 @@ final class LocationTests: XCTestCase {
         let selection = try await store.openSelectedFolder()
         let target = selection.url.appendingPathComponent("moved.txt")
         let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
-        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
+        guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
-        catalog.operations[id]?.crossVolume = true
+        catalog.operations[id]?.transfer = .copy
         if fileScope { catalog.operations[id]?.destination = NoteAccessDescriptor(url: target, bookmark: nil, scope: .file) }
         try CatalogPersistence.save(catalog, at: catalogURL)
         try StorageFiles.copyExclusive(custom, to: target)
@@ -835,7 +835,7 @@ final class LocationTests: XCTestCase {
         XCTAssertFalse(LocationFiles.isSourceMissing(source, at: url))
         try FileManager.default.removeItem(at: folder)
         XCTAssertTrue(LocationFiles.isSourceMissing(source, at: url))
-        let ejected = NoteLocationRecord(id: NoteID(), resource: nil, path: url.path, parentResource: "vol:\(UUID().uuidString):2")
+        let ejected = NoteLocationRecord(id: NoteID(), resource: nil, path: url.path, parentResource: FolderResourceID(volumeUUID: UUID().uuidString, fileID: 2))
         XCTAssertFalse(LocationFiles.isSourceMissing(ejected, at: url))
     }
 
@@ -871,12 +871,12 @@ final class LocationTests: XCTestCase {
         let fixture = try TestFixture()
         let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveAfterFilesystem { throw NoteOperationError.cancelled } })
         let target = directory.appendingPathComponent("moved.txt")
-        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         let saved = try XCTUnwrap(catalog.operations[id])
         var source = saved.source
-        source.resource = LocationFiles.missingFileID
+        source.resource = .noFileID
         catalog.operations[id] = LocationOperation(id: id, noteID: note.id, source: source, destination: saved.destination,
             expectedEditRevision: saved.expectedEditRevision, stage: .prepared, expectedFileRevision: saved.expectedFileRevision,
             destinationParentResource: saved.destinationParentResource, crossVolume: false, destinationName: saved.destinationName)
@@ -891,7 +891,7 @@ final class LocationTests: XCTestCase {
     }
 
     /// A move that removed its source and could not commit, next to another registration at its destination.
-    private func leaveUncommittedMove(_ fixture: TestFixture, to folder: String, resource: ((URL) throws -> String?)) async throws -> (note: NoteSnapshot, target: URL, id: UUID, other: NoteLocationRecord) {
+    private func leaveUncommittedMove(_ fixture: TestFixture, to folder: String, resource: ((URL) throws -> FileResourceID?)) async throws -> (note: NoteSnapshot, target: URL, id: UUID, other: NoteLocationRecord) {
         let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
         try Data("moved text".utf8).write(to: custom)
         // Without folder access the move copies, so the destination gets its own file ID.
@@ -901,10 +901,10 @@ final class LocationTests: XCTestCase {
         let selection = try await store.openSelectedFolder()
         let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
         let target = try directory(folder, in: fixture).appendingPathComponent("target.txt")
-        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
+        guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
-        let other = NoteLocationRecord(id: NoteID(), resource: try resource(target), path: target.path,
+        let other = NoteLocationRecord(id: NoteID(), resource: try resource(target).map(FileEvidence.known), path: target.path,
             parentResource: try StorageFiles.resourceID(target.deletingLastPathComponent()),
             fileAccess: NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file))
         catalog.notes[other.id] = other
@@ -998,13 +998,13 @@ final class LocationTests: XCTestCase {
     }
 
     func testJournalOfADroppedRegistrationIsKeptOnceAfterRestart() async throws {
-        for (folder, resource) in [("Destination", StorageFiles.fileResourceID), ("Notes", { _ in "vol:gone:1" })] as [(String, (URL) throws -> String?)] {
+        for (folder, resource) in [("Destination", StorageFiles.fileResourceID), ("Notes", { _ in "vol:gone:1" })] as [(String, (URL) throws -> FileResourceID?)] {
             let fixture = try TestFixture()
             let (note, target, _, other) = try await leaveUncommittedMove(fixture, to: folder, resource: resource)
             try RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).persist(RecoveryRecord(
                 id: UUID(), noteID: other.id, collectionToken: CollectionToken(), originalURL: target,
                 folderIdentity: other.parentResource, originalResourceIdentity: other.resource, baseRevision: nil,
-                editRevision: EditRevision(rawValue: 3), text: "journaled", createdAt: Date(), reason: .saveFailure, promotedNoteID: nil))
+                editRevision: EditRevision(rawValue: 3), text: "journaled", createdAt: Date(), reason: .saveFailure))
             for _ in 0..<2 {
                 let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
                 let selection = try await store.openSelectedFolder()
@@ -1031,7 +1031,7 @@ final class LocationTests: XCTestCase {
         let opened = try await first.openSelectedFolder()
         let note = try await first.registerFile(custom, collectionToken: opened.collectionToken)
         let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
-        guard case let .interrupted(id) = await move(first, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = await move(first, note, to: target).outcome else { return XCTFail("Expected interruption") }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         let saved = try XCTUnwrap(catalog.operations[id])
@@ -1059,15 +1059,15 @@ final class LocationTests: XCTestCase {
         let url = folder.appendingPathComponent("source.txt")
         try Data("text".utf8).write(to: url)
         let revision = try StorageFiles.locationRevision(url)
-        func source(_ resource: String?, _ parent: String? = nil) -> NoteLocationRecord {
+        func source(_ resource: FileEvidence?, _ parent: FolderResourceID? = nil) -> NoteLocationRecord {
             NoteLocationRecord(id: NoteID(), resource: resource, path: url.path, parentResource: parent)
         }
-        let resource = try StorageFiles.fileResourceID(url)
+        let resource = try LocationFiles.evidence(url)
         XCTAssertNoThrow(try LocationFiles.verifySource(source(resource), revision: revision, at: url))
         XCTAssertThrowsError(try LocationFiles.verifySource(source(resource, "vol:other:1"), revision: revision, at: url))
         XCTAssertThrowsError(try LocationFiles.verifySource(source("vol:other:1"), revision: revision, at: url))
         XCTAssertFalse(LocationFiles.isInRecordedFolder(source(nil), at: url), "Without a file ID, only the folder can prove the original")
-        XCTAssertFalse(LocationFiles.isInRecordedFolder(source(LocationFiles.missingFileID), at: url))
+        XCTAssertFalse(LocationFiles.isInRecordedFolder(source(.noFileID), at: url))
         let link = folder.appendingPathComponent("link.txt")
         try FileManager.default.linkItem(at: url, to: link)
         XCTAssertThrowsError(try LocationFiles.verifySource(source(resource), revision: revision, at: url))
@@ -1087,7 +1087,7 @@ final class LocationTests: XCTestCase {
         let crashed = try NoteStore(support: fixture.root, fault: { if $0 == .moveFilesystem { throw NoteOperationError.cancelled } }, folderAccessHooks: fileHooks)
         let opened = try await crashed.openSelectedFolder()
         let note = try await crashed.registerFile(custom, collectionToken: opened.collectionToken)
-        guard case let .interrupted(id) = await move(crashed, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = await move(crashed, note, to: target).outcome else { return XCTFail("Expected interruption") }
 
         let granted = Mutex(false), scopes = Mutex([String: Int]())
         fileHooks.start = { url in
@@ -1126,7 +1126,7 @@ final class LocationTests: XCTestCase {
             let selection = try await store.openSelectedFolder()
             let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
             let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
-            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
             try FileManager.default.removeItem(at: removesFolder ? target.deletingLastPathComponent() : target)
             guard case .failed = try await store.retryLocationOperation(id).outcome else { return XCTFail("The note stayed locked") }
             let unfinished = await store.unfinishedLocationOperations()
@@ -1269,15 +1269,48 @@ final class LocationTests: XCTestCase {
         try Data("draft".utf8).write(to: reserved)
         var record = RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(), originalURL: note.fileURL,
             folderIdentity: try StorageFiles.resourceID(folder), baseRevision: FileRevision(fingerprint: "other", modifiedAt: .distantPast),
-            editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict, promotedNoteID: nil)
-        record.promotionURL = reserved
-        record.promotionAccess = NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer)
-        record.promotionParentResource = try StorageFiles.resourceID(folder)
-        record.promotionResource = try StorageFiles.fileResourceID(reserved)
+            editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict)
+        record.promotion = .init(url: reserved, access: NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer),
+            parentResource: try StorageFiles.resourceID(folder), createdResource: try StorageFiles.fileResourceID(reserved))
         try RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).persist(record)
         let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
         let selection = try await restarted.openSelectedFolder()
         XCTAssertEqual(selection.notes.filter { $0.text == "draft" }.map(\.fileURL.lastPathComponent), ["rn-reserved.txt"], "The promotion made a second file")
+    }
+
+    /// The saved keys of an odd old journal can name parts of a promotion without its file.
+    func testPromotionEvidenceWithoutAReservedFileKeepsItsChecks() async throws {
+        enum Leftover: CaseIterable { case createdResource, otherFolder, sameFolder }
+        for leftover in Leftover.allCases {
+            let fixture = try TestFixture()
+            let (_, note, _) = try await setup(fixture)
+            let folder = note.fileURL.deletingLastPathComponent()
+            let resource = try StorageFiles.resourceID(folder)
+            let access = NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer)
+            let record = RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(), originalURL: note.fileURL,
+                folderIdentity: resource, baseRevision: FileRevision(fingerprint: "other", modifiedAt: .distantPast),
+                editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict,
+                promotionAccess: leftover == .createdResource ? nil : access,
+                promotionParentResource: leftover == .sameFolder ? resource : "volume:other",
+                promotionResource: leftover == .createdResource ? "volume:created" : nil, promotedNoteID: NoteID())
+            let journals = RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in })
+            try journals.persist(record)
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await restarted.openSelectedFolder()
+            let recovered = selection.notes.filter { $0.text == "draft" }
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { (try? Data(contentsOf: $0)) == Data("draft".utf8) }
+            let kept = journals.load().records.first
+            if leftover == .sameFolder {
+                XCTAssertEqual(files.count, 1, "\(leftover)")
+                XCTAssertEqual(recovered.count, 1, "\(leftover)")
+                XCTAssertNil(kept, "\(leftover)")
+            } else {
+                XCTAssertEqual(files, [], "\(leftover)")
+                XCTAssertEqual(kept?.id, record.id, "\(leftover)")
+                XCTAssertEqual(kept?.text, "draft", "\(leftover)")
+            }
+        }
     }
 
     /// The app stopped after a move removed a second registration and before reconcile placed its unsaved text.
@@ -1353,12 +1386,12 @@ final class LocationTests: XCTestCase {
                                       folderAccessHooks: fileHooks)
             let selection = try await store.openSelectedFolder()
             let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
-            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
             let catalogURL = fixture.root.appendingPathComponent("collection.json")
             var catalog = try CatalogPersistence.load(at: catalogURL)
             var operation = try XCTUnwrap(catalog.operations[id])
             operation.destination = NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file)
-            operation.crossVolume = true
+            operation.transfer = .copy
             if stage == .moveAfterFilesystem {
                 try FileManager.default.moveItem(at: target, to: custom)
                 try StorageFiles.copyExclusive(custom, to: target)
@@ -2988,9 +3021,9 @@ extension LocationTests {
         let volume = try XCTUnwrap(values.volumeUUIDString)
         let inode = try XCTUnwrap(values.fileIdentifier)
         let id = try XCTUnwrap(StorageFiles.fileResourceID(file))
-        XCTAssertEqual(id, "vol:\(volume):\(inode)")
+        XCTAssertEqual(id.rawValue, "vol:\(volume):\(inode)")
         XCTAssertEqual(try StorageFiles.fileResourceID(file), id)
-        XCTAssertEqual(try StorageFiles.resourceID(fixture.root), "vol:\(volume):\(try XCTUnwrap(fixture.root.resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier))")
+        XCTAssertEqual(try StorageFiles.resourceID(fixture.root).rawValue, "vol:\(volume):\(try XCTUnwrap(fixture.root.resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier))")
 
         let renamed = fixture.root.appendingPathComponent("renamed.txt")
         try FileManager.default.moveItem(at: file, to: renamed)
@@ -3421,8 +3454,9 @@ final class LocationBindingTests: XCTestCase {
         try bytes.write(to: companion)
         try Data("a real note".utf8).write(to: note)
         let results = await store.registerFiles([companion, note], collectionToken: selection.collectionToken)
-        guard case .failure = results[0].outcome else { return XCTFail("The metadata file was registered") }
-        XCTAssertEqual(try results[1].outcome.get().text, "a real note")
+        guard case .failed = results[0].outcome else { return XCTFail("The metadata file was registered") }
+        guard case let .added(added) = results[1].outcome else { return XCTFail("The note was not registered") }
+        XCTAssertEqual(added.text, "a real note")
         XCTAssertEqual(try Data(contentsOf: companion), bytes)
     }
 
@@ -3527,5 +3561,277 @@ final class LocationBindingTests: XCTestCase {
         try await store.moveToTrash(note.id, collectionToken: selection.collectionToken)
         XCTAssertFalse(StorageFiles.exists(note.fileURL))
         XCTAssertTrue(StorageFiles.exists(trash.appendingPathComponent(note.fileURL.lastPathComponent)))
+    }
+}
+
+// Saved move format: literal JSON for each saved state. Keep these independent of the current types.
+extension LocationTests {
+    /// Decodes, checks the fields every state shares, then requires the re-encoded operation to hold the same JSON.
+    private func decodeSavedOperation(_ json: String, file: StaticString = #filePath, line: UInt = #line) throws -> LocationOperation {
+        let operation = try JSONDecoder().decode(LocationOperation.self, from: Data(json.utf8))
+        XCTAssertEqual(operation.id.uuidString, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", file: file, line: line)
+        XCTAssertEqual(operation.noteID.rawValue.uuidString, "11111111-2222-4333-8444-555555555555", file: file, line: line)
+        XCTAssertEqual(operation.source.id, operation.noteID, file: file, line: line)
+        XCTAssertEqual(try savedString(operation.source.resource), "volume:source", file: file, line: line)
+        XCTAssertEqual(operation.source.path, "/Users/sample/Notes/Original.txt", file: file, line: line)
+        XCTAssertEqual(try savedString(operation.source.parentResource), "volume:source-folder", file: file, line: line)
+        XCTAssertEqual(operation.source.access?.url.absoluteString, "file:///Users/sample/Notes/", file: file, line: line)
+        XCTAssertEqual(operation.source.access?.bookmark, Data([1, 2, 3]), file: file, line: line)
+        XCTAssertEqual(operation.source.access?.scope, .folder, file: file, line: line)
+        XCTAssertEqual(operation.source.availability, .available, file: file, line: line)
+        XCTAssertEqual(operation.source.revision.rawValue, 4, file: file, line: line)
+        XCTAssertEqual(operation.destination.url.absoluteString, "file:///Users/sample/Archive/Moved.txt", file: file, line: line)
+        XCTAssertEqual(operation.destination.bookmark, Data([4, 5, 6]), file: file, line: line)
+        XCTAssertEqual(operation.destination.scope, .file, file: file, line: line)
+        XCTAssertEqual(operation.expectedEditRevision.rawValue, 7, file: file, line: line)
+        XCTAssertEqual(operation.expectedFileRevision?.fingerprint, "source-fingerprint", file: file, line: line)
+        XCTAssertEqual(operation.expectedFileRevision?.modifiedAt.timeIntervalSinceReferenceDate, 721_692_800, file: file, line: line)
+        XCTAssertEqual(try savedString(operation.destinationParentResource), "volume:destination-folder", file: file, line: line)
+        XCTAssertEqual(operation.destinationName, "Moved.txt", file: file, line: line)
+        XCTAssertEqual(try canonicalJSON(JSONEncoder().encode(operation)), try canonicalJSON(Data(json.utf8)), file: file, line: line)
+        return operation
+    }
+
+    func testSavedPreparedMoveKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"prepared","crossVolume":false}
+            """#)
+        XCTAssertEqual(operation.stage, .prepared)
+        XCTAssertFalse(operation.crossVolume)
+        XCTAssertNil(operation.destinationResource)
+        XCTAssertNil(operation.source.fileAccess)
+        XCTAssertNil(operation.source.detachedJournal)
+    }
+
+    func testSavedVerifiedMoveKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "fileAccess":{"url":"file:///Users/sample/Notes/Original.txt","bookmark":"BwgJ","scope":"file"},
+               "detachedJournal":"99999999-8888-4777-8666-555555555555",
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationResource":"volume:destination",
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"destinationVerified","crossVolume":true}
+            """#)
+        XCTAssertEqual(operation.stage, .destinationVerified)
+        XCTAssertTrue(operation.crossVolume)
+        XCTAssertEqual(try savedString(operation.destinationResource), "volume:destination")
+        XCTAssertEqual(operation.source.fileAccess?.url.absoluteString, "file:///Users/sample/Notes/Original.txt")
+        XCTAssertEqual(operation.source.fileAccess?.bookmark, Data([7, 8, 9]))
+        XCTAssertEqual(operation.source.fileAccess?.scope, .file)
+        XCTAssertEqual(operation.source.detachedJournal?.uuidString, "99999999-8888-4777-8666-555555555555")
+    }
+
+    func testSavedCompleteMoveWithDestinationKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationResource":"volume:destination",
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"complete","crossVolume":false}
+            """#)
+        XCTAssertEqual(operation.stage, .complete)
+        XCTAssertFalse(operation.crossVolume)
+        XCTAssertEqual(try savedString(operation.destinationResource), "volume:destination")
+    }
+
+    func testSavedCompleteMoveWithoutDestinationKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"complete","crossVolume":true}
+            """#)
+        XCTAssertEqual(operation.stage, .complete)
+        XCTAssertTrue(operation.crossVolume)
+        XCTAssertNil(operation.destinationResource)
+    }
+
+    /// Resource text as saved on a volume without file IDs, and text of old or damaged records.
+    func testSavedMovesKeepEveryResourceText() throws {
+        for (source, sourceFolder, destination, destinationFolder) in [
+            ("no-file-id", "path:/Users/sample/Notes", "no-file-id", "path:/Users/sample/Archive"),
+            ("vol:AAAA:7", "vol:AAAA:2", "no-file-id", "path:/Users/sample/Archive"),
+            ("no-file-id", "path:/Users/sample/Notes", "vol:BBBB:9", "vol:BBBB:2"),
+            ("file-resource-1", "folder-resource-1", "", ""),
+            ("path:/Users/sample/Notes/Original.txt", "no-file-id", "path:/Users/sample/Archive/Moved.txt", "no-file-id")
+        ] {
+            let json = #"""
+                {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+                 "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+                 "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"\#(source)",
+                   "path":"/Users/sample/Notes/Original.txt","parentResource":"\#(sourceFolder)",
+                   "availability":{"available":{}},"revision":{"rawValue":4}},
+                 "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+                 "expectedEditRevision":{"rawValue":7},
+                 "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+                 "destinationResource":"\#(destination)",
+                 "destinationParentResource":"\#(destinationFolder)","destinationName":"Moved.txt",
+                 "stage":"complete","crossVolume":true}
+                """#
+            let operation = try JSONDecoder().decode(LocationOperation.self, from: Data(json.utf8))
+            XCTAssertEqual(try savedString(operation.source.resource), source)
+            XCTAssertEqual(try savedString(operation.source.parentResource), sourceFolder)
+            XCTAssertEqual(try savedString(operation.destinationResource), destination)
+            XCTAssertEqual(try savedString(operation.destinationParentResource), destinationFolder)
+            XCTAssertNotEqual(operation.completion, .abandoned, "Any recorded destination counts as moved")
+            XCTAssertEqual(try canonicalJSON(JSONEncoder().encode(operation)), try canonicalJSON(Data(json.utf8)))
+        }
+    }
+
+    func testSavedDefaultFolderBatchKeepsItsFormat() throws {
+        let json = #"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE","decision":"BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF",
+             "sourceFolder":"file:///Users/sample/Notes/","sourceResource":"path:/Users/sample/Notes",
+             "destination":{"url":"file:///Users/sample/Archive/","bookmark":"BAUG","scope":"folder"},
+             "destinationResource":"vol:AAAA:2","moveExisting":true,"state":"paused",
+             "entries":[
+               {"source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555551"},
+                  "path":"/Users/sample/Notes/Pending.txt","parentResource":"path:/Users/sample/Notes",
+                  "availability":{"available":{}},"revision":{"rawValue":1}},
+                "destination":"file:///Users/sample/Archive/Pending.txt","state":"pending"},
+               {"source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555552"},"resource":"vol:AAAA:7",
+                  "path":"/Users/sample/Notes/Moved.txt","parentResource":"vol:AAAA:1",
+                  "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+                  "availability":{"available":{}},"revision":{"rawValue":2}},
+                "destination":"file:///Users/sample/Archive/Moved.txt","state":"moved",
+                "operationID":"99999999-8888-4777-8666-555555555555"},
+               {"source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555553"},"resource":"no-file-id",
+                  "path":"/Users/sample/Notes/Failed.txt","parentResource":"folder-resource-1",
+                  "availability":{"missingOriginal":{}},"revision":{"rawValue":3}},
+                "destination":"file:///Users/sample/Archive/Failed-2.txt","state":"failed",
+                "operationID":"99999999-8888-4777-8666-555555555556","message":"The file changed."}]}
+            """#
+        let batch = try JSONDecoder().decode(DefaultFolderBatch.self, from: Data(json.utf8))
+        XCTAssertEqual(batch.id.uuidString, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE")
+        XCTAssertEqual(batch.decision.uuidString, "BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF")
+        XCTAssertEqual(batch.sourceFolder.absoluteString, "file:///Users/sample/Notes/")
+        XCTAssertEqual(try savedString(batch.sourceResource), "path:/Users/sample/Notes")
+        XCTAssertEqual(batch.destination.bookmark, Data([4, 5, 6]))
+        XCTAssertEqual(try savedString(batch.destinationResource), "vol:AAAA:2")
+        XCTAssertTrue(batch.moveExisting)
+        XCTAssertEqual(batch.state, .paused)
+        XCTAssertEqual(batch.entries.map(\.state), [.pending, .moved, .failed])
+        XCTAssertEqual(try batch.entries.map { try savedString($0.source.resource) }, [nil, "vol:AAAA:7", "no-file-id"])
+        XCTAssertEqual(try batch.entries.map { try savedString($0.source.parentResource) },
+                       ["path:/Users/sample/Notes", "vol:AAAA:1", "folder-resource-1"])
+        XCTAssertEqual(batch.entries.map { $0.operationID?.uuidString },
+                       [nil, "99999999-8888-4777-8666-555555555555", "99999999-8888-4777-8666-555555555556"])
+        XCTAssertEqual(batch.entries.map(\.message), [nil, nil, "The file changed."])
+        XCTAssertEqual(try canonicalJSON(JSONEncoder().encode(batch)), try canonicalJSON(Data(json.utf8)))
+    }
+
+    func testSavedDefaultFolderBatchWithoutSourceResourceKeepsItsFormat() throws {
+        for (destinationResource, state) in [("path:/Volumes/Card/Notes", "running"), ("folder-resource-1", "settled"), ("", "settled")] {
+            let json = #"""
+                {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE","decision":"BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF",
+                 "sourceFolder":"file:///Users/sample/Notes/",
+                 "destination":{"url":"file:///Volumes/Card/Notes/","scope":"appContainer"},
+                 "destinationResource":"\#(destinationResource)","moveExisting":false,"state":"\#(state)","entries":[]}
+                """#
+            let batch = try JSONDecoder().decode(DefaultFolderBatch.self, from: Data(json.utf8))
+            XCTAssertNil(batch.sourceResource)
+            XCTAssertEqual(try savedString(batch.destinationResource), destinationResource)
+            XCTAssertEqual(batch.state.rawValue, state)
+            XCTAssertEqual(try canonicalJSON(JSONEncoder().encode(batch)), try canonicalJSON(Data(json.utf8)))
+        }
+    }
+}
+
+extension LocationTests {
+    /// A volume without file IDs saves nil for the note, `no-file-id` for its move, and finds nil on disk.
+    /// These answers decide which file a move or a replay may touch.
+    func testMissingResourceIDsKeepTheirMatches() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("Moved.txt")
+        try Data("text".utf8).write(to: url)
+        let known = try XCTUnwrap(savedString(StorageFiles.fileResourceID(url)))
+        let folder = try XCTUnwrap(savedString(StorageFiles.resourceID(fixture.root)))
+        let revision = try StorageFiles.locationRevision(url)
+        func location(_ resource: String?, parent: String?, path: String) throws -> NoteLocationRecord {
+            var fields: [String: Any] = ["id": ["rawValue": UUID().uuidString], "path": path,
+                                         "availability": ["available": [String: Any]()], "revision": ["rawValue": 0]]
+            fields["resource"] = resource
+            fields["parentResource"] = parent
+            return try JSONDecoder().decode(NoteLocationRecord.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        for (resource, passes) in [(known, true), ("no-file-id", false), ("file-resource-1", false), (nil, false)] as [(String?, Bool)] {
+            let source = try location(resource, parent: folder, path: url.path)
+            XCTAssertEqual((try? LocationFiles.verifySource(source, revision: revision, at: url)) != nil, passes, resource ?? "nil")
+        }
+        for (resource, passes) in [("file-resource-1", true), ("", true), ("no-file-id", false), (nil, false)] as [(String?, Bool)] {
+            XCTAssertEqual(LocationFiles.isInRecordedFolder(try location(resource, parent: nil, path: url.path), at: url), passes, resource ?? "nil")
+        }
+        for (resource, parent, isMissing) in [
+            (nil, folder, true), (known, nil, true), ("vol:other:1", nil, false), ("no-file-id", nil, false),
+            (known, "path:/gone", false), (nil, "vol:other:1", false), (nil, nil, false), (known, "", false),
+            (nil, "vol:5", true)
+        ] as [(String?, String?, Bool)] {
+            // Two folders are gone, so only the volume in the saved ID can prove a deletion.
+            let gone = fixture.root.appendingPathComponent("Gone/Inner/Note.txt")
+            XCTAssertFalse(StorageFiles.isMissing(gone))
+            let source = try location(resource, parent: parent, path: gone.path)
+            XCTAssertEqual(LocationFiles.isSourceMissing(source, at: gone), isMissing,
+                           "\(resource ?? "nil") in \(parent ?? "nil")")
+        }
+        // Candidate file and folder, then the source file and the destination file and folder of the operation.
+        for (file, parent, source, destination, destinationFolder, expected) in [
+            (nil, nil, nil, "no-file-id", nil, true),
+            (nil, nil, "no-file-id", "no-file-id", nil, true),
+            (nil, "p", nil, "no-file-id", "p", true),
+            (nil, "p", nil, "no-file-id", nil, false),
+            (nil, nil, nil, "vol:A:1", nil, false),
+            ("vol:A:1", nil, nil, "no-file-id", nil, false),
+            ("vol:A:1", nil, nil, "vol:A:1", nil, true),
+            ("vol:A:1", nil, "vol:A:1", "no-file-id", nil, true)
+        ] as [(String?, String?, String?, String, String?, Bool)] {
+            var fields: [String: Any] = [
+                "id": UUID().uuidString, "expectedEditRevision": ["rawValue": 0], "stage": "sourceRemoved", "crossVolume": true,
+                "destination": ["url": "file:///other/Moved.txt", "scope": "file"], "destinationName": "Moved.txt",
+                "destinationResource": destination]
+            let record = try location(source, parent: nil, path: "/source/Note.txt")
+            fields["noteID"] = ["rawValue": record.id.rawValue.uuidString]
+            fields["source"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record))
+            fields["destinationParentResource"] = destinationFolder
+            let operation = try JSONDecoder().decode(LocationOperation.self, from: JSONSerialization.data(withJSONObject: fields))
+            let found = try location(file, parent: parent, path: url.path)
+            XCTAssertEqual(LocationFiles.isDestination(try candidate(found), of: operation), expected,
+                           "file \(file ?? "nil") in \(parent ?? "nil"), source \(source ?? "nil"), destination \(destination) in \(destinationFolder ?? "nil")")
+        }
+    }
+
+    private func candidate(_ found: NoteLocationRecord) throws -> FileCandidate {
+        FileCandidate(url: URL(fileURLWithPath: found.path), resource: try savedString(found.resource).map(FileResourceID.init(rawValue:)), parentResource: found.parentResource)
     }
 }

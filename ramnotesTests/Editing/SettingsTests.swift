@@ -306,7 +306,7 @@ final class SettingsTests: XCTestCase {
         banner.dismissVisible = true
         banner.layoutSubtreeIfNeeded()
         let dismiss = try XCTUnwrap(descendants(of: banner).compactMap { $0 as? NSButton }.first { $0.title == "Dismiss" })
-        let export = try XCTUnwrap(banner.actionButtons["Export"])
+        let export = try XCTUnwrap(banner.actionButtons[.export])
         XCTAssertGreaterThan(dismiss.frame.width, 0)
         XCTAssertFalse(dismiss.frame.intersects(export.frame))
     }
@@ -503,7 +503,7 @@ final class SettingsTests: XCTestCase {
         var settings = AppSettings()
         var steps: [Int] = []
         var commandsShown = 0
-        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNoteTone: .some(nil)) },
+        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNote: .init(tone: nil)) },
             settings: { settings }, showCommands: { commandsShown += 1 }, changeFontSize: { steps.append($0) })
 
         // German layout: the default physical key types an accent, and Plus is on the Next Note key.
@@ -724,8 +724,8 @@ final class SettingsTests: XCTestCase {
         settings.lineHeight = .infinity
 
         let nonfinite = EditorTypography.normalized(settings)
-        XCTAssertEqual(nonfinite.fontSize, 20)
-        XCTAssertEqual(nonfinite.lineHeight, 20)
+        XCTAssertEqual(nonfinite.fontSize, 18)
+        XCTAssertEqual(nonfinite.lineHeight, 18)
 
         settings.fontSize = -100
         settings.lineHeight = -1

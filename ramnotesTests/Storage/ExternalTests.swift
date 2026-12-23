@@ -854,7 +854,7 @@ final class ExternalTests: XCTestCase {
             guard case .failed = await prepared.store.save(edit) else { return XCTFail("Expected checkpoint interruption") }
             let interruptedRecords = await prepared.store.journalRecords
             let interruptedRecord = try XCTUnwrap(interruptedRecords[edit.id])
-            let reservedPromotion = try XCTUnwrap(interruptedRecord.promotionURL)
+            let reservedPromotion = try XCTUnwrap(interruptedRecord.promotion?.url)
             let initialFileCount = stage == .promotion ? 0 : 1
             XCTAssertEqual(try promotedNotes(in: prepared.folder).count, initialFileCount)
             let restarted = try NoteStore(support: prepared.fixture.root, folderAccessHooks: externalHooks)
@@ -868,7 +868,7 @@ final class ExternalTests: XCTestCase {
             XCTAssertEqual(link.sourceNoteID, edit.id)
             XCTAssertEqual(link.recoveryURL, reservedPromotion)
             XCTAssertNotNil(link.recoveryNoteID)
-            if let promotedNoteID = interruptedRecord.promotedNoteID {
+            if let promotedNoteID = interruptedRecord.promotion?.noteID {
                 XCTAssertEqual(link.recoveryNoteID, promotedNoteID)
             }
             XCTAssertEqual(try Data(contentsOf: reservedPromotion), Data(edit.text.utf8))
@@ -963,7 +963,7 @@ final class ExternalTests: XCTestCase {
 
         let recoveryStore = RecoveryStore(root: prepared.fixture.root.appendingPathComponent("Recovery"), fault: { _ in })
         let record = try XCTUnwrap(recoveryStore.load().records.first)
-        let expectedPromotion = try XCTUnwrap(record.promotionURL)
+        let expectedPromotion = try XCTUnwrap(record.promotion?.url)
         try Data("local version".utf8).write(to: expectedPromotion)
 
         let restartedStore = try NoteStore(support: prepared.fixture.root, clock: prepared.fixture.clock)
@@ -1263,7 +1263,7 @@ extension ExternalTests {
         let file = try XCTUnwrap(candidates.files.first)
         let id = NoteID()
         func record(_ name: String) -> NoteLocationRecord {
-            NoteLocationRecord(id: id, resource: file.resource, path: alias.appendingPathComponent(name).path, parentResource: file.parentResource)
+            NoteLocationRecord(id: id, resource: file.resource.map(FileEvidence.known), path: alias.appendingPathComponent(name).path, parentResource: file.parentResource)
         }
         XCTAssertEqual(candidates.unchangedIDs(previous: [record("Note.txt")]), [id])
         XCTAssertEqual(candidates.unchangedIDs(previous: [record("Other.txt")]), [], "A renamed file is not unchanged.")

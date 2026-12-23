@@ -28,7 +28,7 @@ final class StorageTests: XCTestCase {
         let results = await store.registerFiles([markdown, text], collectionToken: selection.collectionToken)
         XCTAssertEqual(results.count, 2)
         for result in results {
-            guard case let .success(note) = result.outcome else {
+            guard case let .added(note) = result.outcome else {
                 return XCTFail("Expected \(result.url.lastPathComponent) to register")
             }
             XCTAssertEqual(note.text, result.url == markdown ? "# Literal **Markdown**\r\n" : "Plain text")
@@ -585,11 +585,12 @@ extension StorageTests {
         XCTAssertEqual(record.editRevision, EditRevision(rawValue: 9))
         XCTAssertEqual(record.text, "Legacy pending text\nwith Unicode: café 🌿")
         XCTAssertEqual(record.originalResourceIdentity, "volume:file-7")
-        XCTAssertEqual(record.promotionURL?.lastPathComponent, "legacy-recovered.txt")
-        XCTAssertEqual(record.promotionAccess?.bookmark, Data([1, 2, 3]))
-        XCTAssertEqual(record.promotionParentResource, "volume:destination-folder")
-        XCTAssertNil(record.promotionResource)
-        XCTAssertNil(record.promotedNoteID)
+        let promotion = try XCTUnwrap(record.promotion)
+        XCTAssertEqual(promotion.url.lastPathComponent, "legacy-recovered.txt")
+        XCTAssertEqual(promotion.access?.bookmark, Data([1, 2, 3]))
+        XCTAssertEqual(promotion.parentResource, "volume:destination-folder")
+        XCTAssertNil(promotion.createdResource)
+        XCTAssertNil(promotion.noteID)
         XCTAssertEqual(RecoveryPolicy.replay(record, folderAvailable: false,
             activeFolderIdentity: nil, trackedParent: nil, tracked: false), .retain)
         XCTAssertEqual(try Data(contentsOf: store.url(id)), bytes)
@@ -682,7 +683,7 @@ extension StorageTests {
         XCTAssertEqual(try file.load().notes, [:])
         func catalog(_ name: String) -> CollectionCatalog {
             let id = NoteID()
-            return CollectionCatalog(notes: [id: NoteLocationRecord(id: id, resource: name, path: "/notes/\(name).txt")])
+            return CollectionCatalog(notes: [id: NoteLocationRecord(id: id, resource: .known(FileResourceID(rawValue: name)), path: "/notes/\(name).txt")])
         }
         let first = catalog("First"), second = catalog("Second")
         try file.save(first)
@@ -909,8 +910,7 @@ extension StorageTests {
             baseRevision: nil, text: "retained")
         var prior = RecoveryPolicy.journal(for: edit, url: URL(fileURLWithPath: "/a/note.txt"), prior: nil,
             folderIdentity: "parent-a", resourceIdentity: "resource-a", now: .distantPast)
-        prior.promotionURL = URL(fileURLWithPath: "/recovery/reserved.txt")
-        prior.promotedNoteID = NoteID()
+        prior.promotion = .init(url: URL(fileURLWithPath: "/recovery/reserved.txt"), noteID: NoteID())
         let rebound = RecoveryPolicy.journal(for: edit, url: URL(fileURLWithPath: "/b/note.txt"), prior: prior,
             folderIdentity: "parent-b", resourceIdentity: "resource-b", now: .distantFuture, verifiedRelocation: true)
         XCTAssertEqual(rebound.originalURL.path, "/b/note.txt")
@@ -921,8 +921,8 @@ extension StorageTests {
         XCTAssertEqual(rebound.text, prior.text)
         XCTAssertEqual(rebound.baseRevision, prior.baseRevision)
         XCTAssertEqual(rebound.editRevision, prior.editRevision)
-        XCTAssertEqual(rebound.promotionURL, prior.promotionURL)
-        XCTAssertEqual(rebound.promotedNoteID, prior.promotedNoteID)
+        XCTAssertNotNil(rebound.promotion)
+        XCTAssertEqual(rebound.promotion, prior.promotion)
     }
 
     func testRecoveryPolicyUsesNewIdentityAfterPromotionAndCompletesOnlyMatchingEdit() throws {
@@ -932,7 +932,7 @@ extension StorageTests {
             baseRevision: nil, text: "first draft")
         var prior = RecoveryPolicy.journal(for: firstEdit, url: URL(fileURLWithPath: "/notes/original.txt"),
             prior: nil, folderIdentity: "folder-a", resourceIdentity: "source", now: .distantPast)
-        prior.promotionURL = URL(fileURLWithPath: "/support/Recovery/rn-first.txt")
+        prior.promotion = .init(url: URL(fileURLWithPath: "/support/Recovery/rn-first.txt"))
         let sameRevision = RecoveryPolicy.journal(for: firstEdit, url: prior.originalURL, prior: prior,
             folderIdentity: "folder-a", resourceIdentity: "source", now: .distantFuture)
         XCTAssertEqual(sameRevision.id, prior.id)
@@ -943,9 +943,9 @@ extension StorageTests {
             folderIdentity: "folder-a", resourceIdentity: "source", now: .distantFuture)
         XCTAssertNotEqual(next.id, prior.id)
 
-        prior.promotedNoteID = NoteID()
-        let matchingLink = RecoveryNotice(originalURL: prior.originalURL, recoveryURL: try XCTUnwrap(prior.promotionURL),
-            originalMissing: false, recoveryNoteID: try XCTUnwrap(prior.promotedNoteID))
+        prior.promotion?.noteID = NoteID()
+        let matchingLink = RecoveryNotice(originalURL: prior.originalURL, recoveryURL: try XCTUnwrap(prior.promotion?.url),
+            originalMissing: false, recoveryNoteID: try XCTUnwrap(prior.promotion?.noteID))
         XCTAssertEqual(RecoveryPolicy.completedPromotion(prior, for: firstEdit, links: [prior.id: matchingLink]), matchingLink)
         XCTAssertNil(RecoveryPolicy.completedPromotion(prior, for: nextEdit, links: [prior.id: matchingLink]))
     }
@@ -1144,4 +1144,152 @@ extension StorageTests {
 private func makeSparseFile(_ url: URL, size: Int) throws {
     try Data().write(to: url)
     guard truncate(url.path, off_t(size)) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+}
+
+// Saved journal format: literal bytes for each promotion step. Keep these independent of the current types.
+extension StorageTests {
+    /// Decodes, checks the fields every step shares, then requires the re-encoded journal to hold the same JSON and text.
+    private func decodeSavedJournal(_ journal: String, file: StaticString = #filePath, line: UInt = #line) throws -> RecoveryRecord {
+        let record = try XCTUnwrap(RecoveryStore.decode(Data(journal.utf8)), file: file, line: line)
+        XCTAssertEqual(record.id.uuidString, "99999999-8888-4777-8666-555555555555", file: file, line: line)
+        XCTAssertEqual(record.noteID.rawValue.uuidString, "11111111-2222-4333-8444-555555555555", file: file, line: line)
+        XCTAssertEqual(record.collectionToken.rawValue.uuidString, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", file: file, line: line)
+        XCTAssertEqual(record.originalURL.absoluteString, "file:///Users/sample/Notes/original.txt", file: file, line: line)
+        XCTAssertEqual(record.editRevision.rawValue, 9, file: file, line: line)
+        XCTAssertEqual(record.createdAt.timeIntervalSinceReferenceDate, 721_692_923, file: file, line: line)
+        XCTAssertEqual(record.reason, .saveFailure, file: file, line: line)
+        XCTAssertEqual(record.text, "Unsaved text\ncafé 🌿", file: file, line: line)
+
+        // Header, metadata, checksum, then the text, which can contain line breaks.
+        let saved = journal.split(separator: "\n", maxSplits: 3, omittingEmptySubsequences: false)
+        let encoded = String(decoding: try RecoveryStore.encode(record), as: UTF8.self)
+            .split(separator: "\n", maxSplits: 3, omittingEmptySubsequences: false)
+        XCTAssertEqual(encoded.count, 4, file: file, line: line)
+        XCTAssertEqual(encoded.first, saved.first, file: file, line: line)
+        XCTAssertEqual(try canonicalJSON(Data(encoded[1].utf8)), try canonicalJSON(Data(saved[1].utf8)), file: file, line: line)
+        XCTAssertEqual(Data(encoded[3].utf8), Data(saved[3].utf8), file: file, line: line)
+        return record
+    }
+
+    private func assertOriginalEvidence(_ record: RecoveryRecord, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertEqual(record.baseRevision?.fingerprint, "base-fingerprint", file: file, line: line)
+        XCTAssertEqual(record.baseRevision?.modifiedAt.timeIntervalSinceReferenceDate, 721_692_800, file: file, line: line)
+        XCTAssertEqual(try savedString(record.folderIdentity), "volume:folder", file: file, line: line)
+        XCTAssertEqual(try savedString(record.originalResourceIdentity), "volume:original", file: file, line: line)
+    }
+
+    private func assertReservedName(_ record: RecoveryRecord, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertEqual(record.promotionURL?.absoluteString, "file:///Users/sample/Recovery/recovered.txt", file: file, line: line)
+        XCTAssertEqual(record.promotionAccess?.url.absoluteString, "file:///Users/sample/Recovery/", file: file, line: line)
+        XCTAssertEqual(record.promotionAccess?.bookmark, Data([1, 2, 3]), file: file, line: line)
+        XCTAssertEqual(record.promotionAccess?.scope, .folder, file: file, line: line)
+        XCTAssertEqual(try savedString(record.promotionParentResource), "volume:destination-folder", file: file, line: line)
+    }
+
+    func testSavedJournalWithoutPromotionKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"baseRevision":{"fingerprint":"base-fingerprint","modifiedAt":721692800},"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"volume:folder","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"volume:original","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","reason":"saveFailure","trackingRemoved":true}
+            9a7e41a5930354a0087dfca479acafdb7f7d1afe2243ffff6208aac6b87998dc
+            Unsaved text
+            café 🌿
+            """#)
+        try assertOriginalEvidence(record)
+        XCTAssertTrue(record.trackingRemoved)
+        XCTAssertNil(record.promotionURL)
+        XCTAssertNil(record.promotionAccess)
+        XCTAssertNil(record.promotionParentResource)
+        XCTAssertNil(record.promotionResource)
+        XCTAssertNil(record.promotedNoteID)
+    }
+
+    func testSavedJournalWithReservedPromotionNameKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"baseRevision":{"fingerprint":"base-fingerprint","modifiedAt":721692800},"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"volume:folder","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"volume:original","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"volume:destination-folder","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            423d8bf09bd35d280696818db65b199d72f8ee45310c272b18d1a57882065eb2
+            Unsaved text
+            café 🌿
+            """#)
+        try assertOriginalEvidence(record)
+        try assertReservedName(record)
+        XCTAssertFalse(record.trackingRemoved)
+        XCTAssertNil(record.promotionResource)
+        XCTAssertNil(record.promotedNoteID)
+    }
+
+    func testSavedJournalWithCreatedPromotionFileKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"baseRevision":{"fingerprint":"base-fingerprint","modifiedAt":721692800},"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"volume:folder","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"volume:original","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"volume:destination-folder","promotionResource":"volume:created","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            7ea6e638088cd66c87f43369e81a9b89c56e4b8cb7bc0638a3c929004f38785f
+            Unsaved text
+            café 🌿
+            """#)
+        try assertOriginalEvidence(record)
+        try assertReservedName(record)
+        XCTAssertFalse(record.trackingRemoved)
+        XCTAssertEqual(try savedString(record.promotionResource), "volume:created")
+        XCTAssertNil(record.promotedNoteID)
+    }
+
+    func testSavedJournalWithRegisteredPromotionKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"baseRevision":{"fingerprint":"base-fingerprint","modifiedAt":721692800},"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"volume:folder","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"volume:original","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotedNoteID":{"rawValue":"22222222-3333-4444-8555-666666666666"},"promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"volume:destination-folder","promotionResource":"volume:created","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            e63220668d8c66274994667b2fa5cae1ecf2d9d624c8e821f5f971938d3716b2
+            Unsaved text
+            café 🌿
+            """#)
+        try assertOriginalEvidence(record)
+        try assertReservedName(record)
+        XCTAssertFalse(record.trackingRemoved)
+        XCTAssertEqual(try savedString(record.promotionResource), "volume:created")
+        XCTAssertEqual(record.promotedNoteID?.rawValue.uuidString, "22222222-3333-4444-8555-666666666666")
+    }
+
+    func testSavedJournalWithRegisteredPromotionAndNoFileIDKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotedNoteID":{"rawValue":"22222222-3333-4444-8555-666666666666"},"promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"volume:destination-folder","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            6f1b672c8e3b7296a4409b32124a87c1b9c2717686ee183711fea4d5a2815295
+            Unsaved text
+            café 🌿
+            """#)
+        try assertReservedName(record)
+        XCTAssertFalse(record.trackingRemoved)
+        XCTAssertNil(record.baseRevision)
+        XCTAssertNil(record.folderIdentity)
+        XCTAssertNil(record.originalResourceIdentity)
+        XCTAssertNil(record.promotionResource)
+        XCTAssertEqual(record.promotedNoteID?.rawValue.uuidString, "22222222-3333-4444-8555-666666666666")
+    }
+
+    func testSavedJournalFromVolumeWithoutFileIDsKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"path:\/Users\/sample\/Notes","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"no-file-id","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotedNoteID":{"rawValue":"22222222-3333-4444-8555-666666666666"},"promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"path:\/Users\/sample\/Recovery","promotionResource":"no-file-id","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            61c9bbf877ef970b57d29e12ba75ab90ff2cc6fae48c23e26d8fd11331235c67
+            Unsaved text
+            café 🌿
+            """#)
+        XCTAssertEqual(try savedString(record.folderIdentity), "path:/Users/sample/Notes")
+        XCTAssertEqual(try savedString(record.originalResourceIdentity), "no-file-id")
+        XCTAssertEqual(try savedString(record.promotionParentResource), "path:/Users/sample/Recovery")
+        XCTAssertEqual(try savedString(record.promotionResource), "no-file-id")
+    }
+
+    func testSavedJournalWithUnknownResourceTextKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"file-resource-1","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotedNoteID":{"rawValue":"22222222-3333-4444-8555-666666666666"},"promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"folder-resource-1","promotionResource":"","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            eb3ad75fdae2e7fb82182432d5b8a8c5876764d0ddcbaef6cacb7750d296f888
+            Unsaved text
+            café 🌿
+            """#)
+        XCTAssertEqual(try savedString(record.folderIdentity), "")
+        XCTAssertEqual(try savedString(record.originalResourceIdentity), "file-resource-1")
+        XCTAssertEqual(try savedString(record.promotionParentResource), "folder-resource-1")
+        XCTAssertEqual(try savedString(record.promotionResource), "")
+    }
 }

@@ -54,7 +54,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSUserIn
     /// Save status and recovery actions. This controller supplies display state and routes its actions.
     let errorBlock = RecoveryBannerView()
     var status: NSTextField { errorBlock.status }
-    var recoveryActionButtons: [String: NSButton] { errorBlock.actionButtons }
+    var recoveryActionButtons: [RecoveryBannerAction: NSButton] { errorBlock.actionButtons }
     private(set) var errorScrollView = NSScrollView()
     private var errorScrollWidth: NSLayoutConstraint?
     private var errorScrollHeight: NSLayoutConstraint?
@@ -570,9 +570,9 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSUserIn
 
     @objc private func newNote() { newRequested?() }
     @objc private func list() { listRequested?() }
-    /// Returns focus to the recovery button with this stable key, if it is still shown.
-    func restoreRecoveryActionFocus(to key: String) {
-        guard let window, let control = recoveryActionButtons[key], !control.isHidden, control.acceptsFirstResponder else { return }
+    /// Returns focus to the button of this action, if it is still shown.
+    func restoreRecoveryActionFocus(to action: RecoveryBannerAction) {
+        guard let window, let control = recoveryActionButtons[action], !control.isHidden, control.acceptsFirstResponder else { return }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(control)
     }
@@ -587,12 +587,12 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSUserIn
         case .closeWithoutSaving: closeWithoutSaving()
         }
     }
-    private func allowFolderAccess() { allowFolderAccessRequested?(); restoreRecoveryActionFocus(to: "Restore File Access…") }
+    private func allowFolderAccess() { allowFolderAccessRequested?(); restoreRecoveryActionFocus(to: .restoreAccess) }
     private func location() {
-        locationRequested? { [weak self] in self?.restoreRecoveryActionFocus(to: "Locate File…") }
+        locationRequested? { [weak self] in self?.restoreRecoveryActionFocus(to: .locate) }
     }
     private func exportText() { exportRequested?() }
-    private func saveCopy() { saveCopyRequested?(); restoreRecoveryActionFocus(to: "Save a Copy…") }
+    private func saveCopy() { saveCopyRequested?(); restoreRecoveryActionFocus(to: .saveCopy) }
     private func closeWithoutSaving() {
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
@@ -605,7 +605,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSUserIn
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             if response == .alertSecondButtonReturn { self.closeWithoutSavingRequested?() }
-            else { self.restoreRecoveryActionFocus(to: "Close Without Saving…") }
+            else { self.restoreRecoveryActionFocus(to: .closeWithoutSaving) }
         }
     }
     /// Hides the recovery banner without moving focus.

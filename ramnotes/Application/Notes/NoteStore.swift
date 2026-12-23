@@ -56,7 +56,7 @@ actor NoteStore {
     var journalRecords: [NoteID: RecoveryRecord] { session.journalRecords }
     var writing: Set<NoteID> { session.writing }
     var lastWritten: [NoteID: FileRevision] { session.lastWritten }
-    var activeFolderIdentity: String? { didSet { if activeFolderIdentity != oldValue { scanEpoch &+= 1 } } }
+    var activeFolderIdentity: FolderResourceID? { didSet { if activeFolderIdentity != oldValue { scanEpoch &+= 1 } } }
     var folder: URL? { didSet { if folder != oldValue { scanEpoch &+= 1 } } }
     var collectionToken = CollectionToken()
     /// Any change, even our own save, makes an earlier-started scan stale.
@@ -200,10 +200,10 @@ actor NoteStore {
             guard mapping[index].availability == .available,
                   accessFailures[mapping[index].id] == nil || relocated.contains(mapping[index].id) else { return false }
             guard let stored = mapping[index].fileAccess else { return true }
-            guard identities.identity(mapping[index].id)?.resource == mapping[index].resource else { return true }
+            guard ResourceMatch.sameOrBothMissing(identities.identity(mapping[index].id)?.resource, mapping[index].resource) else { return true }
             let url = URL(fileURLWithPath: mapping[index].path)
             return stored.url.path != url.path && !StorageFiles.sameFile(stored.url, url)
-                && (try? StorageFiles.fileResourceID(url)) == mapping[index].resource
+                && ResourceMatch.sameOrBothMissing(mapping[index].resource, current: try? StorageFiles.fileResourceID(url))
         }
         let bookmarks = folderAccess.bookmarks(for: unmarked.map { URL(fileURLWithPath: mapping[$0].path) })
         for (index, bookmark) in zip(unmarked, bookmarks) {
@@ -232,7 +232,7 @@ actor NoteStore {
         return snapshot(id: id, url: url, collectionToken: collectionToken)
     }
 
-    func knownResourceIdentity(_ id: NoteID) -> String? {
+    func knownResourceIdentity(_ id: NoteID) -> FileEvidence? {
         identities.identity(id)?.resource
     }
 
@@ -249,7 +249,7 @@ actor NoteStore {
         if let bookmark = try? folderAccess.hooks.bookmark(note.fileURL) {
             identity.fileAccess = NoteAccessDescriptor(url: note.fileURL, bookmark: bookmark, scope: .file)
         }
-        identity.resource = try StorageFiles.fileResourceID(note.fileURL)
+        identity.resource = try StorageFiles.fileResourceID(note.fileURL).map(FileEvidence.known)
         identity.path = note.fileURL.path
         identity.parentResource = try StorageFiles.resourceID(note.fileURL.deletingLastPathComponent())
         let deferred = deferred && previous?.path == identity.path && previous?.parentResource == identity.parentResource
@@ -274,7 +274,7 @@ actor NoteStore {
     /// A replacement is not complete until its new file grant and identity are durable.
     func checkpointSavedIdentity(_ note: NoteSnapshot) throws {
         guard var identity = identities.identity(note.id) else { throw NoteOperationError.unavailable }
-        identity.resource = try StorageFiles.fileResourceID(note.fileURL)
+        identity.resource = try StorageFiles.fileResourceID(note.fileURL).map(FileEvidence.known)
         identity.path = note.fileURL.path
         // Retain the verified identity in memory even if bookmark creation or persistence fails.
         // The pending edit and journal remain until a later successful checkpoint.
@@ -347,7 +347,7 @@ actor NoteStore {
     func adopt(_ url: URL) throws -> NoteSnapshot {
         guard activeFolderIdentity != nil else { throw NoteOperationError.unavailable }
         let resource = try StorageFiles.fileResourceID(url)
-        let known = identities.identity(atPath: url.path, parentResource: try StorageFiles.resourceID(url.deletingLastPathComponent())).flatMap { $0.resource != nil && $0.resource == resource ? $0 : nil }
+        let known = identities.identity(atPath: url.path, parentResource: try StorageFiles.resourceID(url.deletingLastPathComponent())).flatMap { ResourceMatch.provesSameFile($0.resource, current: resource) ? $0 : nil }
         let note = snapshot(id: known?.id ?? NoteID(), url: url, collectionToken: collectionToken)
         try rememberIdentity(note)
         records[note.id] = note
@@ -455,7 +455,7 @@ actor NoteStore {
     }
 
     func snapshot(id: NoteID, url: URL, collectionToken: CollectionToken) -> NoteSnapshot {
-        var result = FolderScanner.snapshot(id: id, url: url, collectionToken: collectionToken, editRevision: session.completions[id]?.revision ?? EditRevision(rawValue: 0),
+        var result = FolderScanner.snapshot(id: id, url: url, collectionToken: collectionToken, editRevision: session.completedRevision(of: id),
                                cache: &bodyCache, readBody: readBody)
         result.accessFailure = accessFailures[id] ?? result.accessFailure
         result.locationRevision = identities.identity(id)?.revision ?? LocationRevision()

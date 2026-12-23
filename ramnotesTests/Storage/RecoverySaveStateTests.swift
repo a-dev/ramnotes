@@ -22,11 +22,11 @@ final class RecoverySaveStateTests: XCTestCase {
         let promoted = NoteID()
         for (stored, expected) in [(RecoveryRecord.Reason.conflict, RetainedEditSummary.Reason.conflict),
                                    (.missingOriginal, .missingOriginal), (.saveFailure, .saveFailure)] {
-            let record = RecoveryRecord(id: UUID(), noteID: noteID, collectionToken: CollectionToken(),
+            var record = RecoveryRecord(id: UUID(), noteID: noteID, collectionToken: CollectionToken(),
                 originalURL: URL(fileURLWithPath: "/notes/original.txt"), folderIdentity: "folder",
                 originalResourceIdentity: "resource", baseRevision: nil, editRevision: EditRevision(rawValue: 7),
-                text: "retained\ntext", createdAt: Date(timeIntervalSince1970: 42), reason: stored,
-                promotionURL: URL(fileURLWithPath: "/notes/rn-1.txt"), promotedNoteID: promoted)
+                text: "retained\ntext", createdAt: Date(timeIntervalSince1970: 42), reason: stored)
+            record.promotion = .init(url: URL(fileURLWithPath: "/notes/rn-1.txt"), noteID: promoted)
             let summary = RetainedEditSummary(record)
             XCTAssertEqual(summary.id, record.id)
             XCTAssertEqual(summary.noteID, noteID)

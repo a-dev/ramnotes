@@ -150,8 +150,8 @@ final class SavingTests: XCTestCase {
         let discovered = try await store.discover(in: folder, collectionToken: collectionToken)
         let note = try XCTUnwrap(discovered.first)
         let identityURL = fixture.root.appendingPathComponent("collection.json")
-        func fileID() throws -> String? { try StorageFiles.fileResourceID(identityURL) }
-        func stored() throws -> String? {
+        func fileID() throws -> FileResourceID? { try StorageFiles.fileResourceID(identityURL) }
+        func stored() throws -> FileEvidence? {
             let map = try CatalogPersistence.load(at: identityURL)
             return map.notes[note.id]?.resource
         }
@@ -164,7 +164,7 @@ final class SavingTests: XCTestCase {
             return XCTFail("Save should succeed")
         }
         // Atomic replacement changes the file ID. The map tracks it in memory first.
-        let current = try StorageFiles.fileResourceID(url)
+        let current = try StorageFiles.fileResourceID(url).map(FileEvidence.known)
         let known = await store.knownResourceIdentity(note.id)
         XCTAssertEqual(known, current)
         XCTAssertEqual(try fileID(), initial, "An autosave must not rewrite collection.json synchronously.")
@@ -177,7 +177,7 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(try fileID(), flushed, "A clean map is not written again.")
     }
 
-    private func storedResource(_ prepared: PreparedNote) throws -> String? {
+    private func storedResource(_ prepared: PreparedNote) throws -> FileEvidence? {
         try CatalogPersistence.load(at: prepared.fixture.root.appendingPathComponent("collection.json")).notes[prepared.note.id]?.resource
     }
 
@@ -198,7 +198,7 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(Set(versions).count, 1, "Saves and rescans must not write the catalog")
 
         try await prepared.store.flushForQuit()
-        XCTAssertEqual(try storedResource(prepared), try StorageFiles.fileResourceID(prepared.note.fileURL), "Quit writes the deferred file ID")
+        XCTAssertEqual(try storedResource(prepared), try StorageFiles.fileResourceID(prepared.note.fileURL).map(FileEvidence.known), "Quit writes the deferred file ID")
     }
 
     func testDeferredCatalogWriteRunsWithoutFlush() async throws {
@@ -206,7 +206,7 @@ final class SavingTests: XCTestCase {
         guard case .saved = await prepared.store.save(makeEdit(prepared.note, collectionToken: prepared.collectionToken, revision: 1, text: "saved")) else {
             return XCTFail("Save should succeed")
         }
-        let current = try StorageFiles.fileResourceID(prepared.note.fileURL)
+        let current = try StorageFiles.fileResourceID(prepared.note.fileURL).map(FileEvidence.known)
         let root = prepared.fixture.root, id = prepared.note.id
         try await waitUntil { (try? CatalogPersistence.load(at: root.appendingPathComponent("collection.json")))?.notes[id]?.resource == current }
     }
@@ -222,7 +222,7 @@ final class SavingTests: XCTestCase {
             collectionToken: prepared.collectionToken, revision: 4, text: "typed before the crash"))
         XCTAssertEqual(draft, .pending(EditRevision(rawValue: 4)))
         await prepared.store.session.cancelSaves()
-        XCTAssertNotEqual(try storedResource(prepared), try StorageFiles.fileResourceID(prepared.note.fileURL), "The catalog must still have the old file ID")
+        XCTAssertNotEqual(try storedResource(prepared), try StorageFiles.fileResourceID(prepared.note.fileURL).map(FileEvidence.known), "The catalog must still have the old file ID")
 
         let reopened = try NoteStore(support: prepared.fixture.root, clock: prepared.fixture.clock)
         let selection = try await reopened.openSelectedFolder()
@@ -1177,7 +1177,7 @@ extension SavingTests {
             originalURL: URL(fileURLWithPath: "/tmp/Note.txt"), folderIdentity: "volume:folder",
             baseRevision: FileRevision(fingerprint: "abc", modifiedAt: Date(timeIntervalSince1970: 100)),
             editRevision: EditRevision(rawValue: 7), text: text, createdAt: Date(timeIntervalSince1970: 200),
-            reason: .saveFailure, promotedNoteID: nil)
+            reason: .saveFailure)
     }
 
     func testRawTextJournalRoundTripsAndStoresBodyUnescaped() throws {
@@ -1200,7 +1200,7 @@ extension SavingTests {
 
         let newer = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
             originalURL: record.originalURL, baseRevision: record.baseRevision, editRevision: EditRevision(rawValue: 8),
-            text: "migrated", createdAt: record.createdAt, reason: record.reason, promotedNoteID: nil)
+            text: "migrated", createdAt: record.createdAt, reason: record.reason)
         try store.persist(newer)
         XCTAssertTrue(try Data(contentsOf: store.url(record.noteID)).starts(with: RecoveryStore.magic))
         XCTAssertEqual(store.load().records, [newer])
@@ -1234,7 +1234,7 @@ extension SavingTests {
         // The checksum is valid, so only the revision makes this journal unreadable.
         let implausible = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
             originalURL: record.originalURL, baseRevision: record.baseRevision, editRevision: EditRevision(rawValue: .max),
-            text: record.text, createdAt: record.createdAt, reason: record.reason, promotedNoteID: nil)
+            text: record.text, createdAt: record.createdAt, reason: record.reason)
         let data = try RecoveryStore.encode(implausible)
         try data.write(to: store.url(record.noteID))
 
@@ -1302,7 +1302,7 @@ extension SavingTests {
             withUnsafeCurrentTask { $0?.cancel() }
             await store.flushDeferredJournal(note.id, timerFired: true)
         }.value
-        let timer = await store.session.journalTasks[note.id]
+        let timer = await store.session.journalTimers[note.id]?.task
         XCTAssertNotNil(timer, "A cancelled timer must not drop the timer that replaced it.")
         XCTAssertEqual(recovery.load().records.map(\.text), ["ab"])
         try await store.flush(note.id)

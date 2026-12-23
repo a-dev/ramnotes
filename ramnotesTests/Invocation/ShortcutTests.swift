@@ -107,6 +107,21 @@ final class ShortcutTests: XCTestCase {
         }
     }
 
+    func testGlobalChordsFallBackForInvalidAndRemovedShortcuts() {
+        var settings = AppSettings()
+        settings.shortcut = StoredShortcut("command+option+l")
+        settings.listGlobalShortcut = StoredShortcut("37:0")
+        XCTAssertEqual(settings.globalChord, .default)
+        XCTAssertEqual(settings.listGlobalChord, .toggleWithList)
+        settings.shortcut = nil
+        XCTAssertEqual(settings.globalChord, .default)
+        XCTAssertEqual(settings.openLinkChord, .openLink, "A removed shortcut takes no chord")
+        settings.shortcut = StoredShortcut(.openLink)
+        settings.listGlobalShortcut = StoredShortcut(.noteList)
+        XCTAssertEqual(settings.globalChord, .openLink)
+        XCTAssertEqual(settings.listGlobalChord, .noteList)
+    }
+
     func testOpenLinkShortcutYieldsToEveryConfiguredCommandAndGlobalShortcut() {
         var settings = AppSettings()
         XCTAssertEqual(settings.openLinkChord, .openLink)
@@ -116,7 +131,7 @@ final class ShortcutTests: XCTestCase {
             XCTAssertNil(settings.openLinkChord)
         }
         settings = AppSettings()
-        settings.shortcut = ShortcutChord.openLink.storedValue
+        settings.shortcut = StoredShortcut(.openLink)
         XCTAssertNil(settings.openLinkChord)
     }
 
@@ -211,7 +226,7 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(settings.nextNoteChord, .nextNote)
         XCTAssertEqual(settings.previousNoteChord, .previousNote)
         let custom = ShortcutChord(keyCode: 124, modifiers: UInt32(cmdKey | optionKey))
-        settings.nextNoteShortcut = custom.storedValue
+        settings.nextNoteShortcut = StoredShortcut(custom)
         let restored = try decoder.decode(AppSettings.self, from: encoder.encode(settings))
         XCTAssertEqual(restored.nextNoteChord, custom)
         XCTAssertEqual(restored.previousNoteChord, .previousNote)
@@ -219,12 +234,12 @@ final class ShortcutTests: XCTestCase {
 
     func testListGlobalShortcutDefaultsAndPersistence() throws {
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
-        XCTAssertEqual(ShortcutChord(storedValue: decoded.listGlobalShortcut), .toggleWithList)
+        XCTAssertEqual(decoded.listGlobalShortcut.chord, .toggleWithList)
         XCTAssertEqual(ShortcutChord.toggleWithList.title, "⌃⌘\\")
         var settings = decoded
-        settings.listGlobalShortcut = ShortcutChord.openLink.storedValue
+        settings.listGlobalShortcut = StoredShortcut(.openLink)
         let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
-        XCTAssertEqual(restored.listGlobalShortcut, ShortcutChord.openLink.storedValue)
+        XCTAssertEqual(restored.listGlobalShortcut.string, ShortcutChord.openLink.storedValue)
         XCTAssertNil(restored.openLinkChord)
     }
 

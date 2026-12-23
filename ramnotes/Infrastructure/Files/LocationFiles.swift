@@ -5,16 +5,13 @@ import Darwin
 /// Coordinated filesystem facts and effects. The caller retains leases and owns all
 /// durable checkpoints; the synchronous callback never releases the coordination claim.
 enum LocationFiles {
-    /// Evidence for a file that has no file ID, such as an empty file on FAT or ExFAT.
-    static let missingFileID = "no-file-id"
-
-    static func evidence(_ url: URL) throws -> String { try StorageFiles.fileResourceID(url) ?? missingFileID }
+    static func evidence(_ url: URL) throws -> FileEvidence { FileEvidence(try StorageFiles.fileResourceID(url)) }
 
     /// `url` is the file the effects will touch: under coordination, the claimed URL.
     static func verifySource(_ source: NoteLocationRecord, revision: FileRevision?, at url: URL) throws {
         guard let revision, try StorageFiles.supported(url),
               isInRecordedFolder(source, at: url),
-              try evidence(url) == source.resource ?? missingFileID,
+              try evidence(url) == source.resource ?? .noFileID,
               try StorageFiles.locationRevision(url) == revision else { throw NoteOperationError.conflict }
         guard try StorageFiles.linkCount(url) ?? 1 <= 1 else { throw NoteOperationError.conflict }
     }
@@ -24,7 +21,7 @@ enum LocationFiles {
     static func isInRecordedFolder(_ source: NoteLocationRecord, at url: URL) -> Bool {
         guard let recorded = source.parentResource,
               let current = try? StorageFiles.resourceID(url.deletingLastPathComponent()) else {
-            return source.resource != nil && source.resource != missingFileID
+            return source.resource != nil && source.resource != .noFileID
         }
         return current == recorded
     }
@@ -33,13 +30,14 @@ enum LocationFiles {
     /// the original can be gone too. A lost volume or denied access is never a deletion.
     static func isSourceMissing(_ source: NoteLocationRecord, at url: URL) -> Bool {
         if StorageFiles.isMissing(url) { return true }
-        guard let known = source.parentResource ?? source.resource, known.hasPrefix("vol:"), let end = known.lastIndex(of: ":") else { return false }
+        // A path key of the folder names no volume, and the file ID does not replace it.
+        guard let volume = source.parentResource.map(\.volume) ?? source.resource?.volume else { return false }
         var existing = url, info = stat()
         while lstat(existing.path, &info) != 0 {
             guard errno == ENOENT, existing.path != "/" else { return false }
             existing.deleteLastPathComponent()
         }
-        return existing != url && (try? StorageFiles.resourceID(existing))?.hasPrefix(known[...end]) == true
+        return existing != url && (try? StorageFiles.resourceID(existing))?.isOnVolume(volume) == true
     }
 
     static func isReadable(_ url: URL) -> Bool { FileManager.default.isReadableFile(atPath: url.path) }
@@ -47,7 +45,7 @@ enum LocationFiles {
     /// True when a different file took the path of the original. An edit in place keeps the file ID, and a
     /// restored copy keeps the bytes, so both must differ.
     private static func isSourceReplaced(_ operation: LocationOperation, revision: FileRevision, at url: URL) throws -> Bool {
-        guard try evidence(url) != operation.source.resource ?? missingFileID else { return false }
+        guard try evidence(url) != operation.source.resource ?? .noFileID else { return false }
         do { return try !StorageFiles.supported(url) || StorageFiles.locationRevision(url).fingerprint != revision.fingerprint }
         // The bytes of the original were read, so a file over the limit has other bytes.
         catch NoteOperationError.fileTooLarge { return true }
@@ -82,13 +80,11 @@ enum LocationFiles {
     /// Until the source is removed, a copy is hidden only next to its intact source. The only remaining
     /// copy of a text always stays in the list.
     static func isDestination(_ candidate: FileCandidate, of operation: LocationOperation) -> Bool {
-        let destination = operation.destination.url
-        let folder = operation.destination.scope == .file ? destination.deletingLastPathComponent() : destination
         guard candidate.url.path != operation.source.path, candidate.url.lastPathComponent == operation.destinationName,
-              candidate.parentResource == operation.destinationParentResource
-                || candidate.url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { return false }
-        if candidate.resource != nil, candidate.resource == operation.source.resource { return true }
-        let isCopy = operation.destinationResource.map { $0 == candidate.resource ?? missingFileID }
+              ResourceMatch.sameOrBothMissing(candidate.parentResource, operation.destinationParentResource)
+                || candidate.url.deletingLastPathComponent().standardizedFileURL == operation.destinationFolder.standardizedFileURL else { return false }
+        if ResourceMatch.provesSameFile(operation.source.resource, current: candidate.resource) { return true }
+        let isCopy = operation.destinationResource.map { $0 == FileEvidence(candidate.resource) }
             ?? isUncheckpointedCopy(operation, at: candidate.url)
         guard isCopy, operation.stage == .prepared || operation.stage == .destinationVerified else { return isCopy }
         return (try? verifySource(operation.source, revision: operation.expectedFileRevision,
@@ -112,14 +108,15 @@ enum LocationFiles {
     /// `adoptingCopy`: the user chose Retry, so a file that matches the uncheckpointed copy continues the move.
     /// If the original is gone, the same bytes at the recorded path are enough, also after a rename.
     static func createDestination(_ operation: LocationOperation, from: URL, to: URL, adoptingCopy: Bool = false,
-                                  coordinator: NSFileCoordinator, fault: StorageFault) throws -> String {
+                                  coordinator: NSFileCoordinator, fault: StorageFault) throws -> FileEvidence {
         guard let revision = operation.expectedFileRevision else { throw NoteOperationError.conflict }
         let syncParentDirectory = operation.destination.scope != .file
         // A same-volume rename can land before its checkpoint. The resource ID,
         // not matching text, proves the destination holds the original.
-        let arrived = !operation.crossVolume && operation.source.resource != nil &&
-            (StorageFiles.isMissing(from) || (try? StorageFiles.fileResourceID(from)) != operation.source.resource) &&
-            (try? StorageFiles.fileResourceID(to)) == operation.source.resource
+        func isOriginal(_ url: URL) -> Bool {
+            ResourceMatch.provesSameFile(operation.source.resource, current: try? StorageFiles.fileResourceID(url))
+        }
+        let arrived = operation.transfer == .rename && (StorageFiles.isMissing(from) || !isOriginal(from)) && isOriginal(to)
         if !arrived, adoptingCopy, isSourceMissing(operation.source, at: from) {
             guard !StorageFiles.isMissing(to), try StorageFiles.supported(to),
                   try StorageFiles.locationRevision(to).fingerprint == revision.fingerprint else { throw NoteOperationError.conflict }
@@ -129,7 +126,7 @@ enum LocationFiles {
         if !arrived {
             try verifySource(operation.source, revision: revision, at: from)
             try fault(.moveFilesystem)
-            if !operation.crossVolume {
+            if operation.transfer == .rename {
                 if isCaseRename(from, to) {
                     try StorageFiles.renameCase(from, to: to, syncParentDirectory: syncParentDirectory)
                 } else {
@@ -146,9 +143,9 @@ enum LocationFiles {
         try fault(.moveAfterFilesystem)
         let resource = try evidence(to)
         // Dates are not evidence for a copy: many file systems store them with less precision.
-        let verified = try StorageFiles.supported(to) && (operation.crossVolume
+        let verified = try StorageFiles.supported(to) && (operation.transfer == .copy
             ? !isSameFile(from, to) && StorageFiles.locationRevision(to).fingerprint == revision.fingerprint
-            : resource == operation.source.resource ?? missingFileID)
+            : resource == operation.source.resource ?? .noFileID)
         guard verified else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("The destination could not be verified. Both locations were retained for review.", comment: "Error when a moved file could not be verified at its destination"))
         }
@@ -160,10 +157,10 @@ enum LocationFiles {
                              fault: StorageFault) throws {
         guard let revision = operation.expectedFileRevision else { throw NoteOperationError.conflict }
         let missing = isSourceMissing(operation.source, at: from)
-        guard operation.crossVolume, !missing else {
+        guard operation.transfer == .copy, !missing else {
             // Nothing is left to remove. A new file may now be at the old path of a rename. The original
             // is verified at the destination, so never touch the new file.
-            guard missing || operation.destinationResource == operation.source.resource ?? missingFileID else {
+            guard missing || operation.destinationResource == operation.source.resource ?? .noFileID else {
                 throw NoteOperationError.conflict
             }
             return try verifyDestination(operation, at: to, retrying: retrying)
@@ -195,7 +192,7 @@ enum LocationFiles {
         if retrying, StorageFiles.isMissing(target) { throw NoteOperationError.conflict }
         guard let revision = operation.expectedFileRevision, try StorageFiles.supported(target) else { throw NoteOperationError.conflict }
         if retrying { return }
-        if try evidence(target) == operation.destinationResource, operation.destinationResource != missingFileID { return }
+        if try evidence(target) == operation.destinationResource, operation.destinationResource != .noFileID { return }
         guard try StorageFiles.locationRevision(target).fingerprint == revision.fingerprint else { throw NoteOperationError.conflict }
     }
 }
@@ -271,7 +268,7 @@ enum SaveCopyFiles {
         try StorageFiles.saveAuthorizedFile(data, at: url)
     }
 
-    static func existingResourceID(at url: URL) throws -> String? {
+    static func existingResourceID(at url: URL) throws -> FileResourceID? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         guard try StorageFiles.supported(url) else { throw NoteOperationError.unavailable }
         return try StorageFiles.fileResourceID(url)

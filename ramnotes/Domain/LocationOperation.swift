@@ -18,19 +18,21 @@ public enum LocationOperationStage: String, Codable, CaseIterable, Sendable {
 /// preserve interrupted legacy records without granting permission to execute them.
 public struct LocationOperationState: Equatable, Sendable {
     public enum Failure: Error, Equatable { case missingEvidence, invalidTransition }
+    /// How a complete operation ended.
+    public enum Completion: Equatable, Sendable { case moved(destinationResource: FileEvidence), abandoned }
 
     public let noteID: NoteID
     public let sourceID: NoteID
-    public let sourceResource: String?
+    public let sourceResource: FileEvidence?
     public let expectedFileRevision: FileRevision?
-    public let destinationParentResource: String?
+    public let destinationParentResource: FolderResourceID?
     public let destinationName: String?
     public private(set) var stage: LocationOperationStage
-    public private(set) var destinationResource: String?
+    public private(set) var destinationResource: FileEvidence?
 
-    public init(noteID: NoteID, sourceID: NoteID, sourceResource: String?,
-                expectedFileRevision: FileRevision?, destinationParentResource: String?, destinationName: String?,
-                stage: LocationOperationStage, destinationResource: String?) {
+    public init(noteID: NoteID, sourceID: NoteID, sourceResource: FileEvidence?,
+                expectedFileRevision: FileRevision?, destinationParentResource: FolderResourceID?, destinationName: String?,
+                stage: LocationOperationStage, destinationResource: FileEvidence?) {
         self.noteID = noteID
         self.sourceID = sourceID
         self.sourceResource = sourceResource
@@ -41,6 +43,13 @@ public struct LocationOperationState: Equatable, Sendable {
         self.destinationResource = destinationResource
     }
 
+    /// `nil` until the operation is complete. Any recorded destination counts as moved, also an empty
+    /// one from an old record.
+    public var completion: Completion? {
+        guard stage == .complete else { return nil }
+        return destinationResource.map { .moved(destinationResource: $0) } ?? .abandoned
+    }
+
     public func validateForExecution() throws {
         guard noteID == sourceID, sourceResource != nil,
               expectedFileRevision != nil, destinationParentResource != nil,
@@ -48,7 +57,7 @@ public struct LocationOperationState: Equatable, Sendable {
               stage == .prepared || destinationResource?.isEmpty == false else { throw Failure.missingEvidence }
     }
 
-    public mutating func verifyDestination(_ resource: String) throws {
+    public mutating func verifyDestination(_ resource: FileEvidence) throws {
         try validateForExecution()
         guard stage == .prepared, !resource.isEmpty else { throw Failure.invalidTransition }
         destinationResource = resource

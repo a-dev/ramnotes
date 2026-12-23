@@ -8,14 +8,14 @@ struct PreparedDefaultFolderChange: Sendable {
         let id: NoteID
         let path: String
         let revision: LocationRevision
-        let parentResource: String?
+        let parentResource: FolderResourceID?
     }
     let token: CollectionToken
     let previousDecision: UUID
     let oldFolder: URL?
-    let oldResource: String?
+    let oldResource: FolderResourceID?
     let destination: any FolderGrant
-    let destinationResource: String
+    let destinationResource: FolderResourceID
     let members: [Member]
     let moveExisting: Bool
     let unchanged: Bool
@@ -43,7 +43,7 @@ extension NoteStore {
 
     private func defaultFolderMembers() -> [NoteLocationRecord] {
         identities.mapping.filter { location in
-            guard let folder, location.parentResource == activeFolderIdentity else { return false }
+            guard let folder, ResourceMatch.sameOrBothMissing(location.parentResource, activeFolderIdentity) else { return false }
             return Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), folder)
         }.sorted { $0.path == $1.path ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : $0.path < $1.path }
     }
@@ -64,7 +64,7 @@ extension NoteStore {
         try validate(prepared.token)
         guard let destination = prepared.destination as? PreparedFolderGrant else { throw NoteOperationError.unavailable }
         guard identities.catalog.defaultDecision == prepared.previousDecision,
-              folder == prepared.oldFolder, activeFolderIdentity == prepared.oldResource else { throw NoteOperationError.staleLocation }
+              folder == prepared.oldFolder, ResourceMatch.sameOrBothMissing(activeFolderIdentity, prepared.oldResource) else { throw NoteOperationError.staleLocation }
         if prepared.unchanged {
             return DefaultFolderChangeResult(batch: nil, folder: prepared.destination.url, collectionToken: collectionToken)
         }
@@ -90,7 +90,7 @@ extension NoteStore {
             // or change its location revision.
             guard let current = identities.identity(captured.id), current.path == captured.path,
                   current.revision == captured.revision,
-                  current.parentResource == captured.parentResource else { throw NoteOperationError.staleLocation }
+                  ResourceMatch.sameOrBothMissing(current.parentResource, captured.parentResource) else { throw NoteOperationError.staleLocation }
         }
         // Editors stay usable until the flush, and the flush can put a recovery note in the old folder.
         // Those notes belong to this change too.
@@ -116,7 +116,7 @@ extension NoteStore {
             if let previous = identities.identity(location.id),
                !StorageFiles.sameFile(URL(fileURLWithPath: previous.path), URL(fileURLWithPath: location.path)),
                let resource = location.resource, previous.resource == resource,
-               (try? StorageFiles.fileResourceID(URL(fileURLWithPath: previous.path))) == resource {
+               ResourceMatch.provesSameFile(resource, current: try? StorageFiles.fileResourceID(URL(fileURLWithPath: previous.path))) {
                 throw NoteOperationError.conflict
             }
             if location.fileAccess == nil || location.fileAccess?.url.path != location.path {
@@ -151,7 +151,7 @@ extension NoteStore {
         for var note in destinationScan.snapshots {
             // The folder grant now covers a note that had a failed file grant.
             if note.availability == .available { accessFailures[note.id] = nil }
-            note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
+            note.editRevision = session.completedRevision(of: note.id)
             let existing = records[note.id] != nil
             records[note.id] = note
             session.knownLocations[note.id] = note.fileURL
@@ -233,7 +233,7 @@ extension NoteStore {
             // The app can stop after a note's move is saved but before the batch is.
             // Find the saved operation. Never assume success because the text matches.
             let operation = identities.catalog.operations.values.first {
-                ($0.stage != .complete || $0.destinationResource != nil) &&
+                $0.completion != .abandoned &&
                 $0.noteID == entry.source.id && $0.source.path == entry.source.path &&
                 $0.source.revision == entry.source.revision && $0.destinationName == entry.destination.lastPathComponent &&
                 $0.destinationParentResource == batch.destinationResource
@@ -246,14 +246,14 @@ extension NoteStore {
                         // The saved operation proves the move finished. Later saves or moves
                         // may change the file, but never repeat a finished move.
                         let current = identities.identity(entry.source.id) ?? operation.source
-                        result = NoteMoveResult(noteID: current.id, location: current.applicationLocation, outcome: .moved)
+                        result = NoteMoveResult(location: current.applicationLocation, outcome: .moved)
                     } else if operation.stage != .complete {
                         result = try resumeLocationOperation(operation.id, retrying: retryFailures)
                     } else { throw NoteOperationError.conflict }
                 } else {
                     guard let current = identities.identity(entry.source.id), current.path == entry.source.path,
                           current.revision == entry.source.revision,
-                          current.parentResource == batch.sourceResource,
+                          ResourceMatch.sameOrBothMissing(current.parentResource, batch.sourceResource),
                           Self.sameDirectory(URL(fileURLWithPath: current.path).deletingLastPathComponent(), batch.sourceFolder) else {
                         throw NoteOperationError.staleLocation
                     }
@@ -278,7 +278,7 @@ extension NoteStore {
                     try flush(current.id)
                     try fault(.defaultEntry)
                     result = moveNote(current.id, to: entry.destination, collectionToken: collectionToken,
-                        locationRevision: current.revision, editRevision: session.completions[current.id]?.revision ?? EditRevision(rawValue: 0))
+                        locationRevision: current.revision, editRevision: session.completedRevision(of: current.id))
                 }
                 switch result.outcome {
                 case .moved, .unchanged:
@@ -286,14 +286,14 @@ extension NoteStore {
                     batch.entries[index].message = nil
                     // A resumed move can have newer journaled edits. If this flush fails,
                     // the note shows a save error. The move does not repeat.
-                    try? flush(result.noteID)
+                    try? flush(result.location.id)
                 case let .failed(error):
                     batch.entries[index].state = .failed
                     batch.entries[index].message = error.localizedDescription
-                case let .interrupted(operationID):
+                case let .interrupted(operationID, error):
                     batch.entries[index].state = .failed
                     batch.entries[index].operationID = operationID
-                    batch.entries[index].message = result.error?.localizedDescription ?? String(localized: "The move needs retry or review.", comment: "Reason shown for a note whose default-folder move was interrupted and must be retried")
+                    batch.entries[index].message = error.localizedDescription
                 }
             } catch {
                 batch.entries[index].state = .failed

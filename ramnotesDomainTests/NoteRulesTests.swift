@@ -33,6 +33,7 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertFalse(NoteFileIdentityPolicy.permitsRenewal(tracked: "volume:file", selected: "other:file"))
         XCTAssertFalse(NoteFileIdentityPolicy.permitsRenewal(tracked: nil, selected: nil))
         XCTAssertFalse(NoteFileIdentityPolicy.permitsRenewal(tracked: "volume:file", selected: nil))
+        XCTAssertFalse(NoteFileIdentityPolicy.permitsRenewal(tracked: .noFileID, selected: nil))
     }
 
     func testTrackingRemovalPermitsAnyLostNote() {
@@ -189,6 +190,61 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertTrue(registration.conflicts(with: .init(id: secondID, parentResource: "parent-a", path: "/notes/A.txt")))
         XCTAssertFalse(registration.conflicts(with: .init(id: secondID, parentResource: "parent-b", path: "/notes/A.txt")))
         XCTAssertFalse(registration.conflicts(with: .init(id: secondID, parentResource: "parent-a", path: "/notes/B.txt")))
+        XCTAssertFalse(registration.conflicts(with: .init(id: secondID, parentResource: nil, path: "/notes/A.txt")))
+        let unknown = CollectionRegistration(id: firstID, parentResource: nil, path: "/notes/A.txt")
+        XCTAssertTrue(unknown.conflicts(with: .init(id: secondID, parentResource: nil, path: "/notes/A.txt")))
+    }
+
+    func testResourceIDsAreSavedAsPlainStrings() throws {
+        for text in ["vol:A:7", "path:/Users/sample/Notes", "file-resource-1", "unavailable:/gone", "", "no-file-id"] {
+            let saved = try JSONEncoder().encode([text])
+            let file = try JSONDecoder().decode([FileResourceID].self, from: saved)
+            let folder = try JSONDecoder().decode([FolderResourceID].self, from: saved)
+            let evidence = try JSONDecoder().decode([FileEvidence].self, from: saved)
+            XCTAssertEqual(file, [FileResourceID(rawValue: text)])
+            XCTAssertEqual(folder, [FolderResourceID(rawValue: text)])
+            XCTAssertEqual(evidence, [text == "no-file-id" ? .noFileID : .known(FileResourceID(rawValue: text))])
+            XCTAssertEqual(evidence[0].isEmpty, text.isEmpty)
+            XCTAssertEqual(try JSONEncoder().encode(file), saved)
+            XCTAssertEqual(try JSONEncoder().encode(folder), saved)
+            XCTAssertEqual(try JSONEncoder().encode(evidence), saved)
+        }
+        XCTAssertEqual(FileResourceID(volumeUUID: "A", fileID: 7).rawValue, "vol:A:7")
+        XCTAssertEqual(FolderResourceID(volumeUUID: "A", fileID: 2).rawValue, "vol:A:2")
+        XCTAssertEqual(FolderResourceID.path("/a").rawValue, "path:/a")
+        XCTAssertEqual(FolderResourceID.unavailable("/a").rawValue, "unavailable:/a")
+        for notText in ["[7]", #"[{"rawValue":"vol:A:7"}]"#] {
+            XCTAssertThrowsError(try JSONDecoder().decode([FileResourceID].self, from: Data(notText.utf8)))
+            XCTAssertThrowsError(try JSONDecoder().decode([FolderResourceID].self, from: Data(notText.utf8)))
+            XCTAssertThrowsError(try JSONDecoder().decode([FileEvidence].self, from: Data(notText.utf8)))
+        }
+    }
+
+    func testOnlyAStableIDNamesItsVolume() {
+        let volume = FolderResourceID(volumeUUID: "A", fileID: 2).volume
+        XCTAssertEqual(volume, "vol:A:")
+        XCTAssertEqual(FileEvidence("vol:A:7").volume, volume)
+        XCTAssertTrue(FolderResourceID("vol:A:9").isOnVolume("vol:A:"))
+        XCTAssertFalse(FolderResourceID("vol:AB:9").isOnVolume("vol:A:"))
+        XCTAssertFalse(FolderResourceID("path:/a").isOnVolume("vol:A:"))
+        for text in ["path:/a", "file-resource-1", ""] { XCTAssertNil(FolderResourceID(rawValue: text).volume, text) }
+        XCTAssertNil(FileEvidence.noFileID.volume)
+    }
+
+    func testMissingResourceIDsMatchOnlyWhereThatIsIntended() {
+        XCTAssertEqual(FileEvidence(nil), .noFileID)
+        XCTAssertEqual(FileEvidence(FileResourceID(rawValue: "a")), .known("a"))
+        for (recorded, current, matches, proves) in [
+            (nil, nil, true, false), (nil, "a", false, false), ("a", nil, false, false), ("a", "a", true, true), ("a", "b", false, false),
+            (.noFileID, nil, false, false), (.noFileID, "a", false, false)
+        ] as [(FileEvidence?, FileResourceID?, Bool, Bool)] {
+            let row = "\(String(describing: recorded)) and \(String(describing: current))"
+            XCTAssertEqual(ResourceMatch.sameOrBothMissing(recorded, current: current), matches, row)
+            XCTAssertEqual(ResourceMatch.provesSameFile(recorded, current: current), proves, row)
+        }
+        XCTAssertTrue(ResourceMatch.sameOrBothMissing(FileEvidence?.some(.noFileID), .noFileID))
+        XCTAssertFalse(ResourceMatch.sameOrBothMissing(FileEvidence?.some(.noFileID), nil))
+        XCTAssertTrue(ResourceMatch.sameOrBothMissing(FolderResourceID?.none, nil))
     }
 
     func testLocationOperationStagesAdvanceOnlyThroughAdjacentCheckpoints() {
@@ -202,10 +258,10 @@ final class NoteRulesTests: XCTestCase {
     }
     func testLocationOperationEvidenceAndTransitions() throws {
         let id = NoteID()
-        func state(stage: LocationOperationStage = .prepared, resource: String? = nil,
-                   sourceID: NoteID? = nil, sourceResource: String? = "source",
+        func state(stage: LocationOperationStage = .prepared, resource: FileEvidence? = nil,
+                   sourceID: NoteID? = nil, sourceResource: FileEvidence? = "source",
                    revision: FileRevision? = FileRevision(fingerprint: "f", modifiedAt: .distantPast),
-                   destinationParent: String? = "destination", name: String? = "Moved.txt") -> LocationOperationState {
+                   destinationParent: FolderResourceID? = "destination", name: String? = "Moved.txt") -> LocationOperationState {
             LocationOperationState(noteID: id, sourceID: sourceID ?? id, sourceResource: sourceResource,
                 expectedFileRevision: revision,
                 destinationParentResource: destinationParent, destinationName: name, stage: stage, destinationResource: resource)
@@ -239,6 +295,15 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertNil(copied.destinationResource, "An abandoned move is not proof of a finished one")
         var removed = state(stage: .sourceRemoved, resource: "resource")
         XCTAssertThrowsError(try removed.abandonCopy())
+
+        for unfinished in LocationOperationStage.allCases where unfinished != .complete {
+            XCTAssertNil(state(stage: unfinished, resource: "resource").completion, "\(unfinished)")
+        }
+        XCTAssertEqual(operation.completion, .moved(destinationResource: "resource"))
+        XCTAssertEqual(state(stage: .complete, resource: "").completion, .moved(destinationResource: ""))
+        XCTAssertEqual(state(stage: .complete).completion, .abandoned)
+        XCTAssertEqual(abandoned.completion, .abandoned)
+        XCTAssertEqual(copied.completion, .abandoned)
     }
 
     func testCatalogRetentionRulesForOperationsAndBatches() {
@@ -254,6 +319,17 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertFalse(CatalogRetention.canDropBatch(settled: false, allEntriesMoved: true))
         XCTAssertFalse(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: false))
         XCTAssertTrue(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: true))
+    }
+
+    func testRevisionsAreOrderedFromZero() {
+        XCTAssertEqual(EditRevision.zero.rawValue, 0)
+        XCTAssertLessThan(EditRevision.zero, EditRevision(rawValue: 1))
+        XCTAssertEqual(NoteSaveState().currentRevision, .zero)
+
+        let initial = LocationRevision()
+        XCTAssertLessThan(initial, initial.advanced())
+        XCTAssertGreaterThan(LocationRevision(rawValue: 10), LocationRevision(rawValue: 9))
+        XCTAssertFalse(initial < initial)
     }
 
     func testSaveStateNeverStartsBehindItsSavedRevision() {
@@ -277,4 +353,15 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .trashed, confirmedMissing: false))
         XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .trashed, confirmedMissing: true))
     }
+}
+
+/// Short literals for tests. App code has no such shortcut, so a saved text cannot pass for an ID by accident.
+extension FileResourceID: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self.init(rawValue: value) }
+}
+extension FolderResourceID: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self.init(rawValue: value) }
+}
+extension FileEvidence: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self = .known(FileResourceID(rawValue: value)) }
 }

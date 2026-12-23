@@ -37,6 +37,27 @@ enum AppPresence: String, Codable, Sendable {
     var showsMenuBarIcon: Bool { self == .dockAndMenuBar || self == .menuBar }
 }
 
+/// A shortcut as `settings.json` holds it. The string is saved unchanged, even when no chord can be read from it.
+struct StoredShortcut: Codable, Equatable, Sendable {
+    let string: String
+    let chord: ShortcutChord?
+
+    // No default here: the Next Note default reads the keyboard layout, and settings decode off the main thread.
+    init(_ string: String) {
+        self.string = string
+        chord = ShortcutChord(storedValue: string)
+    }
+
+    init(_ chord: ShortcutChord) { self.init(chord.storedValue) }
+
+    init(from decoder: Decoder) throws { self.init(try decoder.singleValueContainer().decode(String.self)) }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(string)
+    }
+}
+
 struct AppSettings: Codable, Equatable, Sendable {
     var appearance: AppearancePreference = .system
     var alwaysOnTop = false
@@ -48,15 +69,15 @@ struct AppSettings: Codable, Equatable, Sendable {
     var lineHeight = 27.0
     var menuBarGestureEnabled = false
     var menuBarHorizontalGestureEnabled = false
-    var nextNoteShortcut: String? = nil
-    var previousNoteShortcut: String? = nil
-    var noteListShortcut: String? = nil
-    var moveToTrashShortcut: String? = nil
-    var increaseFontShortcut: String? = nil
-    var decreaseFontShortcut: String? = nil
-    var resetFontShortcut: String? = nil
-    var shortcut: String? = ShortcutChord.default.storedValue
-    var listGlobalShortcut = ShortcutChord.toggleWithList.storedValue
+    var nextNoteShortcut: StoredShortcut? = nil
+    var previousNoteShortcut: StoredShortcut? = nil
+    var noteListShortcut: StoredShortcut? = nil
+    var moveToTrashShortcut: StoredShortcut? = nil
+    var increaseFontShortcut: StoredShortcut? = nil
+    var decreaseFontShortcut: StoredShortcut? = nil
+    var resetFontShortcut: StoredShortcut? = nil
+    var shortcut: StoredShortcut? = StoredShortcut(.default)
+    var listGlobalShortcut = StoredShortcut(.toggleWithList)
     var bringNotesForwardWhenInactive = true
     var defaultNewFileFormat: NoteFileExtension = .defaultForNewNotes
     var presence: AppPresence = .dockAndMenuBar
@@ -87,15 +108,15 @@ struct AppSettings: Codable, Equatable, Sendable {
         if fields.contains(.menuBarGestureEnabled) { menuBarGestureEnabled = try fields.decode(Bool.self, forKey: .menuBarGestureEnabled) }
         if fields.contains(.bringNotesForwardWhenInactive) { bringNotesForwardWhenInactive = try fields.decode(Bool.self, forKey: .bringNotesForwardWhenInactive) }
         if fields.contains(.menuBarHorizontalGestureEnabled) { menuBarHorizontalGestureEnabled = try fields.decode(Bool.self, forKey: .menuBarHorizontalGestureEnabled) }
-        if fields.contains(.nextNoteShortcut) { nextNoteShortcut = try fields.decodeIfPresent(String.self, forKey: .nextNoteShortcut) }
-        if fields.contains(.previousNoteShortcut) { previousNoteShortcut = try fields.decodeIfPresent(String.self, forKey: .previousNoteShortcut) }
-        if fields.contains(.noteListShortcut) { noteListShortcut = try fields.decodeIfPresent(String.self, forKey: .noteListShortcut) }
-        if fields.contains(.moveToTrashShortcut) { moveToTrashShortcut = try fields.decodeIfPresent(String.self, forKey: .moveToTrashShortcut) }
-        increaseFontShortcut = try fields.decodeIfPresent(String.self, forKey: .increaseFontShortcut)
-        decreaseFontShortcut = try fields.decodeIfPresent(String.self, forKey: .decreaseFontShortcut)
-        resetFontShortcut = try fields.decodeIfPresent(String.self, forKey: .resetFontShortcut)
-        if fields.contains(.shortcut) { shortcut = try fields.decodeIfPresent(String.self, forKey: .shortcut) }
-        if fields.contains(.listGlobalShortcut) { listGlobalShortcut = try fields.decode(String.self, forKey: .listGlobalShortcut) }
+        if fields.contains(.nextNoteShortcut) { nextNoteShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .nextNoteShortcut) }
+        if fields.contains(.previousNoteShortcut) { previousNoteShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .previousNoteShortcut) }
+        if fields.contains(.noteListShortcut) { noteListShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .noteListShortcut) }
+        if fields.contains(.moveToTrashShortcut) { moveToTrashShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .moveToTrashShortcut) }
+        increaseFontShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .increaseFontShortcut)
+        decreaseFontShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .decreaseFontShortcut)
+        resetFontShortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .resetFontShortcut)
+        if fields.contains(.shortcut) { shortcut = try fields.decodeIfPresent(StoredShortcut.self, forKey: .shortcut) }
+        if fields.contains(.listGlobalShortcut) { listGlobalShortcut = try fields.decode(StoredShortcut.self, forKey: .listGlobalShortcut) }
         if fields.contains(.defaultNewFileFormat) { defaultNewFileFormat = try fields.decode(NoteFileExtension.self, forKey: .defaultNewFileFormat) }
         if fields.contains(.presence) { presence = try fields.decode(AppPresence.self, forKey: .presence) }
     }

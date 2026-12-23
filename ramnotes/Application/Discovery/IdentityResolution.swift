@@ -5,7 +5,7 @@ import Foundation
 enum IdentityResolution {
     static func resolve(_ candidates: [FileCandidate], previous: [NoteLocationRecord]) throws -> [NoteLocationRecord] {
         // Reading a path from a URL is slow, so read each one once, not for each comparison.
-        let candidates = candidates.map { (path: $0.url.path, resource: $0.resource, parentResource: $0.parentResource) }
+        let candidates = candidates.map { (path: $0.url.path, resource: $0.resource.map(FileEvidence.known), parentResource: $0.parentResource) }
             .sorted { $0.path < $1.path }
         let oldResources = Dictionary(grouping: previous.filter { $0.resource != nil }, by: { $0.resource! })
         let oldPaths = Dictionary(grouping: previous, by: \.path)
@@ -23,12 +23,12 @@ enum IdentityResolution {
                 // candidate already took one of its matches.
                 if old.count == 1, currentResources[resource]?.count == 1 { match = old[0] }
             } else if candidate.resource.map({ currentResources[$0]?.count == 1 }) ?? true,
-                      let paths = oldPaths[candidate.path]?.filter({ $0.parentResource == candidate.parentResource }), paths.count == 1,
+                      let paths = oldPaths[candidate.path]?.filter({ ResourceMatch.sameOrBothMissing($0.parentResource, candidate.parentResource) }), paths.count == 1,
                       currentPaths[candidate.path]?.count == 1 {
                 let old = paths[0]
                 // Match by path when the file ID is missing or changed by atomic replacement.
                 // Never take the identity of a file that is now at another path.
-                if old.parentResource == candidate.parentResource,
+                if ResourceMatch.sameOrBothMissing(old.parentResource, candidate.parentResource),
                    old.resource.map({ !resources.contains($0) && oldResources[$0]?.count == 1 }) ?? true { match = old }
             }
             let id: NoteID

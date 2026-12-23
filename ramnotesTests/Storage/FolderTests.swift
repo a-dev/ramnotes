@@ -190,7 +190,7 @@ final class FolderTests: XCTestCase {
         let id = NoteID()
         let location = NoteLocationRecord(id: id, resource: "file-1", path: url.path,
             parentResource: "parent-1")
-        func candidates(_ files: [FileCandidate], parent: String? = "parent-1",
+        func candidates(_ files: [FileCandidate], parent: FolderResourceID? = "parent-1",
                         failure: NoteOperationError? = nil) -> FolderScanner.Candidates {
             FolderScanner.Candidates(files: files, parentResource: parent, failure: failure)
         }
@@ -238,8 +238,8 @@ final class FolderTests: XCTestCase {
             parentResource: discovered.parentResource)
         let snapshot = FolderScanner.Candidates(files: [candidate], parentResource: captured.parentResource, failure: nil)
         let id = NoteID()
-        let identity = NoteLocationRecord(id: id, resource: try StorageFiles.fileResourceID(url), path: rawURL.path,
-            parentResource: try StorageFiles.fileResourceID(actualFolder))
+        let identity = NoteLocationRecord(id: id, resource: try LocationFiles.evidence(url), path: rawURL.path,
+            parentResource: try StorageFiles.stableFolderID(actualFolder))
 
         XCTAssertEqual(snapshot.unchangedIDs(previous: [identity]), [id])
     }
@@ -251,7 +251,7 @@ final class FolderTests: XCTestCase {
         let url = folder.appendingPathComponent("note.txt")
         try Data("original".utf8).write(to: url)
         let id = NoteID()
-        let identity = NoteLocationRecord(id: id, resource: try StorageFiles.fileResourceID(url), path: url.path,
+        let identity = NoteLocationRecord(id: id, resource: try LocationFiles.evidence(url), path: url.path,
             parentResource: try StorageFiles.resourceID(folder))
         let identities = IdentityMap(catalog: CollectionCatalog(notes: [id: identity]))
         let prepared = FolderScanner.Candidates.capture(folder, failure: nil)
@@ -271,7 +271,7 @@ final class FolderTests: XCTestCase {
         let url = folder.appendingPathComponent("note.txt")
         try Data("original".utf8).write(to: url)
         let id = NoteID()
-        let identity = NoteLocationRecord(id: id, resource: try StorageFiles.fileResourceID(url), path: url.path,
+        let identity = NoteLocationRecord(id: id, resource: try LocationFiles.evidence(url), path: url.path,
             parentResource: try StorageFiles.resourceID(folder))
         let identities = IdentityMap(catalog: CollectionCatalog(notes: [id: identity]))
         let prepared = FolderScanner.Candidates.capture(folder, failure: nil)
@@ -932,7 +932,7 @@ extension FolderTests {
     func testCatalogAndIdentityMapAgreeOnRegistrationKeys() throws {
         let fixture = try TestFixture()
         var map = IdentityMap()
-        for parent in [nil, "", "parent"] {
+        for parent in [nil, "", "parent"] as [FolderResourceID?] {
             _ = map.remember(NoteLocationRecord(id: NoteID(), resource: nil, path: "/a.txt", parentResource: parent))
         }
         XCTAssertEqual(map.mapping.count, 3)

@@ -32,7 +32,7 @@ extension NoteStore {
         location.parentResource = parentResource
         location.availability = .available
         location.revision.advance()
-        guard try StorageFiles.fileResourceID(target) == resource else { throw NoteOperationError.conflict }
+        guard ResourceMatch.provesSameFile(resource, current: try StorageFiles.fileResourceID(target)) else { throw NoteOperationError.conflict }
         var updated = identities
         _ = updated.remember(location)
         try writeIdentities(updated)
@@ -41,11 +41,10 @@ extension NoteStore {
         session.saveTasks[id]?.cancel()
         let edit = pending[id] ?? preservedBuffers[id]
         if let edit {
-            pending[id] = EditSnapshot(id: id, collectionToken: token, revision: edit.revision,
-                baseRevision: edit.baseRevision, text: edit.text, locationRevision: location.revision)
+            pending[id] = edit.rebound(to: location.revision)
         }
         let note = NoteSnapshot(id: id, collectionToken: token, fileURL: target, fileRevision: body.revision,
-            text: body.text, availability: .available, editRevision: session.completions[id]?.revision ?? EditRevision(rawValue: 0),
+            text: body.text, availability: .available, editRevision: session.completedRevision(of: id),
             locationRevision: location.revision, createdAt: StorageFiles.creationDate(target))
         records[id] = note
         session.knownLocations[id] = target
@@ -77,12 +76,12 @@ extension NoteStore {
         if NoteFileIdentityPolicy.permitsRenewal(tracked: location.resource, selected: resource) {
             return try renewFileAccess(id, file: grant, collectionToken: token, locationRevision: locationRevision)
         }
-        guard !identities.mapping.contains(where: { $0.id != id && (StorageFiles.sameFile(URL(fileURLWithPath: $0.path), url) || (resource != nil && $0.resource == resource)) }) else {
+        guard !identities.mapping.contains(where: { $0.id != id && (StorageFiles.sameFile(URL(fileURLWithPath: $0.path), url) || ResourceMatch.provesSameFile($0.resource, current: resource)) }) else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("This file is already linked to another note. Choose a different file.", comment: "Error when relinking a note to a file that another note already uses"))
         }
         let body = try StorageFiles.read(url)
         location.path = url.path
-        location.resource = resource
+        location.resource = resource.map(FileEvidence.known)
         location.parentResource = try? StorageFiles.resourceID(url.deletingLastPathComponent())
         location.access = nil
         location.fileAccess = try folderAccess.descriptor(for: file, scope: .file)
@@ -98,7 +97,7 @@ extension NoteStore {
         // Copy the old binding's text first. Until the catalog commits, its journal and pending edit stay in use.
         if let detached { try recovery.copyDetached(detached) }
         do {
-            guard try StorageFiles.fileResourceID(url) == resource else { throw NoteOperationError.conflict }
+            guard ResourceMatch.sameOrBothMissing(try StorageFiles.fileResourceID(url), resource) else { throw NoteOperationError.conflict }
             try writeIdentities(updated)
         } catch {
             if let detached { recovery.dropCopy(ofActive: detached) }
@@ -116,7 +115,7 @@ extension NoteStore {
         accessFailures[id] = nil
         accessLeases[id] = [file]
         let note = NoteSnapshot(id: id, collectionToken: token, fileURL: url, fileRevision: body.revision, text: body.text,
-            availability: .available, editRevision: session.completions[id]?.revision ?? EditRevision(rawValue: 0), locationRevision: location.revision,
+            availability: .available, editRevision: session.completedRevision(of: id), locationRevision: location.revision,
             createdAt: StorageFiles.creationDate(url))
         records[id] = note
         session.knownLocations[id] = url

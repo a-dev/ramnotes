@@ -1,10 +1,10 @@
 import Foundation
 
 public struct NoteSaveState: Sendable {
-    public private(set) var currentRevision = EditRevision(rawValue: 0)
-    public private(set) var savedRevision = EditRevision(rawValue: 0)
+    public private(set) var currentRevision = EditRevision.zero
+    public private(set) var savedRevision = EditRevision.zero
 
-    public init(savedRevision: EditRevision = EditRevision(rawValue: 0), currentRevision: EditRevision? = nil) {
+    public init(savedRevision: EditRevision = .zero, currentRevision: EditRevision? = nil) {
         self.savedRevision = savedRevision
         self.currentRevision = max(currentRevision ?? savedRevision, savedRevision)
     }

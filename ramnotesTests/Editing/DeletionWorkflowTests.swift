@@ -230,7 +230,7 @@ final class LocationWorkflowTests: XCTestCase {
         let target = directory.appendingPathComponent("moved.txt")
         let editor = NoteEditorController(note: note, store: store)
         let workflow = LocationWorkflow(notes: store)
-        guard case let .interrupted(id) = try await workflow.move(note, to: target, editor: editor).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = try await workflow.move(note, to: target, editor: editor).outcome else { return XCTFail("Expected interruption") }
         XCTAssertTrue(editor.textView.isEditable)
         editor.textView.string = "typed after the interruption"
         blocked.withLock { $0 = false }
@@ -364,7 +364,7 @@ private actor StubLocationStorage: NoteLocations {
 
     func retryLocationOperation(_ id: UUID) async throws -> NoteMoveResult {
         guard case .moved = moveOutcome else { throw NoteOperationError.unavailable }
-        return NoteMoveResult(noteID: try readResult.get().id, location: NoteLocation(id: try readResult.get().id, revision: LocationRevision()), outcome: moveOutcome)
+        return NoteMoveResult(location: NoteLocation(id: try readResult.get().id, revision: LocationRevision()), outcome: moveOutcome)
     }
     func acquireFile(_ url: URL) async throws -> any FileGrant { StubFileGrant(url: url) }
     func acquireDestinationFile(_ url: URL) async throws -> any FileGrant { StubFileGrant(url: url) }
@@ -388,6 +388,6 @@ private actor StubLocationStorage: NoteLocations {
     func moveNote(_ id: NoteID, to url: URL, collectionToken: CollectionToken, locationRevision: LocationRevision, editRevision: EditRevision?) async -> NoteMoveResult {
         moveCalls += 1
         lastMoveEditRevision = editRevision
-        return NoteMoveResult(noteID: id, location: NoteLocation(id: id, revision: locationRevision.advanced()), outcome: moveOutcome)
+        return NoteMoveResult(location: NoteLocation(id: id, revision: locationRevision.advanced()), outcome: moveOutcome)
     }
 }

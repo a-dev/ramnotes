@@ -4,12 +4,15 @@ import Foundation
 /// Compute record changes and effects for `NoteStore.apply`.
 /// The caller checks for missing files before computing the changes.
 struct ReconcileDiff {
-    /// Where a retained edit is promoted to a recovery note.
-    enum Promotion {
+    /// What a retained edit needs after the scan.
+    enum Action: Equatable {
+        case none
+        /// The disk revision changed but the edit's base did not: rewrite the journal, then publish the disk record.
+        case refreshJournal
         /// The file is gone from disk: restore the old record, then promote with `missing: true`.
-        case missing(URL)
+        case promoteMissing(URL)
         /// The file changed under the edit: promote against the scanned file.
-        case changed(URL)
+        case promoteChanged(URL)
     }
 
     /// A note with a pending edit, seen again by the scan.
@@ -20,9 +23,7 @@ struct ReconcileDiff {
         let disk: NoteSnapshot?
         /// The edit pointed at the note's verified new location. The relocation is published.
         let rebound: EditSnapshot?
-        let promotion: Promotion?
-        /// The disk revision changed but the edit's base did not: rewrite the journal, then publish the disk record.
-        let refreshJournal: Bool
+        let action: Action
     }
 
     enum Effect {
@@ -47,7 +48,7 @@ struct ReconcileDiff {
 
     /// - Parameter missingFiles: Notes with a pending edit and no scanned record whose old file is missing.
     init(previous: [NoteID: NoteSnapshot], scanned: [NoteSnapshot], edits: EditState,
-         session: CollectionSession, missingFiles: Set<NoteID>, token: CollectionToken) {
+         session: CollectionSession, missingFiles: Set<NoteID>) {
         // One ID is one note. If a scan repeats it, keep the entry that has a readable file.
         var positions: [NoteID: Int] = [:]
         var unique: [NoteSnapshot] = []
@@ -61,7 +62,7 @@ struct ReconcileDiff {
         }
         let current = unique.map { note in
             var note = note
-            note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
+            note.editRevision = session.completedRevision(of: note.id)
             if note.availability == .available {
                 note.fileObservation = note.fileRevision == session.lastWritten[note.id] ? .ownWrite : .disk
             }
@@ -77,28 +78,33 @@ struct ReconcileDiff {
                 else { effects.append(.publish(disk)) }
             } else if session.writing.contains(id) {
                 if let disk, Self.moved(disk, from: old) {
-                    effects.append(.publish(NoteSnapshot(id: id, collectionToken: token, fileURL: disk.fileURL,
-                        fileRevision: old.fileRevision, text: old.text, availability: disk.availability,
-                        editRevision: old.editRevision, locationRevision: disk.locationRevision, createdAt: disk.createdAt)))
+                    var relocated = old
+                    relocated.fileURL = disk.fileURL
+                    relocated.locationRevision = disk.locationRevision
+                    relocated.availability = disk.availability
+                    relocated.accessFailure = disk.accessFailure
+                    relocated.createdAt = disk.createdAt
+                    relocated.fileObservation = nil
+                    effects.append(.publish(relocated))
                 } else { effects.append(.keep(old)) }
             } else if let edit = edits.pending[id] {
                 var rebound: EditSnapshot?
                 if let disk, Self.moved(disk, from: old) {
-                    rebound = EditSnapshot(id: edit.id, collectionToken: token, revision: edit.revision,
-                        baseRevision: edit.baseRevision, text: edit.text, locationRevision: disk.locationRevision)
+                    rebound = edit.rebound(to: disk.locationRevision)
                 }
                 let lastWritten = session.lastWritten[id]?.fingerprint
                 let changed = disk == nil || (disk?.fileRevision?.fingerprint != edit.baseRevision?.fingerprint &&
                     (lastWritten == nil || disk?.fileRevision?.fingerprint != lastWritten))
-                var promotion: Promotion?
+                var action = Action.none
                 if changed {
-                    if disk == nil, missingFiles.contains(id) { promotion = .missing(old.fileURL) }
-                    else if let disk, disk.availability == .available { promotion = .changed(disk.fileURL) }
+                    if disk == nil, missingFiles.contains(id) { action = .promoteMissing(old.fileURL) }
+                    else if let disk, disk.availability == .available { action = .promoteChanged(disk.fileURL) }
+                } else if let disk, disk.fileRevision != old.fileRevision,
+                          rebound != nil || session.journalRecords[id] != nil {
+                    action = .refreshJournal
                 }
-                let hasJournal = rebound != nil || session.journalRecords[id] != nil
-                let refresh = !changed && disk != nil && disk?.fileRevision != old.fileRevision && hasJournal
                 effects.append(.reconcileEdit(EditReconcile(id: id, edit: edit, old: old, disk: disk,
-                    rebound: rebound, promotion: promotion, refreshJournal: refresh)))
+                    rebound: rebound, action: action)))
             } else if let disk {
                 if disk.fileURL != old.fileURL || disk.fileRevision != old.fileRevision || disk.availability != old.availability {
                     effects.append(.changed(disk))

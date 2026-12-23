@@ -46,7 +46,7 @@ final class FoundationPersistenceTests: XCTestCase {
         XCTAssertNil(settings.previousNoteShortcut)
         XCTAssertNil(settings.noteListShortcut)
         XCTAssertNil(settings.moveToTrashShortcut)
-        XCTAssertEqual(settings.shortcut, ShortcutChord(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(controlKey)).storedValue)
+        XCTAssertEqual(settings.shortcut?.string, ShortcutChord(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(controlKey)).storedValue)
     }
 
     func testCurrentWindowMetadataKeepsOpenState() throws {
@@ -160,6 +160,39 @@ final class FoundationPersistenceTests: XCTestCase {
             let after = try XCTUnwrap(envelope["value"] as? [String: NSObject])
             for (key, value) in before { XCTAssertEqual(after[key], value, key) }
             XCTAssertEqual(after["nextNoteShortcut"], before["nextNoteShortcut"] ?? NSNull())
+        }
+    }
+
+    @MainActor func testInvalidShortcutStringsFallBackAndSurviveASave() async throws {
+        let fixture = try TestFixture()
+        let file = fixture.root.appendingPathComponent("settings.json")
+        // "37:0" has the stored shape but no modifier. "command+option+l" is not a stored form.
+        for (inApp, global) in [("37:0", "command+option+l"), ("command+option+l", "37:0")] {
+            let original = Data("""
+                {"version":1,"value":{"appearance":"system","alwaysOnTop":false,"autoHideDelay":3,"launchAtLogin":false,
+                "fontFamily":"System","fontWeight":"Regular","fontSize":18,"lineHeight":27,"menuBarGestureEnabled":false,
+                "menuBarHorizontalGestureEnabled":false,"nextNoteShortcut":null,"previousNoteShortcut":null,
+                "noteListShortcut":"\(inApp)","moveToTrashShortcut":"51:256","increaseFontShortcut":"24:2304",
+                "decreaseFontShortcut":"27:2304","resetFontShortcut":"29:2304","shortcut":"50:4096","listGlobalShortcut":"\(global)",
+                "bringNotesForwardWhenInactive":true,"defaultNewFileFormat":"md","presence":"dockAndMenuBar"}}
+                """.utf8)
+            try original.write(to: file)
+            let store = MetadataStore(root: fixture.root)
+            let loaded = await store.loadSettings()
+            XCTAssertNil(loaded.diagnostic)
+            XCTAssertEqual(try savedString(loaded.value.noteListShortcut), inApp)
+            XCTAssertEqual(try savedString(loaded.value.listGlobalShortcut), global)
+            XCTAssertEqual(try savedString(loaded.value.shortcut), "50:4096")
+            XCTAssertEqual(try savedString(loaded.value.moveToTrashShortcut), "51:256")
+            XCTAssertEqual(try savedString(loaded.value.increaseFontShortcut), "24:2304")
+            XCTAssertEqual(try savedString(loaded.value.decreaseFontShortcut), "27:2304")
+            XCTAssertEqual(try savedString(loaded.value.resetFontShortcut), "29:2304")
+            XCTAssertEqual(loaded.value.chord(for: .noteList), .noteList)
+            XCTAssertEqual(loaded.value.openLinkChord, .openLink, "An invalid string takes no chord")
+
+            try FileManager.default.removeItem(at: file)
+            try await store.saveSettings(loaded.value)
+            XCTAssertEqual(try canonicalJSON(Data(contentsOf: file)), try canonicalJSON(original))
         }
     }
 

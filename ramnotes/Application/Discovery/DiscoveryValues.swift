@@ -13,12 +13,12 @@ struct CachedBody: Sendable {
 /// so callers can inspect locations without running a reconcile.
 struct FileCandidate: Sendable {
     let url: URL
-    let resource: String?
-    var parentResource: String? = nil
+    let resource: FileResourceID?
+    var parentResource: FolderResourceID? = nil
 }
 
 struct IdentityDiscovery: Sendable {
-    let folderIdentity: String
+    let folderIdentity: FolderResourceID
     let folderURL: URL
     let mapping: [NoteLocationRecord]
 }

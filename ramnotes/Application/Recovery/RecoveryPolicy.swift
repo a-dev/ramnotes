@@ -6,21 +6,21 @@ enum RecoveryPolicy {
     enum Replay: Equatable { case retain, save, promote }
 
     static func replay(_ record: RecoveryRecord, folderAvailable: Bool,
-                       activeFolderIdentity: String?, trackedParent: String?, trackedResource: String? = nil,
+                       activeFolderIdentity: FolderResourceID?, trackedParent: FolderResourceID?, trackedResource: FileEvidence? = nil,
                        tracked: Bool) -> Replay {
         guard !record.trackingRemoved, folderAvailable else { return .retain }
-        if record.promotionURL == nil {
+        if record.promotion == nil {
             if let identity = record.folderIdentity {
                 // A crash can come after the catalog has the new folder of the file and before the journal does.
                 let sameFile = record.originalResourceIdentity != nil && record.originalResourceIdentity == trackedResource
                 guard identity == activeFolderIdentity || (tracked && (trackedParent == identity || sameFile)) else { return .retain }
             } else if !tracked { return .retain }
         }
-        return record.promotionURL != nil || record.reason != .saveFailure ? .promote : .save
+        return record.promotion != nil || record.reason != .saveFailure ? .promote : .save
     }
 
     static func journal(for edit: EditSnapshot, url: URL, prior: RecoveryRecord?,
-                        folderIdentity: String?, resourceIdentity: String?, now: Date,
+                        folderIdentity: FolderResourceID?, resourceIdentity: FileEvidence?, now: Date,
                         verifiedRelocation: Bool = false) -> RecoveryRecord {
         if let prior, prior.editRevision == edit.revision, prior.text.hasSameBytes(as: edit.text) {
             guard verifiedRelocation, let folderIdentity, let resourceIdentity else { return prior }
@@ -29,7 +29,7 @@ enum RecoveryPolicy {
         // Only a later edit continues the prior record. Anything else is separate text.
         let prior = prior.flatMap { $0.editRevision < edit.revision ? $0 : nil }
         // A newer edit must not reuse the identity of a reserved/completed promotion.
-        let id = prior?.promotionURL == nil ? (prior?.id ?? UUID()) : UUID()
+        let id = prior?.promotion == nil ? (prior?.id ?? UUID()) : UUID()
         return RecoveryRecord(id: id, noteID: edit.id, collectionToken: edit.collectionToken,
             originalURL: url, folderIdentity: folderIdentity,
             originalResourceIdentity: prior?.originalResourceIdentity ?? resourceIdentity,
@@ -39,17 +39,13 @@ enum RecoveryPolicy {
 
     static func promotion(for edit: EditSnapshot, original: URL, missing: Bool,
                           prior: RecoveryRecord, collectionToken: CollectionToken,
-                          folderIdentity: String?, resourceIdentity: String?) -> RecoveryRecord {
+                          folderIdentity: FolderResourceID?, resourceIdentity: FileEvidence?) -> RecoveryRecord {
         var record = RecoveryRecord(id: prior.id, noteID: edit.id, collectionToken: collectionToken,
             originalURL: original, folderIdentity: prior.folderIdentity ?? folderIdentity,
             originalResourceIdentity: prior.originalResourceIdentity ?? resourceIdentity,
             baseRevision: edit.baseRevision, editRevision: edit.revision, text: edit.text,
             createdAt: prior.createdAt, reason: missing ? .missingOriginal : .conflict)
-        record.promotionURL = prior.promotionURL
-        record.promotionAccess = prior.promotionAccess
-        record.promotionParentResource = prior.promotionParentResource
-        record.promotionResource = prior.promotionResource
-        record.promotedNoteID = prior.promotedNoteID
+        record.copyPromotion(from: prior)
         return record
     }
 

@@ -16,7 +16,7 @@ struct FolderScanner: Sendable {
 
     struct Candidates: Sendable {
         let files: [FileCandidate]
-        let parentResource: String?
+        let parentResource: FolderResourceID?
         let failure: NoteOperationError?
 
         static func capture(_ folder: URL, failure: NoteOperationError?,
@@ -25,7 +25,7 @@ struct FolderScanner: Sendable {
                 try check()
                 if let failure { throw failure }
                 let files = try FolderScanner.candidates(in: folder, check: check)
-                return Self(files: files, parentResource: try StorageFiles.fileResourceID(folder), failure: nil)
+                return Self(files: files, parentResource: try StorageFiles.stableFolderID(folder), failure: nil)
             } catch {
                 return Self(files: [], parentResource: nil, failure: NoteFailureMapping.operationError(error))
             }
@@ -33,7 +33,7 @@ struct FolderScanner: Sendable {
 
         func unchangedIDs(previous: [NoteLocationRecord]) -> Set<NoteID> {
             let old = Dictionary(grouping: previous.compactMap { $0.resource }, by: { $0 })
-            let current = Dictionary(grouping: files.filter { $0.resource != nil }, by: { $0.resource! })
+            let current = Dictionary(grouping: files.filter { $0.resource != nil }, by: { FileEvidence.known($0.resource!) })
             let ids = Dictionary(grouping: previous, by: \.id)
             return Set(previous.compactMap { location in
                 guard failure == nil, location.availability == .available,
@@ -90,7 +90,7 @@ struct FolderScanner: Sendable {
                      collectionToken: CollectionToken, custom: [NoteLocationRecord], defaultFailure: NoteOperationError? = nil, prepared: Candidates? = nil, check: () throws -> Void) throws -> Scan {
         var candidates: [FileCandidate] = []
         var unavailable: [NoteLocationRecord] = []
-        let key: String
+        let key: FolderResourceID
         do {
             if let defaultFailure { throw defaultFailure }
             if let prepared {
@@ -104,7 +104,7 @@ struct FolderScanner: Sendable {
         } catch {
             try check()
             guard !identities.mapping.isEmpty else { throw error }
-            key = identities.mapping.first { StorageFiles.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), folder) }?.parentResource ?? "unavailable:\(folder.path)"
+            key = identities.mapping.first { StorageFiles.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), folder) }?.parentResource ?? .unavailable(folder.path)
             unavailable = identities.mapping.filter { StorageFiles.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), folder) }.map {
                 var location = $0
                 location.availability = .unavailable(reason: NoteFailureMapping.operationError(error).localizedDescription)
@@ -116,7 +116,7 @@ struct FolderScanner: Sendable {
         let operations = identities.catalog.operations.values.filter { $0.stage != .complete }
         candidates.removeAll { candidate in operations.contains { LocationFiles.isDestination(candidate, of: $0) } }
         // Many files share a folder, so resolve and identify each folder once.
-        var paths = FolderPaths(), parentIDs: [String: String?] = [:]
+        var paths = FolderPaths(), parentIDs: [String: FolderResourceID?] = [:]
         var candidatePaths = custom.isEmpty ? [] : Set(candidates.map { paths.comparisonPath($0.url) })
         for location in custom {
             try check()
@@ -137,7 +137,7 @@ struct FolderScanner: Sendable {
         // when its unfinished move needs review.
         var bound = Set(mapping.map(\.id))
         mapping += unavailable.filter { bound.insert($0.id).inserted }
-        let parents = mapping.reduce(into: [String: String]()) { parents, identity in
+        let parents = mapping.reduce(into: [String: FolderResourceID]()) { parents, identity in
             if identity.availability == .available, let resource = identity.parentResource {
                 parents[StorageFiles.parentPath(identity.path)] = resource
             }
@@ -160,7 +160,7 @@ struct FolderScanner: Sendable {
                 // Enumeration is evidence for bookmark reuse, not permission to bind
                 // replacement bytes to the enumerated file's identity.
                 note = Self.snapshot(id: identity.id, url: URL(fileURLWithPath: identity.path), collectionToken: collectionToken,
-                    editRevision: EditRevision(rawValue: 0), cache: &cache, readBody: readBody, coordinator: coordinator)
+                    editRevision: .zero, cache: &cache, readBody: readBody, coordinator: coordinator)
                 note.locationRevision = identity.revision
                 // The file can change during the read, so take its identity again.
                 if note.availability == .available {
@@ -191,13 +191,13 @@ struct FolderScanner: Sendable {
                     snapshots: snapshots, cache: cache.filter { live.contains($0.key) })
     }
 
-    private static func checkIdentity(_ identity: NoteLocationRecord, current: String?) throws {
+    private static func checkIdentity(_ identity: NoteLocationRecord, current: FileResourceID?) throws {
         // Missing or unreadable files still become unavailable snapshots. A readable
         // replacement must instead wait for a new enumeration and identity decision.
-        if let expected = identity.resource, let current, current != expected { throw NoteOperationError.conflict }
+        if let expected = identity.resource, let current, expected != .known(current) { throw NoteOperationError.conflict }
     }
 
-    private static func checkParents(_ parents: [String: String]) throws {
+    private static func checkParents(_ parents: [String: FolderResourceID]) throws {
         for (path, expected) in parents {
             if let current = try? StorageFiles.resourceID(URL(fileURLWithPath: path, isDirectory: true)), current != expected {
                 throw NoteOperationError.conflict

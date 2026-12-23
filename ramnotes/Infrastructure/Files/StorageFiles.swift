@@ -82,29 +82,37 @@ enum StorageFiles {
         return String(decoding: out, as: UTF8.self)
     }
 
-    static func resourceID(_ url: URL) throws -> String {
-        var fresh = url
-        fresh.removeAllCachedResourceValues()
-        return try stableID(fresh) ?? "path:\(url.standardizedFileURL.path)"
+    /// The key of a folder. Without a stable ID it is the path.
+    static func resourceID(_ folder: URL) throws -> FolderResourceID {
+        try stableFolderID(folder) ?? .path(folder.standardizedFileURL.path)
+    }
+
+    /// Nil when the volume gives the folder no stable ID.
+    static func stableFolderID(_ folder: URL) throws -> FolderResourceID? {
+        try stableID(folder).map { FolderResourceID(volumeUUID: $0.volume, fileID: $0.file) }
+    }
+
+    /// Nil when there is no file ID. Note identities keep the nil.
+    static func fileResourceID(_ file: URL) throws -> FileResourceID? {
+        try stableID(file).map { FileResourceID(volumeUUID: $0.volume, fileID: $0.file) }
+    }
+
+    private static func fileResourceID(_ values: URLResourceValues) -> FileResourceID? {
+        stableID(values).map { FileResourceID(volumeUUID: $0.volume, fileID: $0.file) }
     }
 
     /// Volume UUID plus file ID. Both stay the same when the volume is ejected and mounted again,
     /// unlike volumeIdentifier and fileResourceIdentifier, which change on every mount.
     /// Nil when the file system gives no volume UUID or file ID (for example, some FAT and network volumes).
-    private static func stableID(_ url: URL) throws -> String? {
-        stableID(try url.resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey]))
-    }
-
-    private static func stableID(_ values: URLResourceValues) -> String? {
-        guard let volume = values.volumeUUIDString, let file = values.fileIdentifier else { return nil }
-        return "vol:\(volume):\(file)"
-    }
-
-    /// Nil when there is no file ID. Note identities keep the nil. Folder keys can fall back to the path.
-    static func fileResourceID(_ url: URL) throws -> String? {
+    private static func stableID(_ url: URL) throws -> (volume: String, file: UInt64)? {
         var fresh = url
         fresh.removeAllCachedResourceValues()
-        return try stableID(fresh)
+        return stableID(try fresh.resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey]))
+    }
+
+    private static func stableID(_ values: URLResourceValues) -> (volume: String, file: UInt64)? {
+        guard let volume = values.volumeUUIDString, let file = values.fileIdentifier else { return nil }
+        return (volume, file)
     }
 
     /// Cheap check that a file is unchanged. ctime catches a same-size rewrite that restores
@@ -121,7 +129,7 @@ enum StorageFiles {
         /// False for a symlink, which can otherwise have the stamp of the file that it replaced.
         var isRegularFile = true
         /// The identity that `fileResourceID` returns, read together with the other fields.
-        var fileID: String? = nil
+        var fileID: FileResourceID? = nil
 
         /// Eviction keeps the file ID, size, and content date, and changes only ctime and
         /// the dataless flag. A match means the evicted file holds the cached bytes.
@@ -160,14 +168,14 @@ enum StorageFiles {
               let modified = values.contentModificationDate, let changed = values.attributeModificationDate else { return nil }
         return Stamp(resource: String(describing: resource), size: size, modified: modified, changed: changed,
                      created: values.creationDate, dataless: isDataless(url),
-                     isRegularFile: values.isRegularFile == true && values.isSymbolicLink != true, fileID: stableID(values))
+                     isRegularFile: values.isRegularFile == true && values.isSymbolicLink != true, fileID: fileResourceID(values))
     }
 
     static func supported(_ url: URL) throws -> Bool { try noteFile(url) != nil }
 
     struct NoteFile {
         /// The same value as `fileResourceID`.
-        let resource: String?
+        let resource: FileResourceID?
     }
 
     /// Nil when the item is not a supported note file. One metadata read gives the type and the identity.
@@ -177,7 +185,7 @@ enum StorageFiles {
         let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey,
                                                                                 .volumeUUIDStringKey, .fileIdentifierKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true, !isAppleDouble(url) else { return nil }
-        return NoteFile(resource: stableID(values))
+        return NoteFile(resource: fileResourceID(values))
     }
 
     /// The metadata file `._name` that macOS writes next to `name` on FAT and ExFAT. The magic number must

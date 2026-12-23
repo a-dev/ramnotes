@@ -37,11 +37,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private(set) var folder: FolderSelection? { didSet { defaultFolderCheckStale = true } }
     /// The default folder's missing state changes only with folder events, reconcile, or folder changes, not with each list refresh.
     private var defaultFolderCheckStale = true
-    private var folderID: String?
+    private var folderID: FolderResourceID?
     let folderState = FolderState()
     private var notes: [NoteID: NoteSnapshot] { folderState.notes }
     private var terminating = false
-    private var switchingFolder: Bool { lifecycle.state == .switching }
+    private var switchingFolder: Bool { lifecycle.state == .running(.switching) }
     private var readyToQuit = false
     private(set) var metadataDelivery: MetadataPersistence?
     private var loadingToken = UUID()
@@ -517,7 +517,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             canAddNotes: NSApp.modalWindow == nil && !recoveryBlocked && store != nil && folder != nil,
             canTrash: canTrashActiveNote,
             selectedListNotes: listIsKey ? discovery.selectedNotes.count : 0,
-            activeNoteTone: activeNote.map { .some($0.editor.backgroundTone) } ?? .none,
+            activeNote: activeNote.map { .init(tone: $0.editor.backgroundTone) },
             noteWindowCount: windows?.windows.count ?? 0)
     }
     private var canTrashActiveNote: Bool {

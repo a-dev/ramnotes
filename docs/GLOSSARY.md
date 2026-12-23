@@ -24,6 +24,10 @@ Use these terms consistently in code, UI, and documentation.
 | Collection read snapshot | `CollectionReadSnapshot`: note facts, retained edits, and recovery results from one store read. The coordinator adopts it as one unit. |
 | Window state | Frame, open state, tint, font size, and position of one note window, stored by NoteID in `collection-metadata.json`. It never decides whether a note exists. |
 | Recovery promotion | A recorded operation that creates a recovery note and prevents duplicate creation after restart. |
+| Promotion | `RecoveryRecord.Promotion`: the saved progress of a recovery promotion in a journal. It holds the reserved file, its folder access and identity, the created file's ID if the volume has one, and the recovery note. |
+| File ID | `FileResourceID`: the volume UUID and the file ID of a note file. It survives a rename and a remount. An atomic replacement changes it. Some volumes give none. |
+| Folder ID | `FolderResourceID`: the same ID for a folder, or a key made from its path if the volume gives none. |
+| File evidence | `FileEvidence`: the recorded file ID, or the recorded fact that the file had none. An absent value means that nothing was recorded. |
 | Relink | Explicitly bind a tracked note to a verified file. Matching text alone does not establish identity. |
 | Location operation | A move or rename with persisted stages for reconciling filesystem and catalog changes. |
 

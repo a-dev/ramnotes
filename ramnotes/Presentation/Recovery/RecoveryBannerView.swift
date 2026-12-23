@@ -1,15 +1,8 @@
 import AppKit
 
-/// A recovery banner action. The raw value is the stable internal key that tests and focus
-/// restoration use. Only the localized title is shown to the user.
-enum RecoveryBannerAction: String, CaseIterable {
-    case export = "Export"
-    case restoreAccess = "Restore File Access…"
-    case locate = "Locate File…"
-    case saveCopy = "Save a Copy…"
-    case openOriginal = "Open Original"
-    case openRecovery = "Open Recovery"
-    case closeWithoutSaving = "Close Without Saving…"
+/// A recovery banner action. Its case is the key of its button; only the localized title is shown.
+enum RecoveryBannerAction: CaseIterable {
+    case export, restoreAccess, locate, saveCopy, openOriginal, openRecovery, closeWithoutSaving
 
     var title: String {
         switch self {
@@ -35,8 +28,7 @@ final class RecoveryBannerView: NSStackView {
     private let divider = NSBox()
     private let actions = RecoveryActionsView()
     private let dismissButton = NSButton(title: String(localized: "Dismiss", comment: "Button that hides the recovery warning in a note window"), target: nil, action: nil)
-    /// Buttons by stable action key.
-    private(set) var actionButtons: [String: NSButton] = [:]
+    private(set) var actionButtons: [RecoveryBannerAction: NSButton] = [:]
     var actionRequested: ((RecoveryBannerAction) -> Void)?
     var dismissRequested: (() -> Void)?
 
@@ -69,9 +61,9 @@ final class RecoveryBannerView: NSStackView {
             button.setAccessibilityLabel(action.title)
             button.isHidden = action != .export
             actions.addSubview(button)
-            actionButtons[action.rawValue] = button
+            actionButtons[action] = button
         }
-        if let discard = actionButtons[RecoveryBannerAction.closeWithoutSaving.rawValue] {
+        if let discard = actionButtons[.closeWithoutSaving] {
             // Destructive: red, and kept apart on the trailing side.
             discard.hasDestructiveAction = true
             actions.trailing = discard
@@ -99,7 +91,7 @@ final class RecoveryBannerView: NSStackView {
         }
     }
     func setAction(_ action: RecoveryBannerAction, visible: Bool) {
-        actionButtons[action.rawValue]?.isHidden = !visible
+        actionButtons[action]?.isHidden = !visible
         actions.actionsChanged()
     }
     func applyErrorColor(_ color: NSColor) {

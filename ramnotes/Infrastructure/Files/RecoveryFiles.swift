@@ -1,23 +1,24 @@
+import ramnotesDomain
 import Foundation
 import Darwin
 
 /// Exclusive recovery-file creation and verification, separate from the journal /
 /// catalog checkpoints sequenced by the serialized recovery workflow.
 enum RecoveryFiles {
-    static func createOrVerify(_ record: RecoveryRecord) throws -> String? {
-        guard let promoted = record.promotionURL else { throw NoteOperationError.unavailable }
+    static func createOrVerify(_ record: RecoveryRecord) throws -> FileResourceID? {
+        guard let promotion = record.promotion else { throw NoteOperationError.unavailable }
         let data = Data(record.text.utf8)
         try StorageFiles.requireNoteSize(data)
         var occupied = false
-        if record.promotionResource == nil {
-            do { try StorageFiles.create(data, at: promoted) }
+        if promotion.createdResource == nil {
+            do { try StorageFiles.create(data, at: promotion.url) }
             catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST) { occupied = true }
         }
         // Check the bytes and take the identity under one claim, so both describe the same file.
-        return try StorageFiles.coordinateReading(promoted) { claimed in
+        return try StorageFiles.coordinateReading(promotion.url) { claimed in
             let resource = try StorageFiles.fileResourceID(claimed)
             // Once creation is checkpointed, matching bytes cannot substitute for identity.
-            if let recorded = record.promotionResource, resource != recorded { throw NoteOperationError.conflict }
+            if let recorded = promotion.createdResource, resource != recorded { throw NoteOperationError.conflict }
             let found: Data?
             do { found = try StorageFiles.readNote(claimed) }
             catch NoteOperationError.fileTooLarge { found = nil }

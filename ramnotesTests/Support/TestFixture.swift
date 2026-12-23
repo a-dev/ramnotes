@@ -1,3 +1,4 @@
+import ramnotesDomain
 import Foundation
 import XCTest
 @testable import ramnotes
@@ -103,4 +104,29 @@ func nextEvent<I: AsyncIteratorProtocol & SendableMetatype>(
         XCTFail("Stream ended before a matching event arrived", file: file, line: line)
         throw TestWaitError.streamEnded
     }
+}
+
+/// Sorted-key text of a JSON document. Unlike `NSDictionary` equality, it keeps `true` apart from `1`,
+/// and a `null` value apart from an absent key.
+func canonicalJSON(_ data: Data) throws -> String {
+    let object = try JSONSerialization.jsonObject(with: data)
+    return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+}
+
+/// The string a value is saved as, or nil. A test that reads through this stays valid if a type wraps the string.
+func savedString<Value: Encodable>(_ value: Value?) throws -> String? {
+    guard let value else { return nil }
+    let array = try JSONSerialization.jsonObject(with: JSONEncoder().encode([value])) as? [Any]
+    return try XCTUnwrap(array?.first as? String)
+}
+
+/// Short literals for tests. App code has no such shortcut, so a saved text cannot pass for an ID by accident.
+extension FileResourceID: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self.init(rawValue: value) }
+}
+extension FolderResourceID: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self.init(rawValue: value) }
+}
+extension FileEvidence: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self = .known(FileResourceID(rawValue: value)) }
 }

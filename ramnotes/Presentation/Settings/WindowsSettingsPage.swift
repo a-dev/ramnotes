@@ -48,8 +48,8 @@ final class WindowsSettingsPage {
         autoHideDelay.selectItem(withTag: settings.autoHideDelay.rawValue)
         top.state = settings.alwaysOnTop ? .on : .off
         bringForward.state = settings.bringNotesForwardWhenInactive ? .on : .off
-        recorder.chord = ShortcutChord(storedValue: settings.shortcut) ?? .default
-        listGlobalRecorder.chord = ShortcutChord(storedValue: settings.listGlobalShortcut) ?? .toggleWithList
+        recorder.chord = settings.globalChord
+        listGlobalRecorder.chord = settings.listGlobalChord
         gesture.state = settings.menuBarGestureEnabled ? .on : .off
         horizontalGesture.state = settings.menuBarHorizontalGestureEnabled ? .on : .off
         horizontalGesture.isEnabled = settings.menuBarGestureEnabled

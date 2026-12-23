@@ -23,13 +23,13 @@ enum FileObservation: Equatable, Sendable {
 struct NoteSnapshot: Equatable, Sendable {
     let id: NoteID
     let collectionToken: CollectionToken
-    let fileURL: URL
-    let fileRevision: FileRevision?
-    let text: String
-    let availability: NoteAvailability
+    var fileURL: URL
+    var fileRevision: FileRevision?
+    var text: String
+    var availability: NoteAvailability
     var fileObservation: FileObservation? = nil
     var accessFailure: NoteAccessFailure? = nil
-    var editRevision = EditRevision(rawValue: 0)
+    var editRevision = EditRevision.zero
     var locationRevision = LocationRevision()
     /// The current backing file's creation date. Nil when it couldn't be read.
     var createdAt: Date? = nil
@@ -52,6 +52,13 @@ struct EditSnapshot: Sendable {
     /// This text continues `note`: same binding, and later than what the store saved or moved to recovery.
     func continues(_ note: NoteSnapshot) -> Bool {
         locationRevision == note.locationRevision && revision > note.editRevision
+    }
+
+    /// The same edit for a later verified location of its note.
+    func rebound(to location: LocationRevision) -> EditSnapshot {
+        var copy = self
+        copy.locationRevision = location
+        return copy
     }
 }
 
@@ -152,11 +159,9 @@ struct DefaultFolderResultBatch: Equatable, Sendable {
 }
 
 struct NoteMoveResult: Sendable {
-    enum Outcome: Sendable { case unchanged, moved, failed(NoteOperationError), interrupted(UUID) }
-    let noteID: NoteID
+    enum Outcome: Sendable { case unchanged, moved, failed(NoteOperationError), interrupted(operation: UUID, error: NoteOperationError) }
     let location: NoteLocation
     let outcome: Outcome
-    var error: NoteOperationError? = nil
 }
 
 struct PreparedFormatConversion: Sendable {
@@ -167,7 +172,7 @@ struct PreparedFormatConversion: Sendable {
     }
     let format: NoteFileExtension
     let folder: URL
-    let folderResource: String
+    let folderResource: FolderResourceID
     let defaultDecision: UUID
     let collectionToken: CollectionToken
     let candidates: [Candidate]
