@@ -1,4 +1,4 @@
-# Mac App Store listing texts: RAMnotes 1.0.0 (en-US)
+# Mac App Store listing texts: RAMnotes 1.3.0 (en-US)
 
 ## Name (30 characters)
 
@@ -14,7 +14,7 @@ Sticky notes that open with one shortcut or a scroll on the menu bar. Each note 
 
 ## Keywords (100 characters)
 
-plain,text,md,txt,agent,project,inbox,floating,scratchpad,quick,memo,checklist,todo,hotkey,folder
+plain,text,md,txt,agent,markdown,inbox,floating,scratchpad,quick,memo,checklist,todo,hotkey,folder
 
 ## Description (4000 characters)
 
@@ -23,9 +23,11 @@ RAMnotes is sticky notes for your Mac. One shortcut shows your notes, and the sa
 SHOW AND HIDE
 • Control-Backslash shows or hides your open notes from any app.
 • Or put the pointer on the menu bar and scroll.
-• You can change the shortcut in Settings.
+• Control-Command-Backslash also shows the note list, ready to search.
+• You can change both shortcuts in Settings.
 • Your notes open at the place where you stopped.
-• Show RAMnotes in the Dock, the menu bar, or both.
+• Notes hide after 3 minutes without use. Change the delay or turn this off in Settings.
+• Show or hide the Dock icon and the menu bar icon.
 
 NOTES IN AN AI PROJECT
 Example:
@@ -39,7 +41,7 @@ RAMnotes has no AI functions. It reads and writes .md or .txt files. Markdown pu
 
 NOTES IN ANY FOLDER
 A note can be in any folder on your Mac. Each note can be in a different folder.
-• Set a default folder for new notes.
+• Choose a folder for your notes when you first open RAMnotes. You can change it later.
 • Use "Move To" to put a note in another folder.
 • Add a .md or .txt file from Finder to edit it in place.
 
@@ -52,6 +54,7 @@ NOTE WINDOWS
 • Each note has its own text size. Change it with Command-Plus and Command-Minus.
 • RAMnotes remembers the position of each window and your place in each note.
 • RAMnotes saves your changes automatically.
+• When you paste formatted text, RAMnotes removes the formatting and keeps web and mail links. Command-click a link to open it.
 
 SEARCH
 • Command-F searches in the current note.
@@ -60,6 +63,9 @@ SEARCH
 
 SETTINGS
 • Default notes folder
+• Dock and menu bar icons
+• Format for new notes: Markdown or Text
+• Hide notes after inactivity
 • Font, default text size, and line spacing
 • Light or dark appearance
 • Shortcuts

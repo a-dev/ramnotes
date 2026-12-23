@@ -121,7 +121,7 @@ The translations still need native-speaker review. Update this list before chang
 - pt: barra de menus
 - de: Menüleiste
 - fr: barre des menus
-- ar: شريط القائمة
+- ar: شريط القوائم
 - ja: メニューバー
 - zh-Hans: 菜单栏
 
@@ -414,7 +414,7 @@ The translations still need native-speaker review. Update this list before chang
 ### keyboard shortcut
 
 - en: keyboard shortcut
-- es: función rápida
+- es: atajo de teclado
 - pt: atalho
 - de: Tastaturkurzbefehl
 - fr: raccourci
@@ -664,7 +664,7 @@ The translations still need native-speaker review. Update this list before chang
 - fr: Enregistrer une copie…
 - ar: حفظ نسخة…
 - ja: コピーを保存…
-- zh-Hans: 存储副本…
+- zh-Hans: 保存副本…
 
 ### Add Existing Files…
 
@@ -691,7 +691,7 @@ The translations still need native-speaker review. Update this list before chang
 ### global shortcut
 
 - en: global shortcut
-- es: función rápida global
+- es: atajo global
 - pt: atalho global
 - de: globaler Kurzbefehl
 - fr: raccourci global
@@ -706,6 +706,6 @@ The translations still need native-speaker review. Update this list before chang
 - pt: gesto de rolagem na barra de menus
 - de: Scrollgeste in der Menüleiste
 - fr: geste de défilement dans la barre des menus
-- ar: إيماءة التمرير في شريط القائمة
+- ar: إيماءة التمرير في شريط القوائم
 - ja: メニューバーのスクロールジェスチャ
 - zh-Hans: 菜单栏滚动手势
