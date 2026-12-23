@@ -99,9 +99,9 @@ final class LocationTests: XCTestCase {
         let results = await store.registerFiles([valid, invalid], collectionToken: selection.collectionToken)
 
         XCTAssertEqual(results.map(\.url), [valid, invalid])
-        guard case let .success(registered) = results[0].outcome else { return XCTFail("Valid file was not registered") }
+        guard case let .added(registered) = results[0].outcome else { return XCTFail("Valid file was not registered") }
         XCTAssertEqual(registered.fileURL, valid)
-        guard case .failure = results[1].outcome else { return XCTFail("Invalid UTF-8 file was accepted") }
+        guard case .failed = results[1].outcome else { return XCTFail("Invalid UTF-8 file was accepted") }
         let records = await store.records
         XCTAssertEqual(records.values.map(\.id), [registered.id])
         XCTAssertEqual(try Data(contentsOf: invalid), Data([0xff, 0xfe]))
@@ -349,7 +349,7 @@ final class LocationTests: XCTestCase {
         let (store, note, directory) = try await setup(fixture, fault: { if $0 == .movePrepared { throw NoteOperationError.cancelled } })
         let target = directory.appendingPathComponent("copy.txt")
         let result = await move(store, note, to: target)
-        guard case let .interrupted(id) = result.outcome else { throw NoteOperationError.unavailable }
+        guard case let .interrupted(id, _) = result.outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         catalog.operations[id]?.crossVolume = true
@@ -744,7 +744,7 @@ final class LocationTests: XCTestCase {
             let fixture = try TestFixture()
             let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveCatalog { throw NoteOperationError.cancelled } })
             let target = directory.appendingPathComponent("target.txt")
-            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
             let catalogURL = fixture.root.appendingPathComponent("collection.json")
             var catalog = try CatalogPersistence.load(at: catalogURL)
             XCTAssertEqual(catalog.operations[id]?.stage, .sourceRemoved)
@@ -777,7 +777,7 @@ final class LocationTests: XCTestCase {
         let selection = try await store.openSelectedFolder()
         let target = selection.url.appendingPathComponent("moved.txt")
         let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
-        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
+        guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         catalog.operations[id]?.crossVolume = true
@@ -871,7 +871,7 @@ final class LocationTests: XCTestCase {
         let fixture = try TestFixture()
         let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveAfterFilesystem { throw NoteOperationError.cancelled } })
         let target = directory.appendingPathComponent("moved.txt")
-        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         let saved = try XCTUnwrap(catalog.operations[id])
@@ -901,7 +901,7 @@ final class LocationTests: XCTestCase {
         let selection = try await store.openSelectedFolder()
         let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
         let target = try directory(folder, in: fixture).appendingPathComponent("target.txt")
-        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
+        guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         let other = NoteLocationRecord(id: NoteID(), resource: try resource(target), path: target.path,
@@ -1031,7 +1031,7 @@ final class LocationTests: XCTestCase {
         let opened = try await first.openSelectedFolder()
         let note = try await first.registerFile(custom, collectionToken: opened.collectionToken)
         let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
-        guard case let .interrupted(id) = await move(first, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = await move(first, note, to: target).outcome else { return XCTFail("Expected interruption") }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
         let saved = try XCTUnwrap(catalog.operations[id])
@@ -1087,7 +1087,7 @@ final class LocationTests: XCTestCase {
         let crashed = try NoteStore(support: fixture.root, fault: { if $0 == .moveFilesystem { throw NoteOperationError.cancelled } }, folderAccessHooks: fileHooks)
         let opened = try await crashed.openSelectedFolder()
         let note = try await crashed.registerFile(custom, collectionToken: opened.collectionToken)
-        guard case let .interrupted(id) = await move(crashed, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        guard case let .interrupted(id, _) = await move(crashed, note, to: target).outcome else { return XCTFail("Expected interruption") }
 
         let granted = Mutex(false), scopes = Mutex([String: Int]())
         fileHooks.start = { url in
@@ -1126,7 +1126,7 @@ final class LocationTests: XCTestCase {
             let selection = try await store.openSelectedFolder()
             let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
             let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
-            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
             try FileManager.default.removeItem(at: removesFolder ? target.deletingLastPathComponent() : target)
             guard case .failed = try await store.retryLocationOperation(id).outcome else { return XCTFail("The note stayed locked") }
             let unfinished = await store.unfinishedLocationOperations()
@@ -1353,7 +1353,7 @@ final class LocationTests: XCTestCase {
                                       folderAccessHooks: fileHooks)
             let selection = try await store.openSelectedFolder()
             let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
-            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
             let catalogURL = fixture.root.appendingPathComponent("collection.json")
             var catalog = try CatalogPersistence.load(at: catalogURL)
             var operation = try XCTUnwrap(catalog.operations[id])
@@ -3421,8 +3421,9 @@ final class LocationBindingTests: XCTestCase {
         try bytes.write(to: companion)
         try Data("a real note".utf8).write(to: note)
         let results = await store.registerFiles([companion, note], collectionToken: selection.collectionToken)
-        guard case .failure = results[0].outcome else { return XCTFail("The metadata file was registered") }
-        XCTAssertEqual(try results[1].outcome.get().text, "a real note")
+        guard case .failed = results[0].outcome else { return XCTFail("The metadata file was registered") }
+        guard case let .added(added) = results[1].outcome else { return XCTFail("The note was not registered") }
+        XCTAssertEqual(added.text, "a real note")
         XCTAssertEqual(try Data(contentsOf: companion), bytes)
     }
 

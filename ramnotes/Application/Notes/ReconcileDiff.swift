@@ -4,12 +4,15 @@ import Foundation
 /// Compute record changes and effects for `NoteStore.apply`.
 /// The caller checks for missing files before computing the changes.
 struct ReconcileDiff {
-    /// Where a retained edit is promoted to a recovery note.
-    enum Promotion {
+    /// What a retained edit needs after the scan.
+    enum Action: Equatable {
+        case none
+        /// The disk revision changed but the edit's base did not: rewrite the journal, then publish the disk record.
+        case refreshJournal
         /// The file is gone from disk: restore the old record, then promote with `missing: true`.
-        case missing(URL)
+        case promoteMissing(URL)
         /// The file changed under the edit: promote against the scanned file.
-        case changed(URL)
+        case promoteChanged(URL)
     }
 
     /// A note with a pending edit, seen again by the scan.
@@ -20,9 +23,7 @@ struct ReconcileDiff {
         let disk: NoteSnapshot?
         /// The edit pointed at the note's verified new location. The relocation is published.
         let rebound: EditSnapshot?
-        let promotion: Promotion?
-        /// The disk revision changed but the edit's base did not: rewrite the journal, then publish the disk record.
-        let refreshJournal: Bool
+        let action: Action
     }
 
     enum Effect {
@@ -94,15 +95,16 @@ struct ReconcileDiff {
                 let lastWritten = session.lastWritten[id]?.fingerprint
                 let changed = disk == nil || (disk?.fileRevision?.fingerprint != edit.baseRevision?.fingerprint &&
                     (lastWritten == nil || disk?.fileRevision?.fingerprint != lastWritten))
-                var promotion: Promotion?
+                var action = Action.none
                 if changed {
-                    if disk == nil, missingFiles.contains(id) { promotion = .missing(old.fileURL) }
-                    else if let disk, disk.availability == .available { promotion = .changed(disk.fileURL) }
+                    if disk == nil, missingFiles.contains(id) { action = .promoteMissing(old.fileURL) }
+                    else if let disk, disk.availability == .available { action = .promoteChanged(disk.fileURL) }
+                } else if let disk, disk.fileRevision != old.fileRevision,
+                          rebound != nil || session.journalRecords[id] != nil {
+                    action = .refreshJournal
                 }
-                let hasJournal = rebound != nil || session.journalRecords[id] != nil
-                let refresh = !changed && disk != nil && disk?.fileRevision != old.fileRevision && hasJournal
                 effects.append(.reconcileEdit(EditReconcile(id: id, edit: edit, old: old, disk: disk,
-                    rebound: rebound, promotion: promotion, refreshJournal: refresh)))
+                    rebound: rebound, action: action)))
             } else if let disk {
                 if disk.fileURL != old.fileURL || disk.fileRevision != old.fileRevision || disk.availability != old.availability {
                     effects.append(.changed(disk))

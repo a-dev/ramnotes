@@ -333,20 +333,20 @@ extension NoteStore {
             relocation.fileObservation = nil
             emit(.changed(relocation))
         }
-        switch plan.promotion {
-        case .missing(let url):
+        switch plan.action {
+        case .promoteMissing(let url):
             records[id] = plan.old
             _ = promote(plan.edit, original: url, missing: true)
-        case .changed(let url):
+        case .promoteChanged(let url):
             _ = promote(plan.edit, original: url, missing: false)
-        case nil:
+        case .none, .refreshJournal:
             break
         }
         if pending[id] == nil, var disk = plan.disk {
             disk.editRevision = session.completions[id]?.revision ?? disk.editRevision
             records[id] = disk
             emit(.changed(disk))
-        } else if plan.refreshJournal, let disk = plan.disk, let journal = session.journalRecords[id] {
+        } else if plan.action == .refreshJournal, let disk = plan.disk, let journal = session.journalRecords[id] {
             do {
                 try persistJournal(journal)
                 records[id] = disk

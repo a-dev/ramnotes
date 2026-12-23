@@ -5,22 +5,17 @@ import Foundation
 /// Only the current token can publish results.
 @MainActor
 final class LifecycleController {
+    /// A transaction owns the store and the editors until it ends.
+    enum Transaction: Equatable { case retrying, switching, converting, quitting }
     enum State: Equatable {
-        case idle, loading, ready, retrying, switching, converting, quitting, failed
-
-        /// A transaction owns the store and the editors until it ends.
-        var isTransaction: Bool {
-            switch self {
-            case .retrying, .switching, .converting, .quitting: true
-            case .idle, .loading, .ready, .failed: false
-            }
-        }
+        case idle, loading, ready, failed
+        case running(Transaction)
     }
     /// An unfinished load has no notes to show, and Quit must not open windows.
     var canPresentList: Bool {
         switch state {
-        case .ready, .failed, .retrying, .switching, .converting: true
-        case .idle, .loading, .quitting: false
+        case .ready, .failed, .running(.retrying), .running(.switching), .running(.converting): true
+        case .idle, .loading, .running(.quitting): false
         }
     }
     private var observed: (any NoteNotifications)?
@@ -35,7 +30,10 @@ final class LifecycleController {
     private var quitRequested = false
     private var transactionWaiters: [CheckedContinuation<Void, Never>] = []
     var reveal: () -> Void = {}
-    var busy: Bool { operation != nil || state.isTransaction }
+    var busy: Bool {
+        if case .running = state { return true }
+        return operation != nil
+    }
 
     /// Events published before the current subscription, and events received since.
     private var publishedBeforeObservation = 0
@@ -116,7 +114,7 @@ final class LifecycleController {
         await task.value
     }
 
-    func isCurrent(_ candidate: UUID) -> Bool { token == candidate && state != .quitting }
+    func isCurrent(_ candidate: UUID) -> Bool { token == candidate && state != .running(.quitting) }
 
     /// Another operation can start before this resumes, so check again.
     private func waitUntilIdle() async {
@@ -130,7 +128,7 @@ final class LifecycleController {
     /// change before it takes its lock, so no store is replaced during the quit flush.
     /// `prepare` runs before the editors lock. On failure, releases only this operation's lock.
     @discardableResult
-    func transact<T>(_ next: State, editors: @escaping () -> (any LifecycleEditors)?,
+    func transact<T>(_ next: Transaction, editors: @escaping () -> (any LifecycleEditors)?,
                   prepare: () async throws -> Void = {},
                   captureGeometry: @escaping () -> Void = {},
                   flushMetadata: @escaping () async throws -> Void,
@@ -148,7 +146,7 @@ final class LifecycleController {
             for waiter in waiters { waiter.resume() }
         }
         let previous = state
-        state = next
+        state = .running(next)
         let current = UUID()
         token = current
         var locked: (any LifecycleEditors)?
@@ -158,10 +156,12 @@ final class LifecycleController {
             try await prepare()
             locked = editors()
             lock = locked?.beginEditingLock()
+            switch next {
+            case .switching, .converting: try await locked?.flushForDefaultFolderChange()
+            case .quitting: try await locked?.flushForQuit()
+            case .retrying: break
+            }
             if next != .retrying {
-                if next == .switching || next == .converting { try await locked?.flushForDefaultFolderChange() }
-                else if next == .quitting { try await locked?.flushForQuit() }
-                else { try await locked?.flush() }
                 // Positions must describe the saved file, so apply the flush's events first.
                 await awaitPublishedEvents()
                 captureGeometry()

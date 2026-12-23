@@ -18693,53 +18693,6 @@
         }
       }
     },
-    "The move needs retry or review." : {
-      "comment" : "Reason shown for a note whose default-folder move was interrupted and must be retried",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عملية النقل تحتاج إلى إعادة المحاولة أو المراجعة."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Das Bewegen muss wiederholt oder geprüft werden."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hay que reintentar o revisar el traslado."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le déplacement est à relancer ou à vérifier."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移動を再試行するか、内容を確認してください。"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A transferência precisa ser repetida ou revisada."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "移动操作需要重试或检查。"
-          }
-        }
-      }
-    },
     "The move was interrupted. Choose Move To… again to retry." : {
       "comment" : "Error after an interrupted move",
       "localizations" : {

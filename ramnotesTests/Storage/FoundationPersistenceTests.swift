@@ -163,7 +163,7 @@ final class FoundationPersistenceTests: XCTestCase {
         }
     }
 
-    func testInvalidShortcutStringsFallBackAndSurviveASave() async throws {
+    @MainActor func testInvalidShortcutStringsFallBackAndSurviveASave() async throws {
         let fixture = try TestFixture()
         let file = fixture.root.appendingPathComponent("settings.json")
         // "37:0" has the stored shape but no modifier. "command+option+l" is not a stored form.

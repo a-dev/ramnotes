@@ -112,7 +112,7 @@ extension NoteStore {
                     entries.append(.init(name: candidate.name, outcome: alreadyNamed ? .converted : .conflict))
                 case .failed(.destinationOccupied): entries.append(.init(name: candidate.name, outcome: .conflict))
                 case let .failed(error): entries.append(.init(name: candidate.name, outcome: .failed(error)))
-                case .interrupted: entries.append(.init(name: candidate.name, outcome: .failed(moved.error ?? .locationOperationPending)))
+                case let .interrupted(_, error): entries.append(.init(name: candidate.name, outcome: .failed(error)))
                 }
             } catch {
                 let failure = NoteFailureMapping.operationError(error)
@@ -162,7 +162,7 @@ extension NoteStore {
             try verifyLocationSource(source, revision: note.fileRevision)
             let sameResource = LocationFiles.isSameFile(origin, target)
             if sameResource && origin.lastPathComponent == target.lastPathComponent && Self.sameDirectory(origin.deletingLastPathComponent(), parentURL) {
-                return NoteMoveResult(noteID: id, location: source.applicationLocation, outcome: .unchanged)
+                return NoteMoveResult(location: source.applicationLocation, outcome: .unchanged)
             }
             if StorageFiles.exists(target), !sameResource { throw NoteOperationError.destinationOccupied }
             // The same file under another folder entry is a hard link, not a rename.
@@ -188,7 +188,7 @@ extension NoteStore {
             try Task.checkCancellation()
             filesystemWorkStarted = true
             try performLocationOperation(&operation, parent: parent)
-            return NoteMoveResult(noteID: id, location: (identities.identity(id)!).applicationLocation, outcome: .moved)
+            return NoteMoveResult(location: (identities.identity(id)!).applicationLocation, outcome: .moved)
         } catch {
             let failure: NoteOperationError = error is CancellationError ? .cancelled : NoteFailureMapping.operationError(error)
             Log.move.error("move failed note=\(id.rawValue, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
@@ -198,7 +198,7 @@ extension NoteStore {
                    (try? verifyLocationSource(intent.source, revision: intent.expectedFileRevision)) != nil {
                     if (try? intent.transition { try $0.abandonPrepared() }) != nil,
                        (try? persistLocationOperation(intent)) != nil {
-                        return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(.cancelled))
+                        return NoteMoveResult(location: intent.source.applicationLocation, outcome: .failed(.cancelled))
                     }
                 }
                 // The name is taken, or the volume refused it. Nothing was created or moved.
@@ -207,13 +207,13 @@ extension NoteStore {
                    (try? verifyLocationSource(intent.source, revision: intent.expectedFileRevision)) != nil {
                     if (try? intent.transition { try $0.abandonPrepared() }) != nil,
                        (try? persistLocationOperation(intent)) != nil {
-                        return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(failure))
+                        return NoteMoveResult(location: intent.source.applicationLocation, outcome: .failed(failure))
                     }
                 }
                 // The source may have moved already. Report an interruption, not an untouched source.
-                return NoteMoveResult(noteID: id, location: (identities.identity(id) ?? fallback).applicationLocation, outcome: .interrupted(intent.id), error: failure)
+                return NoteMoveResult(location: (identities.identity(id) ?? fallback).applicationLocation, outcome: .interrupted(operation: intent.id, error: failure))
             }
-            return NoteMoveResult(noteID: id, location: fallback.applicationLocation, outcome: .failed(failure))
+            return NoteMoveResult(location: fallback.applicationLocation, outcome: .failed(failure))
         }
     }
 
@@ -449,11 +449,11 @@ extension NoteStore {
         if operation.stage == .complete {
             // A reconcile can finish the move while the user chooses Retry. An abandoned move has no destination.
             guard operation.destinationResource != nil, let current = identities.identity(operation.noteID) else { throw NoteOperationError.unavailable }
-            return NoteMoveResult(noteID: operation.noteID, location: current.applicationLocation, outcome: .moved)
+            return NoteMoveResult(location: current.applicationLocation, outcome: .moved)
         }
         do {
             try resume(&operation, retrying: retrying)
-            return NoteMoveResult(noteID: operation.noteID, location: (identities.identity(operation.noteID)!).applicationLocation, outcome: .moved)
+            return NoteMoveResult(location: (identities.identity(operation.noteID)!).applicationLocation, outcome: .moved)
         } catch {
             Log.move.error("retry failed op=\(operationID.uuidString, privacy: .public) note=\(operation.noteID.rawValue, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
             let failure = NoteFailureMapping.operationError(error)
@@ -462,9 +462,9 @@ extension NoteStore {
             let folder = operation.destination.scope == .file ? destination.deletingLastPathComponent() : destination
             if retrying, failure == .conflict || failure == .destinationOccupied || failure == .invalidFilename || StorageFiles.isFolderMissing(folder),
                releaseSource(operationID) {
-                return NoteMoveResult(noteID: operation.noteID, location: location, outcome: .failed(failure))
+                return NoteMoveResult(location: location, outcome: .failed(failure))
             }
-            return NoteMoveResult(noteID: operation.noteID, location: location, outcome: .interrupted(operationID), error: failure)
+            return NoteMoveResult(location: location, outcome: .interrupted(operation: operationID, error: failure))
         }
     }
 

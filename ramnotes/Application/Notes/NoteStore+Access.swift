@@ -259,9 +259,29 @@ extension NoteLocationRecord {
 
 extension DefaultFolderBatch {
     var applicationResult: DefaultFolderResultBatch {
-        DefaultFolderResultBatch(id: id, state: .init(rawValue: state.rawValue)!, entries: entries.map {
+        DefaultFolderResultBatch(id: id, state: state.applicationState, entries: entries.map {
             .init(sourceID: $0.source.id, sourceURL: URL(fileURLWithPath: $0.source.path),
-                  destination: $0.destination, state: .init(rawValue: $0.state.rawValue)!, message: $0.message)
+                  destination: $0.destination, state: $0.state.applicationState, message: $0.message)
         })
+    }
+}
+
+private extension DefaultFolderBatch.State {
+    var applicationState: DefaultFolderResultBatch.State {
+        switch self {
+        case .running: .running
+        case .paused: .paused
+        case .settled: .settled
+        }
+    }
+}
+
+private extension DefaultFolderBatch.Entry.State {
+    var applicationState: DefaultFolderResultBatch.Entry.State {
+        switch self {
+        case .pending: .pending
+        case .moved: .moved
+        case .failed: .failed
+        }
     }
 }

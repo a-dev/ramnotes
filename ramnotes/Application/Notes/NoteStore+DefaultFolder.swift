@@ -246,7 +246,7 @@ extension NoteStore {
                         // The saved operation proves the move finished. Later saves or moves
                         // may change the file, but never repeat a finished move.
                         let current = identities.identity(entry.source.id) ?? operation.source
-                        result = NoteMoveResult(noteID: current.id, location: current.applicationLocation, outcome: .moved)
+                        result = NoteMoveResult(location: current.applicationLocation, outcome: .moved)
                     } else if operation.stage != .complete {
                         result = try resumeLocationOperation(operation.id, retrying: retryFailures)
                     } else { throw NoteOperationError.conflict }
@@ -286,14 +286,14 @@ extension NoteStore {
                     batch.entries[index].message = nil
                     // A resumed move can have newer journaled edits. If this flush fails,
                     // the note shows a save error. The move does not repeat.
-                    try? flush(result.noteID)
+                    try? flush(result.location.id)
                 case let .failed(error):
                     batch.entries[index].state = .failed
                     batch.entries[index].message = error.localizedDescription
-                case let .interrupted(operationID):
+                case let .interrupted(operationID, error):
                     batch.entries[index].state = .failed
                     batch.entries[index].operationID = operationID
-                    batch.entries[index].message = result.error?.localizedDescription ?? String(localized: "The move needs retry or review.", comment: "Reason shown for a note whose default-folder move was interrupted and must be retried")
+                    batch.entries[index].message = error.localizedDescription
                 }
             } catch {
                 batch.entries[index].state = .failed

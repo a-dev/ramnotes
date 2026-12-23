@@ -30,6 +30,9 @@ struct AppMenuCommands {
 
 /// The values menu validation and shortcut routing read. The app coordinator supplies them.
 struct AppMenuState {
+    struct ActiveNote: Equatable {
+        var tone: NoteBackgroundTone?
+    }
     var commandsAllowed = false
     /// Settings, Quit, and the menu bar icon's commands. They do not act on a note, so only an app-modal dialog stops them.
     var appCommandsAllowed = false
@@ -37,8 +40,8 @@ struct AppMenuState {
     var canTrash = false
     /// Notes selected in the note list while it is the key window, otherwise zero.
     var selectedListNotes = 0
-    /// The key note window's tint: nil when no note window is active, `.some(nil)` for no tint.
-    var activeNoteTone: NoteBackgroundTone?? = nil
+    /// The key note window's note. Nil when no note window is active.
+    var activeNote: ActiveNote? = nil
     var noteWindowCount = 0
 }
 
@@ -220,7 +223,7 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         return true
     }
     private func changeActiveFont(_ step: Int, _ state: AppMenuState) -> Bool {
-        guard state.activeNoteTone != nil else { return false }
+        guard state.activeNote != nil else { return false }
         commands.changeFontSize(step)
         return true
     }
@@ -338,11 +341,11 @@ final class AppMenuController: NSObject, NSMenuItemValidation {
         case #selector(showSettings(_:)), #selector(quit(_:)), #selector(showAbout(_:)), #selector(showHelp(_:)),
              #selector(revealNotes(_:)), #selector(showList(_:)):
             return state.appCommandsAllowed
-        case #selector(changeFont(_:)): return state.activeNoteTone != nil
+        case #selector(changeFont(_:)): return state.activeNote != nil
         case #selector(changeTint(_:)):
             let tone = item.tag == 0 ? nil : NoteBackgroundTone.allCases[item.tag - 1]
-            item.state = state.activeNoteTone == .some(tone) ? .on : .off
-            return state.activeNoteTone != nil
+            item.state = state.activeNote == .init(tone: tone) ? .on : .off
+            return state.activeNote != nil
         case #selector(nextNote(_:)), #selector(previousNote(_:)):
             return state.commandsAllowed && state.noteWindowCount > 1
         case #selector(nextWindow(_:)), #selector(previousWindow(_:)):

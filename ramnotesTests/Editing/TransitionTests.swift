@@ -587,7 +587,7 @@ extension TransitionTests {
         try await switching.value
         try await quit.value
         XCTAssertTrue(quitCommitted)
-        XCTAssertEqual(lifecycle.state, .quitting)
+        XCTAssertEqual(lifecycle.state, .running(.quitting))
     }
 }
 
@@ -713,7 +713,7 @@ extension TransitionTests {
         gate?.resume()
         try await second.value
         try await quit.value
-        XCTAssertEqual(lifecycle.state, .quitting)
+        XCTAssertEqual(lifecycle.state, .running(.quitting))
     }
 
     func testHideDuringConversionCancelsTheQueuedRevealAndTheListStaysAvailable() async throws {
@@ -785,7 +785,7 @@ extension TransitionTests {
         lifecycle.requestReveal()
         XCTAssertEqual(reveals, 1, "A failed Quit must not suppress later reveals.")
         try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }
-        XCTAssertEqual(lifecycle.state, .quitting)
+        XCTAssertEqual(lifecycle.state, .running(.quitting))
         do { try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }; XCTFail("Quit admitted twice") }
         catch is CancellationError { }
     }
@@ -800,7 +800,7 @@ extension TransitionTests {
                 editors: { nil }, captureGeometry: {}, flushMetadata: {}, willCommit: { XCTFail("Failed preparation committed") }, didCommit: { _ in })
         }
         while await !storage.isPreparing { await Task.yield() }
-        XCTAssertEqual(lifecycle.state, .switching)
+        XCTAssertEqual(lifecycle.state, .running(.switching))
         do {
             try await lifecycle.withFlushedEditors(nil) { XCTFail("Conversion admitted during preparation") }
             XCTFail("Conversion admitted during preparation")

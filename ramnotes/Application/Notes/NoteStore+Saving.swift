@@ -526,7 +526,9 @@ private extension NoteOperationError {
             case .permission, .folderAuthorization, .staleBookmark, .fileTooLarge: return false
             case .missingFile, .unavailableVolume, .cloudPlaceholder, .unsupportedEncoding, .unknown: return true
             }
-        default:
+        case .unsupportedEncoding, .inputOutput, .unfinishedMove, .moveInterrupted, .locationChangeInterrupted,
+             .cancelled, .staleCollection, .staleLocation, .destinationOccupied, .invalidFilename,
+             .locationOperationPending, .notOriginalFile, .originalNotMissing:
             return true
         }
     }

@@ -223,7 +223,7 @@ final class RecoveryController {
                 defaultFormat: settings.defaultNewFileFormat,
                 suggestedBaseName: String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension"))
             panel.beginSheetModal(for: window) { response in
-                Task { @MainActor in controller.restoreRecoveryActionFocus(to: "Export") }
+                Task { @MainActor in controller.restoreRecoveryActionFocus(to: .export) }
                 guard response == .OK, let url = panel.url else { return }
                 Task { @MainActor in
                     do {

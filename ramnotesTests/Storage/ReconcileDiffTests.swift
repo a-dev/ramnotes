@@ -100,25 +100,24 @@ final class ReconcileDiffTests: XCTestCase {
 
     func testEditOnChangedFileIsPromoted() {
         guard case .reconcileEdit(let plan)? = diff(previous: [note()], scanned: [note(nil, "2")], pending: [edit()]).effects.first,
-              case .changed(let target)? = plan.promotion else { return XCTFail() }
+              case .promoteChanged(let target) = plan.action else { return XCTFail() }
         XCTAssertEqual(target, url)
         XCTAssertNil(plan.rebound)
     }
 
     func testEditOnMissingFileIsPromotedOnlyWhenMissing() {
         guard case .reconcileEdit(let gone)? = diff(previous: [note()], scanned: [], pending: [edit()], missing: [id]).effects.first,
-              case .missing? = gone.promotion else { return XCTFail() }
+              case .promoteMissing = gone.action else { return XCTFail() }
         guard case .reconcileEdit(let unreadable)? = diff(previous: [note()], scanned: [], pending: [edit()]).effects.first
         else { return XCTFail() }
-        XCTAssertNil(unreadable.promotion)
+        XCTAssertEqual(unreadable.action, ReconcileDiff.Action.none)
     }
 
     func testMovedEditIsReboundWithoutPromotion() {
         guard case .reconcileEdit(let plan)? = diff(previous: [note()], scanned: [note(movedURL)], pending: [edit()]).effects.first
         else { return XCTFail() }
         XCTAssertNotNil(plan.rebound)
-        XCTAssertNil(plan.promotion)
-        XCTAssertFalse(plan.refreshJournal)
+        XCTAssertEqual(plan.action, ReconcileDiff.Action.none)
     }
 
     func testOwnWriteUnderEditRefreshesJournal() {
@@ -127,10 +126,9 @@ final class ReconcileDiffTests: XCTestCase {
         session.journalRecords[id] = nil
         guard case .reconcileEdit(let noJournal)? = diff(previous: [note()], scanned: [note(nil, "2")], pending: [edit()],
                                                          session: session).effects.first else { return XCTFail() }
-        XCTAssertNil(noJournal.promotion)
-        XCTAssertFalse(noJournal.refreshJournal)
+        XCTAssertEqual(noJournal.action, ReconcileDiff.Action.none)
         guard case .reconcileEdit(let moved)? = diff(previous: [note()], scanned: [note(movedURL, "2")], pending: [edit()],
                                                      session: session).effects.first else { return XCTFail() }
-        XCTAssertTrue(moved.refreshJournal)
+        XCTAssertEqual(moved.action, .refreshJournal)
     }
 }

@@ -15,7 +15,7 @@ final class WindowTests: XCTestCase {
         let initialText = "# Literal **Markdown**\n"
         try Data(initialText.utf8).write(to: source)
         let results = await store.registerFiles([source], collectionToken: selection.collectionToken)
-        guard case let .success(note) = try XCTUnwrap(results.first).outcome else {
+        guard case let .added(note) = try XCTUnwrap(results.first).outcome else {
             return XCTFail("The external Markdown file should register")
         }
 
@@ -68,8 +68,8 @@ final class WindowTests: XCTestCase {
         func views<T: NSView>(_ view: NSView, _ type: T.Type) -> [T] { ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views($0, type) } }
         let content = try XCTUnwrap(controller.window?.contentView)
         XCTAssertTrue(views(content, NSPopUpButton.self).filter { $0.pullsDown }.isEmpty, "Recovery actions are buttons, not a menu")
-        let shown = controller.recoveryActionButtons.filter { !$0.value.isHidden }.keys.sorted()
-        XCTAssertEqual(shown, ["Close Without Saving…", "Export", "Save a Copy…"], "A locked file is present: Locate File and Restore File Access do not apply")
+        let shown = Set(controller.recoveryActionButtons.filter { !$0.value.isHidden }.map(\.key))
+        XCTAssertEqual(shown, [.closeWithoutSaving, .export, .saveCopy], "A locked file is present: Locate File and Restore File Access do not apply")
     }
 
     func testFolderStateChangesOnlyThroughApplyAndReplace() {
@@ -1574,7 +1574,7 @@ final class WindowTests: XCTestCase {
         let window = try XCTUnwrap(controller.window)
         let base = AppSettings().fontSize
         // The application menu controller routes the keys, so rebinding a command releases them.
-        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNoteTone: .some(nil)) },
+        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNote: .init(tone: nil)) },
             changeFontSize: { step in
                 if step == 0 { editor.setFontSize(nil) } else { editor.adjustFontSize(by: Double(step)) }
             })

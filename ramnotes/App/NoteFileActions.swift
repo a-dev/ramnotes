@@ -100,8 +100,8 @@ final class NoteFileActions {
                 switch result.outcome {
                 case .moved, .unchanged: break
                 case .failed(let error): throw error
-                case .interrupted:
-                    throw NoteOperationError.locationChangeInterrupted(underlying: result.error?.localizedDescription)
+                case let .interrupted(_, error):
+                    throw NoteOperationError.locationChangeInterrupted(underlying: error.localizedDescription)
                 }
                 self.host?.folderState.replace(with: await store.records)
                 self.host?.refreshList()
@@ -253,15 +253,18 @@ final class NoteFileActions {
             host?.folderState.replace(with: await store.records)
             host?.refreshListNow()
             let added = results.compactMap { result -> NoteID? in
-                guard !result.alreadyRegistered, case let .success(note) = result.outcome else { return nil }
+                guard case let .added(note) = result.outcome else { return nil }
                 return note.id
             }
             discovery.selectRegisteredFiles(ids: added)
             let failures = results.compactMap { result -> String? in
-                if case let .failure(error) = result.outcome { return String(localized: "\(PathIsolation.isolate(result.url.lastPathComponent)): \(error.localizedDescription)", comment: "Line in the Add Existing Files results. First value is a file name, second is the system error") }
+                if case let .failed(error) = result.outcome { return String(localized: "\(PathIsolation.isolate(result.url.lastPathComponent)): \(error.localizedDescription)", comment: "Line in the Add Existing Files results. First value is a file name, second is the system error") }
                 return nil
             }
-            let duplicates = results.filter(\.alreadyRegistered).map { String(localized: "\(PathIsolation.isolate($0.url.lastPathComponent)): Already registered.", comment: "Line in the Add Existing Files results. The value is a file name") }
+            let duplicates = results.compactMap { result -> String? in
+                if case .alreadyRegistered = result.outcome { return String(localized: "\(PathIsolation.isolate(result.url.lastPathComponent)): Already registered.", comment: "Line in the Add Existing Files results. The value is a file name") }
+                return nil
+            }
             if !failures.isEmpty || !duplicates.isEmpty {
                 let alert = NSAlert()
                 alert.messageText = String(localized: "Add Existing Files Results", comment: "Title of the alert that lists files that could not be added")
@@ -332,8 +335,8 @@ final class NoteFileActions {
                         switch result.outcome {
                         case .moved, .unchanged: break
                         case .failed(let error): throw error
-                        case .interrupted:
-                            throw NoteOperationError.moveInterrupted(underlying: result.error?.localizedDescription)
+                        case let .interrupted(_, error):
+                            throw NoteOperationError.moveInterrupted(underlying: error.localizedDescription)
                         }
                         self.host?.folderState.replace(with: await store.records)
                         self.host?.refreshList()

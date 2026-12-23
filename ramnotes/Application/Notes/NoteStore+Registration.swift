@@ -82,9 +82,11 @@ extension NoteStore {
 }
 
 struct NoteRegistrationResult: Sendable {
+    enum Outcome: Sendable {
+        case added(NoteSnapshot), alreadyRegistered(NoteSnapshot), failed(NoteOperationError)
+    }
     let url: URL
-    let outcome: Result<NoteSnapshot, NoteOperationError>
-    var alreadyRegistered = false
+    let outcome: Outcome
 }
 
 extension NoteStore {
@@ -93,9 +95,9 @@ extension NoteStore {
             do {
                 let tracked = Set(identities.mapping.map(\.id))
                 let note = try registerFile(url, collectionToken: token)
-                return NoteRegistrationResult(url: url, outcome: .success(note), alreadyRegistered: tracked.contains(note.id))
+                return NoteRegistrationResult(url: url, outcome: tracked.contains(note.id) ? .alreadyRegistered(note) : .added(note))
             }
-            catch { return NoteRegistrationResult(url: url, outcome: .failure(NoteFailureMapping.operationError(error))) }
+            catch { return NoteRegistrationResult(url: url, outcome: .failed(NoteFailureMapping.operationError(error))) }
         }
     }
 }

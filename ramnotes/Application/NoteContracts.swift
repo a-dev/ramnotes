@@ -159,11 +159,9 @@ struct DefaultFolderResultBatch: Equatable, Sendable {
 }
 
 struct NoteMoveResult: Sendable {
-    enum Outcome: Sendable { case unchanged, moved, failed(NoteOperationError), interrupted(UUID) }
-    let noteID: NoteID
+    enum Outcome: Sendable { case unchanged, moved, failed(NoteOperationError), interrupted(operation: UUID, error: NoteOperationError) }
     let location: NoteLocation
     let outcome: Outcome
-    var error: NoteOperationError? = nil
 }
 
 struct PreparedFormatConversion: Sendable {

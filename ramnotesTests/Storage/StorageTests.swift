@@ -28,7 +28,7 @@ final class StorageTests: XCTestCase {
         let results = await store.registerFiles([markdown, text], collectionToken: selection.collectionToken)
         XCTAssertEqual(results.count, 2)
         for result in results {
-            guard case let .success(note) = result.outcome else {
+            guard case let .added(note) = result.outcome else {
                 return XCTFail("Expected \(result.url.lastPathComponent) to register")
             }
             XCTAssertEqual(note.text, result.url == markdown ? "# Literal **Markdown**\r\n" : "Plain text")
