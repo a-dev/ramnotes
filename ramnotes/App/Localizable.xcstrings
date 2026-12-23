@@ -7586,7 +7586,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arquivo muito grande"
+            "value" : "Arquivo grande demais"
           }
         },
         "zh-Hans" : {
@@ -18887,7 +18887,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الملاحظة أكبر من الحد المسموح به وهو %@."
+            "value" : "يتجاوز حجم الملاحظة الحد المسموح به، وهو %@."
           }
         },
         "de" : {
@@ -18923,7 +18923,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "笔记大小超过了%@的上限。"
+            "value" : "笔记大小超过了 %@ 的上限。"
           }
         }
       }
@@ -20949,49 +20949,96 @@
         }
       }
     },
-    "Text that was never saved to a file will be lost. To keep it, use Export or Save a Copy first." : {
-      "comment" : "Message of the confirmation before preserved text is deleted. Export and Save a Copy must match the translated buttons",
+    "Text that was never saved to a file will be lost. To keep it, use Export first." : {
+      "comment" : "Message of the confirmation before Discard deletes preserved text. Export must match the translated button",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "سيضيع النص الذي لم يُحفظ في أي ملف. للاحتفاظ به، استخدم «تصدير» أو «حفظ نسخة» أولاً."
+            "value" : "سيضيع النص الذي لم يُحفظ في أي ملف. للاحتفاظ به، استخدم «تصدير» أولًا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Text, der nie in einer Datei gesichert wurde, geht verloren. Wenn Sie ihn behalten möchten, wählen Sie zuerst „Exportieren“ oder „Kopie sichern“."
+            "value" : "Text, der nie in einer Datei gesichert wurde, geht verloren. Wenn Sie ihn behalten möchten, wählen Sie zuerst „Exportieren“."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se perderá el texto que nunca se ha guardado en un archivo. Para no perderlo, usa antes «Exportar» o «Guardar una copia»."
+            "value" : "Se perderá el texto que no se haya guardado en ningún archivo. Para no perderlo, usa antes «Exportar»."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le texte jamais enregistré dans un fichier sera perdu. Pour le conserver, utilisez d’abord « Exporter » ou « Enregistrer une copie »."
+            "value" : "Le texte qui n’a jamais été enregistré dans un fichier sera perdu. Pour le conserver, utilisez d’abord « Exporter »."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ファイルに一度も保存されていないテキストは失われます。残したい場合は、先に「書き出す」か「コピーを保存」を使用してください。"
+            "value" : "ファイルに一度も保存されていないテキストは失われます。残したい場合は、先に「書き出す」を使用してください。"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O texto que nunca foi salvo em um arquivo será perdido. Para não perdê-lo, use antes Exportar ou Salvar uma Cópia."
+            "value" : "O texto que nunca foi salvo em um arquivo será perdido. Para não perdê-lo, use antes Exportar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从未存储到文件的文本将会丢失。若要保留，请先使用“导出”或“存储副本”。"
+            "value" : "从未存储到文件的文本将会丢失。若要保留，请先使用“导出”。"
+          }
+        }
+      }
+    },
+    "Text that was never saved to a file will be lost. To keep it, use Save a Copy first." : {
+      "comment" : "Message of the confirmation before Remove from List deletes unsaved text. Save a Copy must match the translated menu item",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيضيع النص الذي لم يُحفظ في أي ملف. للاحتفاظ به، استخدم «حفظ نسخة» أولًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text, der nie in einer Datei gesichert wurde, geht verloren. Wenn Sie ihn behalten möchten, wählen Sie zuerst „Kopie sichern“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se perderá el texto que no se haya guardado en ningún archivo. Para no perderlo, usa antes «Guardar una copia»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le texte qui n’a jamais été enregistré dans un fichier sera perdu. Pour le conserver, utilisez d’abord « Enregistrer une copie »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルに一度も保存されていないテキストは失われます。残したい場合は、先に「コピーを保存」を使用してください。"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O texto que nunca foi salvo em um arquivo será perdido. Para não perdê-lo, use antes Salvar uma Cópia."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从未存储到文件的文本将会丢失。若要保留，请先使用“存储副本”。"
           }
         }
       }
@@ -21208,7 +21255,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Convertir tous les fichiers actuels du dossier par défaut au format Markdown (.md) ?"
+            "value" : "Convertir tous les fichiers actuels du dossier par défaut au format Markdown (.md) ?"
           }
         },
         "ja" : {
@@ -21255,7 +21302,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Convertir tous les fichiers actuels du dossier par défaut au format texte (.txt) ?"
+            "value" : "Convertir tous les fichiers actuels du dossier par défaut au format texte (.txt) ?"
           }
         },
         "ja" : {

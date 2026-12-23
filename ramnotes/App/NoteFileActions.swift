@@ -42,8 +42,10 @@ final class NoteFileActions {
 
     /// Asks before removal deletes text that no file holds.
     var confirmRemoval: () -> Bool = {
-        RecoveryWindowController.discardAlert(confirm: String(localized: "Remove from List", comment: "Note row context menu item that removes an unavailable note from the list without deleting files"))
-            .runModal() == .alertSecondButtonReturn
+        RecoveryWindowController.discardAlert(
+            message: String(localized: "Text that was never saved to a file will be lost. To keep it, use Save a Copy first.", comment: "Message of the confirmation before Remove from List deletes unsaved text. Save a Copy must match the translated menu item"),
+            confirm: String(localized: "Remove from List", comment: "Note row context menu item that removes an unavailable note from the list without deleting files")
+        ).runModal() == .alertSecondButtonReturn
     }
     private func mayRemove(_ notes: [NoteSnapshot], in store: NoteStore) async -> Bool {
         for note in notes where await store.removalDeletesText(note.id) { return confirmRemoval() }

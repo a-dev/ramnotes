@@ -125,11 +125,12 @@ final class RecoveryWindowController: NSWindowController {
     private func updateDiscardButton() { discardButton.isHidden = discard == nil || record.custody == .live }
 
     /// Asks before unsaved text is deleted. Used for one record and for Remove from List.
-    static func discardAlert(confirm: String = String(localized: "Discard", comment: "Destructive button that confirms deleting preserved text")) -> NSAlert {
+    /// `message` names the command that keeps the text, and each caller offers a different one.
+    static func discardAlert(message: String, confirm: String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Discard preserved text?", comment: "Title of the confirmation before preserved text is deleted")
-        alert.informativeText = String(localized: "Text that was never saved to a file will be lost. To keep it, use Export or Save a Copy first.", comment: "Message of the confirmation before preserved text is deleted. Export and Save a Copy must match the translated buttons")
+        alert.informativeText = message
         alert.addButton(withTitle: String(localized: "Cancel", comment: "Button that dismisses a dialog without acting"))
         alert.addButton(withTitle: confirm).hasDestructiveAction = true
         return alert
@@ -139,7 +140,10 @@ final class RecoveryWindowController: NSWindowController {
         guard let window, window.attachedSheet == nil else { return }
         // Ask about the text that the window shows now.
         let shown = record
-        Self.discardAlert().beginSheetModal(for: window) { [weak self] response in
+        Self.discardAlert(
+            message: String(localized: "Text that was never saved to a file will be lost. To keep it, use Export first.", comment: "Message of the confirmation before Discard deletes preserved text. Export must match the translated button"),
+            confirm: String(localized: "Discard", comment: "Destructive button that confirms deleting preserved text")
+        ).beginSheetModal(for: window) { [weak self] response in
             guard response == .alertSecondButtonReturn else { return }
             Task { await self?.discardText(shown) }
         }
