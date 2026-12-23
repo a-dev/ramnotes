@@ -39,7 +39,7 @@ let englishLocaleArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"
         editor.typeText("Reveal focus fixture")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(list.waitForNonExistence(timeout: 5))
-        app.typeKey("\\", modifierFlags: [.control, .command])
+        UITestGlobalShortcut.press("\\", modifierFlags: [.control, .command], in: app)
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         // Let asynchronous file verification and window presentation finish before typing.

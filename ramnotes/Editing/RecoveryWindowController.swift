@@ -169,7 +169,7 @@ final class RecoveryWindowController: NSWindowController {
     }
 
     private func applyTypography(preservingViewport: Bool = true) {
-        let origin = (textView.enclosingScrollView as? NSScrollView)?.contentView.bounds.origin
+        let origin = textView.enclosingScrollView?.contentView.bounds.origin
         let selection = textView.selectedRanges
         var settings = typography
         if let fontSizeOverride {

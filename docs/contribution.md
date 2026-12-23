@@ -84,6 +84,9 @@ A locked session can prevent focus or report `System authentication is running`.
 Check `ioreg -n Root -d1` for `CGSSessionScreenIsLocked` when diagnosing that failure.
 Unlock the desktop before repeating affected scenarios. Keep focus assertions intact.
 
+Quit every other RAMnotes build before a UI run. Another build can take a global shortcut and show personal notes.
+In UI tests, press global shortcuts with `UITestGlobalShortcut.press`. It fails the test before it sends the key if another build is running.
+
 ### Check project structure
 
 ```sh

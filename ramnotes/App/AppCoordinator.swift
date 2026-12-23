@@ -806,6 +806,7 @@ extension AppCoordinator: NoteFileActionsHost {
     func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) { recovery.retainedEdits = edits }
 }
 
+@MainActor
 private struct LoggedDiagnostic {
     let field: NSTextField
     var stringValue: String {

@@ -34,6 +34,12 @@ A conflict preserves the file on disk and places local text in a recovery note. 
 
 Close, Trash, and folder changes require preservation of pending text. Quit also accepts an exact journaled revision if saving fails. The next launch restores that text. Close Without Saving explicitly discards pending text after confirmation. The note list and search then show the text of the file.
 
+### Known limit: background file replacement
+
+Saving a custom-path note, Save a Copy, and exporting over an existing file use Apple's `NSDocument` to replace the file safely. Apple marks the creation of an `NSDocument` as main-thread only, but RAMnotes creates it on the storage actor. The build therefore reports one accepted actor-isolation warning, in `StorageFiles.saveAuthorizedFile`. Each document serves one synchronous save and is never shared.
+
+This is a deliberate choice. A note save checks the file, writes it, and verifies it inside one synchronous file-coordination block. An asynchronous write would have to leave that block, so another app could change the file between the check and the write. A custom replacement for `NSDocument` is too much code for this app. Do not hide the warning. Review this choice if a macOS or Xcode release enforces the main-thread rule.
+
 ## Collection and locations
 
 The collection includes direct `.md` and `.txt` files in the default notes folder and individually registered custom-path notes. Before creating notes, users choose a folder in the macOS folder picker. The picker opens in Documents and lets users create a folder or select an existing one. RAMnotes remembers the notes folder with a security-scoped bookmark. Existing installations using the original container folder move their notes to the selected folder through the normal resumable move workflow. Cancelling the picker returns to setup. Missing folders never trigger a fallback to container storage. Discovery accepts either extension in any letter case and skips packages, subfolders, symlinks, and invalid UTF-8. A note file can have at most 20 MB. RAMnotes lists a larger file as unavailable and does not load it. It also never writes a larger note, recovery note, or copy: the file on disk keeps its text, the unsaved text stays in the recovery journal, and Export still writes it. Custom-path notes are individually registered notes whose files are outside the default notes folder; they do not bring sibling files into the collection.

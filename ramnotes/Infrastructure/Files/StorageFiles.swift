@@ -544,7 +544,6 @@ extension StorageFiles {
         let document = FileSaveDocument(bytes: data, afterStaging: afterStaging)
         document.fileURL = url
         document.fileType = "public.plain-text"
-        defer { document.close() }
         try document.writeSafely(to: url, ofType: "public.plain-text", for: .saveOperation)
     }
 }

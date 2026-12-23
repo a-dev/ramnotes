@@ -713,7 +713,7 @@ final class RecoveryInteractionTests: XCTestCase {
         let prepared = try await makeRecoveryNote()
         let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
         var owner: RecoveryController? = RecoveryController(host: TestRecoveryHost(store: prepared.store))
-        weak var weakOwner = owner
+        weak let weakOwner = owner
         owner?.configureRecovery(controller)
         owner = nil
         XCTAssertNil(weakOwner)
@@ -889,10 +889,10 @@ extension RecoveryInteractionTests {
         let record = RetainedEditSummary(recoveryRecord(prepared))
         let host = TestRecoveryHost(store: prepared.store)
         var owner: RecoveryController? = RecoveryController(host: host)
-        weak var weakOwner = owner
+        weak let weakOwner = owner
         owner?.openRetained(record)
         for _ in 0..<1000 where owner?.recoveryWindows[record.id] == nil { await Task.yield() }
-        weak var window = owner?.recoveryWindows[record.id]
+        weak let window = owner?.recoveryWindows[record.id]
         XCTAssertNotNil(window)
         window?.close()
         owner?.openRetained(record)
@@ -924,7 +924,7 @@ extension RecoveryInteractionTests {
 
         let exporter = SuspendedRecoveryExport()
         var controller: RecoveryWindowController? = RecoveryWindowController(record: record, exporter: exporter)
-        weak var retained = controller
+        weak let retained = controller
         let target = prepared.fixture.root.appendingPathComponent("export.txt")
         controller?.export(to: target)
         await exporter.waitUntilStarted()

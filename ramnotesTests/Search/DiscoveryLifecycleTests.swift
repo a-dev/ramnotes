@@ -173,7 +173,6 @@ final class DiscoveryLifecycleTests: XCTestCase {
         let recovery = try XCTUnwrap(recoveryResults.first?.note)
         XCTAssertTrue(recovery.fileURL.lastPathComponent.hasPrefix("rn-"))
         XCTAssertEqual(recovery.text, dirtyEdit.text)
-        let recoveryFilename = recovery.fileURL.lastPathComponent
 
         try await store.moveToTrash(recovery.id, collectionToken: collectionToken)
         let afterTrash = try await store.discover(in: folder, collectionToken: collectionToken)

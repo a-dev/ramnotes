@@ -47,8 +47,8 @@ final class WindowTests: XCTestCase {
         let note = prepared.notes[0]
         let coordinator = WindowCoordinator(store: prepared.store)
         coordinator.open(note, focus: false)
-        weak var controller = coordinator.windows[note.id]
-        weak var editor = coordinator.windows[note.id]?.editor
+        weak let controller = coordinator.windows[note.id]
+        weak let editor = coordinator.windows[note.id]?.editor
         XCTAssertNotNil(controller)
         editor?.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
         coordinator.closeNote(note.id)

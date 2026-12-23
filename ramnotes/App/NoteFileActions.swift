@@ -278,7 +278,7 @@ final class NoteFileActions {
     func moveNote(_ note: NoteSnapshot, onDismiss: (() -> Void)? = nil) {
         guard discovery.actionsAllowed(), let store, let locations,
               unavailableActions.insert(note.id).inserted else { return }
-        Task { @MainActor in
+        Task { @MainActor [self] in
             let pending = await pendingMove(of: note.id, in: store)
             let destination: URL
             if let pending, let name = pending.destinationName {

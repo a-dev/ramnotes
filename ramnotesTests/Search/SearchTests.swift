@@ -213,7 +213,7 @@ final class SearchTests: XCTestCase {
             await Task.yield()
             try Data("current editor text".utf8).write(to: url)
         }
-        weak var retainedProducer = producer
+        weak let retainedProducer = producer
         let provider = try XCTUnwrap(producer?.provider)
         producer = nil
         XCTAssertNotNil(retainedProducer, "The native provider must retain its producer independently of the table and drag session.")

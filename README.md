@@ -67,7 +67,9 @@ Editing an added note, or moving it to the Trash, affects the original file.
 
 ## Privacy
 
-RAMnotes does not connect to the internet. It needs no account and it collects no data. It reads and writes only the files and folders that you select.
+RAMnotes needs no account and it collects no data. It reads and writes only the files and folders that you select.
+
+The version from GitHub connects to the internet only to check for updates and download them. You can turn off automatic checks in **Settings > About**. The Mac App Store version does not connect to the internet.
 
 ## Limits
 
@@ -94,11 +96,13 @@ An Apple Silicon Mac with macOS 27.0 or later. RAMnotes does not support Intel M
 3. Drag **RAMnotes** to **Applications**.
 4. Open RAMnotes from **Applications**.
 
-The note list appears when you first open RAMnotes.
+When you first open RAMnotes, a welcome window asks for a notes folder. Click **Choose Notes Folder…**, then select a folder or create a new one. If you have notes from an earlier version in the original built-in folder, RAMnotes moves them to the folder that you choose.
+
+Then, in the note list:
 
 - Choose **New Note** to create a note.
 - Choose **Add Existing Files** to add your text files.
-- Click the gear button to open Settings. Choose your default notes folder and new-file format there. Changing the format applies to future notes and offers to convert eligible files directly in the default folder.
+- Click the gear button to open Settings. You can change your default notes folder and new-file format there. Changing the format applies to future notes and offers to convert eligible files directly in the default folder.
 
 ## Recover unsaved text
 
@@ -117,7 +121,7 @@ The note list appears when you first open RAMnotes.
 
 Moving the app to the Trash leaves its settings and stored data on your Mac. Files in other folders stay in those folders.
 
-The initial default notes folder is inside the app's data container. That container also holds recovery data. Do not delete the container with a cleanup tool unless you first copy your notes and save any unsaved text.
+The app's data container holds recovery data. If you used an earlier version and did not choose a notes folder, it can also hold your notes. Do not delete the container with a cleanup tool unless you first copy your notes and save any unsaved text.
 
 ## Help and feedback
 

@@ -290,8 +290,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
         sidebar.rowHeight = max(36, ceil(16 * scale) + 16)
         sidebar.reloadData()
         for row in layout.adaptiveRows {
-            row.orientation = scale > 1.25 ? .vertical : .horizontal
-            row.alignment = scale > 1.25 ? .leading : .centerY
+            row.orientation = .horizontal
+            row.alignment = .centerY
         }
         for (constraint, width) in layout.scaledWidths { constraint.constant = width * scale }
         sidebarWidthConstraint?.constant = Self.sidebarWidth * min(scale, 1.4)

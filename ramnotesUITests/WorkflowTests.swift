@@ -511,14 +511,6 @@ final class WorkflowTests: XCTestCase {
         app.launch()
         let list = app.windows["Note list"]
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        let bundleIDs = ["com.ramnotes.RAMnotes.dev", "com.ramnotes.RAMnotes"]
-        let runningApps = bundleIDs.flatMap {
-            NSRunningApplication.runningApplications(withBundleIdentifier: $0)
-        }
-        guard runningApps.count == 1 else {
-            XCTFail("Quit other RAMnotes builds normally before testing global shortcuts.")
-            return
-        }
         XCTAssertFalse(list.staticTexts["Toggle notes: ⌃⌥⌘N"].exists)
         list.buttons["New Note"].click()
         let editor = app.textViews["Note text"]
@@ -882,7 +874,23 @@ final class WorkflowTests: XCTestCase {
     private func toggle(_ app: XCUIApplication) {
         // Accessory apps do not own a visible menu bar. Exercise the registered
         // default shortcut while the independent Settings window stays active.
-        app.typeKey("\\", modifierFlags: .control)
+        UITestGlobalShortcut.press("\\", modifierFlags: .control, in: app)
+    }
+}
+
+/// Another running RAMnotes build can take a global shortcut and show personal notes,
+/// which would then receive the text that the test types.
+@MainActor
+enum UITestGlobalShortcut {
+    static func press(_ key: String, modifierFlags: XCUIElement.KeyModifierFlags, in app: XCUIApplication) {
+        let running = ["com.ramnotes.RAMnotes.dev", "com.ramnotes.RAMnotes"].flatMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0)
+        }
+        guard running.count == 1 else {
+            XCTFail("Quit other RAMnotes builds normally before testing global shortcuts.")
+            return
+        }
+        app.typeKey(key, modifierFlags: modifierFlags)
     }
 }
 
