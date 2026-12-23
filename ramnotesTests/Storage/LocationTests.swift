@@ -3529,3 +3529,118 @@ final class LocationBindingTests: XCTestCase {
         XCTAssertTrue(StorageFiles.exists(trash.appendingPathComponent(note.fileURL.lastPathComponent)))
     }
 }
+
+// Saved move format: literal JSON for each saved state. Keep these independent of the current types.
+extension LocationTests {
+    /// Decodes, checks the fields every state shares, then requires the re-encoded operation to hold the same JSON.
+    private func decodeSavedOperation(_ json: String, file: StaticString = #filePath, line: UInt = #line) throws -> LocationOperation {
+        let operation = try JSONDecoder().decode(LocationOperation.self, from: Data(json.utf8))
+        XCTAssertEqual(operation.id.uuidString, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", file: file, line: line)
+        XCTAssertEqual(operation.noteID.rawValue.uuidString, "11111111-2222-4333-8444-555555555555", file: file, line: line)
+        XCTAssertEqual(operation.source.id, operation.noteID, file: file, line: line)
+        XCTAssertEqual(try savedString(operation.source.resource), "volume:source", file: file, line: line)
+        XCTAssertEqual(operation.source.path, "/Users/sample/Notes/Original.txt", file: file, line: line)
+        XCTAssertEqual(try savedString(operation.source.parentResource), "volume:source-folder", file: file, line: line)
+        XCTAssertEqual(operation.source.access?.url.absoluteString, "file:///Users/sample/Notes/", file: file, line: line)
+        XCTAssertEqual(operation.source.access?.bookmark, Data([1, 2, 3]), file: file, line: line)
+        XCTAssertEqual(operation.source.access?.scope, .folder, file: file, line: line)
+        XCTAssertEqual(operation.source.availability, .available, file: file, line: line)
+        XCTAssertEqual(operation.source.revision.rawValue, 4, file: file, line: line)
+        XCTAssertEqual(operation.destination.url.absoluteString, "file:///Users/sample/Archive/Moved.txt", file: file, line: line)
+        XCTAssertEqual(operation.destination.bookmark, Data([4, 5, 6]), file: file, line: line)
+        XCTAssertEqual(operation.destination.scope, .file, file: file, line: line)
+        XCTAssertEqual(operation.expectedEditRevision.rawValue, 7, file: file, line: line)
+        XCTAssertEqual(operation.expectedFileRevision?.fingerprint, "source-fingerprint", file: file, line: line)
+        XCTAssertEqual(operation.expectedFileRevision?.modifiedAt.timeIntervalSinceReferenceDate, 721_692_800, file: file, line: line)
+        XCTAssertEqual(try savedString(operation.destinationParentResource), "volume:destination-folder", file: file, line: line)
+        XCTAssertEqual(operation.destinationName, "Moved.txt", file: file, line: line)
+        XCTAssertEqual(try canonicalJSON(JSONEncoder().encode(operation)), try canonicalJSON(Data(json.utf8)), file: file, line: line)
+        return operation
+    }
+
+    func testSavedPreparedMoveKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"prepared","crossVolume":false}
+            """#)
+        XCTAssertEqual(operation.stage, .prepared)
+        XCTAssertFalse(operation.crossVolume)
+        XCTAssertNil(operation.destinationResource)
+        XCTAssertNil(operation.source.fileAccess)
+        XCTAssertNil(operation.source.detachedJournal)
+    }
+
+    func testSavedVerifiedMoveKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "fileAccess":{"url":"file:///Users/sample/Notes/Original.txt","bookmark":"BwgJ","scope":"file"},
+               "detachedJournal":"99999999-8888-4777-8666-555555555555",
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationResource":"volume:destination",
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"destinationVerified","crossVolume":true}
+            """#)
+        XCTAssertEqual(operation.stage, .destinationVerified)
+        XCTAssertTrue(operation.crossVolume)
+        XCTAssertEqual(try savedString(operation.destinationResource), "volume:destination")
+        XCTAssertEqual(operation.source.fileAccess?.url.absoluteString, "file:///Users/sample/Notes/Original.txt")
+        XCTAssertEqual(operation.source.fileAccess?.bookmark, Data([7, 8, 9]))
+        XCTAssertEqual(operation.source.fileAccess?.scope, .file)
+        XCTAssertEqual(operation.source.detachedJournal?.uuidString, "99999999-8888-4777-8666-555555555555")
+    }
+
+    func testSavedCompleteMoveWithDestinationKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationResource":"volume:destination",
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"complete","crossVolume":false}
+            """#)
+        XCTAssertEqual(operation.stage, .complete)
+        XCTAssertFalse(operation.crossVolume)
+        XCTAssertEqual(try savedString(operation.destinationResource), "volume:destination")
+    }
+
+    func testSavedCompleteMoveWithoutDestinationKeepsItsFormat() throws {
+        let operation = try decodeSavedOperation(#"""
+            {"id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+             "noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},
+             "source":{"id":{"rawValue":"11111111-2222-4333-8444-555555555555"},"resource":"volume:source",
+               "path":"/Users/sample/Notes/Original.txt","parentResource":"volume:source-folder",
+               "access":{"url":"file:///Users/sample/Notes/","bookmark":"AQID","scope":"folder"},
+               "availability":{"available":{}},"revision":{"rawValue":4}},
+             "destination":{"url":"file:///Users/sample/Archive/Moved.txt","bookmark":"BAUG","scope":"file"},
+             "expectedEditRevision":{"rawValue":7},
+             "expectedFileRevision":{"fingerprint":"source-fingerprint","modifiedAt":721692800},
+             "destinationParentResource":"volume:destination-folder","destinationName":"Moved.txt",
+             "stage":"complete","crossVolume":true}
+            """#)
+        XCTAssertEqual(operation.stage, .complete)
+        XCTAssertTrue(operation.crossVolume)
+        XCTAssertNil(operation.destinationResource)
+    }
+}
