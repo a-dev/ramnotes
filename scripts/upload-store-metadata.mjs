@@ -49,6 +49,7 @@ const fields = {
 };
 const editableStates = new Set([
   'PREPARE_FOR_SUBMISSION',
+  'READY_FOR_REVIEW', // In a submission that is not sent, or that has unresolved issues.
   'DEVELOPER_REJECTED',
   'REJECTED',
   'METADATA_REJECTED',

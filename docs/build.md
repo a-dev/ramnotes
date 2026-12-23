@@ -95,7 +95,8 @@ bash scripts/archive-build.sh mas build/RAMnotesMAS.xcarchive
 ```
 
 The script refuses existing output paths, checks the bundle with the `updater-free` mode, and checks that the app and login-helper dSYM files match their binaries.
-It does not export or upload. Export through Xcode Organizer.
+It does not export or upload. Export through Xcode Organizer, or use `xcodebuild -exportArchive -allowProvisioningUpdates` with the `app-store-connect` method.
+Xcode then signs with a cloud-managed distribution certificate from the Xcode account, so the keychain does not need one.
 
 ### Store listing texts
 
@@ -119,6 +120,28 @@ It accepts the same values in `ASC_KEY_PATH`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and
 `--locale de-DE` limits the upload to one language.
 Before it writes, it saves the previous remote texts to `tmp/`, then it reads back each record to verify it.
 It does not change URLs, screenshots, or release notes, and it does not submit the app for review.
+
+### Store screenshots
+
+`docs/store/images/*.png` holds the Mac App Store screenshots. All files must have the same Mac screenshot size and no alpha channel. The file name order is the store order.
+
+Check the files without network access:
+
+```sh
+node scripts/upload-store-screenshots.mjs --check-only
+```
+
+Upload them to the editable macOS version. Use the same API key options as for the texts, and do the dry run first:
+
+```sh
+node scripts/upload-store-screenshots.mjs --dry-run --key-path ~/keys/AuthKey_XXXX.p8 --key-id XXXX --issuer-id YYYY
+```
+
+The script uses the App Asset Library API and adds the screenshots only to the primary language of the app.
+Apple locks screenshots while the version is Ready for Review. The texts stay editable. To change screenshots, remove the version from the submission first.
+If that version has other screenshots, the script lists them and stops. Use `--replace` to remove them from the version. They stay in the App Asset Library.
+The API returns no checksum, so the script identifies an uploaded file by its name and byte size.
+If a run fails, run the script again. It uses the finished uploads. At the end, it reads back the screenshots and their order.
 
 ## Direct release
 
