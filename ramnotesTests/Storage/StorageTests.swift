@@ -3,6 +3,7 @@ import XCTest
 import AppKit
 import UniformTypeIdentifiers
 import Darwin
+import Synchronization
 @testable import ramnotes
 
 final class StorageTests: XCTestCase {
@@ -79,6 +80,15 @@ final class StorageTests: XCTestCase {
             XCTAssertTrue(String(localized: access.message).contains("Network is unavailable"))
             XCTAssertTrue(String(localized: access.message).contains("Open the note again to retry"))
         }
+
+        // A save makes the same check before its coordinated write.
+        var requests: [URL] = []
+        XCTAssertThrowsError(try StorageFiles.requireDownloaded(url, startDownload: { requests.append($0) }, isPlaceholder: { _ in true })) { error in
+            guard case let .accessFailure(access) = error as? NoteOperationError else { return XCTFail("Expected a retryable failure") }
+            XCTAssertEqual(access.reason, .cloudPlaceholder)
+        }
+        XCTAssertEqual(requests, [url])
+        XCTAssertNoThrow(try StorageFiles.requireDownloaded(url))
 
         let read = try StorageFiles.read(url, readBody: { _ in bytes }, isPlaceholder: { _ in false })
         XCTAssertEqual(read.text, "hello\r\nworld")
@@ -359,6 +369,86 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(Set(notes.map { $0.fileURL.lastPathComponent }), ["Readme.md", "Target.txt"])
     }
 
+    func testDiscoverSkipsEntriesThatAreNotRegularFilesAndReportsUnreadableNotes() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        try Data("good".utf8).write(to: folder.appendingPathComponent("Good.md"))
+        try Data([0xff, 0xfe, 0x00]).write(to: folder.appendingPathComponent("Binary.md"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Folder.md"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("Dangling.md"),
+            withDestinationURL: folder.appendingPathComponent("Missing"))
+        // A read of a FIFO without a writer never returns.
+        XCTAssertEqual(mkfifo(folder.appendingPathComponent("Pipe.md").path, 0o600), 0)
+
+        let candidates = try FolderScanner.candidates(in: folder) {}
+        XCTAssertEqual(Set(candidates.map(\.url.lastPathComponent)), ["Good.md", "Binary.md"])
+
+        let notes = try await store.discover(in: folder, collectionToken: CollectionToken())
+        XCTAssertEqual(notes.first { $0.fileURL.lastPathComponent == "Good.md" }?.text, "good")
+        let binary = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == "Binary.md" })
+        XCTAssertNotEqual(binary.availability, .available)
+        XCTAssertEqual(binary.text, "")
+    }
+
+    func testSparseFileOverTheSizeLimitIsUnavailableAndNotLoaded() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        try makeSparseFile(folder.appendingPathComponent("Huge.md"), size: 1 << 40)
+        try makeSparseFile(folder.appendingPathComponent("Over.md"), size: StorageFiles.noteSizeLimit + 1)
+        try makeSparseFile(folder.appendingPathComponent("Limit.md"), size: StorageFiles.noteSizeLimit)
+
+        let notes = try await store.discover(in: folder, collectionToken: CollectionToken())
+
+        XCTAssertEqual(notes.count, 3)
+        for name in ["Huge.md", "Over.md"] {
+            let note = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == name })
+            XCTAssertEqual(note.availability, .unavailable(reason: NoteOperationError.fileTooLarge.localizedDescription))
+            XCTAssertEqual(note.accessFailure?.reason, .fileTooLarge)
+            XCTAssertEqual(note.text, "")
+            let cached = await store.bodyCache[note.fileURL.path]
+            XCTAssertNil(cached)
+            XCTAssertThrowsError(try StorageFiles.coordinatedRead(note.fileURL)) { XCTAssertEqual($0 as? NoteOperationError, .fileTooLarge) }
+            XCTAssertThrowsError(try StorageFiles.locationRevision(note.fileURL)) { XCTAssertEqual($0 as? NoteOperationError, .fileTooLarge) }
+        }
+        let limit = try XCTUnwrap(notes.first { $0.fileURL.lastPathComponent == "Limit.md" })
+        XCTAssertEqual(limit.availability, .available)
+        XCTAssertEqual(limit.text.utf8.count, StorageFiles.noteSizeLimit)
+    }
+
+    func testReadRefusesSymlinkOrPipeSwappedInAfterTheTypeCheck() throws {
+        let fixture = try TestFixture()
+        let secret = fixture.root.appendingPathComponent("Secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        let url = fixture.root.appendingPathComponent("Note.txt")
+        let swaps: [@Sendable () throws -> Void] = [
+            { try FileManager.default.createSymbolicLink(at: url, withDestinationURL: secret) },
+            { XCTAssertEqual(mkfifo(url.path, 0o600), 0) },
+        ]
+        for swap in swaps {
+            try Data("note".utf8).write(to: url)
+            // `readBody` runs after the check of the path.
+            XCTAssertThrowsError(try StorageFiles.read(url, readBody: { claimed in
+                try FileManager.default.removeItem(at: url)
+                try swap()
+                return try StorageFiles.readNote(claimed)
+            })) { XCTAssertEqual($0 as? NoteOperationError, .unavailable) }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    func testReadNoteKeepsTheErrorsOfMissingAndUnreadableFiles() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("Note.txt")
+        XCTAssertThrowsError(try StorageFiles.readNote(url)) { XCTAssertEqual(NoteFailureMapping.accessFailure($0).reason, .missingFile) }
+        try Data("note".utf8).write(to: url)
+        XCTAssertEqual(try StorageFiles.readNote(url), Data("note".utf8))
+        XCTAssertEqual(chmod(url.path, 0), 0)
+        XCTAssertThrowsError(try StorageFiles.readNote(url)) { XCTAssertEqual(NoteFailureMapping.accessFailure($0).reason, .permission) }
+        XCTAssertEqual(chmod(url.path, 0o600), 0)
+    }
+
     func testCreateRetriesOccupiedShortNameWithoutOverwriting() async throws {
         let fixture = try TestFixture()
         let entropy = FilenameEntropySequence()
@@ -585,6 +675,31 @@ extension StorageTests {
         XCTAssertEqual(try Data(contentsOf: url), corruptBytes)
     }
 
+    func testCatalogFileReadsChangesOfAnotherWriterAndPreservesCorruptFile() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("collection.json")
+        let file = CatalogFile(url: url)
+        XCTAssertEqual(try file.load().notes, [:])
+        func catalog(_ name: String) -> CollectionCatalog {
+            let id = NoteID()
+            return CollectionCatalog(notes: [id: NoteLocationRecord(id: id, resource: name, path: "/notes/\(name).txt")])
+        }
+        let first = catalog("First"), second = catalog("Second")
+        try file.save(first)
+        XCTAssertEqual(try file.load(), first)
+        XCTAssertEqual(try CatalogPersistence.load(at: url), first)
+        try CatalogPersistence.save(second, at: url)
+        XCTAssertEqual(try file.load(), second)
+
+        // Same size and the same file: only the dates tell it apart.
+        var corrupt = try Data(contentsOf: url)
+        corrupt[0] = UInt8(ascii: "[")
+        try corrupt.write(to: url)
+        XCTAssertThrowsError(try file.save(first))
+        XCTAssertThrowsError(try file.load())
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+    }
+
     func testCollectionRestartPreservesIdentityAndMetadataAcrossThreeParents() async throws {
         let fixture = try TestFixture()
         let metadata = MetadataStore(root: fixture.root)
@@ -736,7 +851,7 @@ extension StorageTests {
         XCTAssertEqual(preserved.operations[operation.id], decoded.operations[operation.id])
     }
 
-    func testLoadPrunesJournalsOfUnregisteredNotesAndKeepsRetainedRecovery() async throws {
+    func testLoadDetachesJournalsOfUnregisteredNotesAndKeepsRetainedRecovery() async throws {
         let fixture = try TestFixture()
         let first = try NoteStore(support: fixture.root, clock: fixture.clock)
         let folder = await first.defaultFolder()
@@ -764,7 +879,9 @@ extension StorageTests {
         _ = try await restarted.openSelectedFolder()
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: journals.url(stray).path))
-        XCTAssertEqual(journals.load().records.map(\.noteID), [retainedID])
+        let kept = journals.load().records
+        XCTAssertEqual(Set(kept.map(\.noteID)), [stray, retainedID])
+        XCTAssertTrue(kept.allSatisfy { $0.trackingRemoved && $0.text == "draft" })
     }
 
     func testRecoveryReplayPolicyRetainsRemovedUnavailableAndWrongFolderRecords() {
@@ -905,4 +1022,126 @@ extension StorageTests {
         XCTAssertTrue(dirty)
         XCTAssertEqual(notices.count, 1)
     }
+
+    /// Search and write without read: files can be created, but the directory cannot be opened.
+    /// This stands in for a Save panel grant, which covers the file and not its parent.
+    /// The caller restores the permissions, so that the fixture can remove the directory.
+    private func unopenableDirectory(_ fixture: TestFixture) throws -> URL {
+        let folder = fixture.root.appendingPathComponent("Unopenable", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(folder.path, 0o300), 0)
+        return folder
+    }
+
+    func testExportToNewFileNeedsNoParentDirectoryAccess() async throws {
+        let fixture = try TestFixture()
+        let folder = try unopenableDirectory(fixture)
+        defer { _ = chmod(folder.path, 0o700) }
+        let exported = folder.appendingPathComponent("export.txt")
+        let recovered = folder.appendingPathComponent("recovered.txt")
+
+        try StorageFiles.export(Data("exported".utf8), to: exported)
+        try await VerifiedRecoveryExporter().exportRecoveryText(Data("recovered".utf8), to: recovered)
+
+        XCTAssertEqual(try Data(contentsOf: exported), Data("exported".utf8))
+        XCTAssertEqual(try Data(contentsOf: recovered), Data("recovered".utf8))
+    }
+
+    func testExportStagesReplacementOutsideTheTargetFolder() throws {
+        let fixture = try TestFixture()
+        let folder = try unopenableDirectory(fixture)
+        defer { _ = chmod(folder.path, 0o700) }
+        let target = folder.appendingPathComponent("export.txt")
+        try Data("old, longer text".utf8).write(to: target)
+        XCTAssertEqual(chmod(target.path, 0o640), 0)
+        let stagedURL = Mutex<URL?>(nil)
+
+        XCTAssertThrowsError(try StorageFiles.export(Data("new".utf8), to: target, afterStaging: { staged in
+            stagedURL.withLock { $0 = staged }
+            XCTAssertEqual(try Data(contentsOf: staged), Data("new".utf8))
+            XCTAssertEqual(try Data(contentsOf: target), Data("old, longer text".utf8))
+            throw NoteOperationError.inputOutput("staged failure")
+        })) { XCTAssertEqual($0 as? NoteOperationError, .inputOutput("staged failure")) }
+        XCTAssertEqual(try Data(contentsOf: target), Data("old, longer text".utf8))
+        let failed = try XCTUnwrap(stagedURL.withLock { $0 })
+        XCTAssertFalse(StorageFiles.sameDirectory(failed.deletingLastPathComponent(), folder))
+        XCTAssertFalse(StorageFiles.exists(failed.deletingLastPathComponent()), "The staging folder is removed after a failure")
+
+        try StorageFiles.export(Data("new".utf8), to: target, afterStaging: { staged in stagedURL.withLock { $0 = staged } })
+        XCTAssertEqual(try Data(contentsOf: target), Data("new".utf8))
+        let replaced = try XCTUnwrap(stagedURL.withLock { $0 })
+        XCTAssertFalse(StorageFiles.exists(replaced.deletingLastPathComponent()), "The staging folder is removed after a replacement")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions] as? Int, 0o640)
+        XCTAssertEqual(chmod(folder.path, 0o700), 0)
+        XCTAssertEqual(try StorageFiles.childNames(folder), ["export.txt"])
+    }
+
+    func testExportWritesThroughSymlinkAndRefusesFolder() throws {
+        let fixture = try TestFixture()
+        let target = fixture.root.appendingPathComponent("target.txt"), link = fixture.root.appendingPathComponent("link.txt")
+        try Data("old".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        try StorageFiles.export(Data("new".utf8), to: link)
+        XCTAssertEqual(try Data(contentsOf: target), Data("new".utf8))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType, .typeSymbolicLink)
+
+        let folder = fixture.root.appendingPathComponent("folder.txt", isDirectory: true)
+        try StorageFiles.createDirectory(folder)
+        try Data("child".utf8).write(to: folder.appendingPathComponent("child.txt"))
+        XCTAssertThrowsError(try StorageFiles.export(Data("new".utf8), to: folder))
+        XCTAssertEqual(try StorageFiles.childNames(folder), ["child.txt"])
+    }
+
+    func testFailedExclusiveWritesLeaveNoOrphanAndKeepExistingFiles() throws {
+        let fixture = try TestFixture()
+        let source = fixture.root.appendingPathComponent("source.txt")
+        try Data("source".utf8).write(to: source)
+        let folder = try unopenableDirectory(fixture)
+        defer { _ = chmod(folder.path, 0o700) }
+        let created = folder.appendingPathComponent("created.txt")
+        let copied = folder.appendingPathComponent("copied.txt")
+
+        XCTAssertThrowsError(try StorageFiles.create(Data("text".utf8), at: created))
+        XCTAssertThrowsError(try StorageFiles.copyExclusive(source, to: copied))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: created.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copied.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+
+        XCTAssertThrowsError(try StorageFiles.create(Data("new".utf8), at: source))
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+    }
+
+    func testDirectorySyncRejectsRegularFile() throws {
+        let fixture = try TestFixture()
+        let file = fixture.root.appendingPathComponent("file.txt")
+        try Data("text".utf8).write(to: file)
+
+        XCTAssertThrowsError(try StorageFiles.syncDirectory(file))
+    }
+
+    func testReadTakesModificationDateTogetherWithBytes() throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("note.txt")
+        try Data("old".utf8).write(to: url)
+        let old = Date(timeIntervalSince1970: 1_000), new = Date(timeIntervalSince1970: 2_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        // A cached value on the caller's URL must not reach the revision.
+        XCTAssertEqual(try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, old)
+
+        // Another writer finishes after the read starts and before the bytes are taken.
+        let read = try StorageFiles.read(url, readBody: { claimed in
+            try Data("new".utf8).write(to: claimed)
+            try FileManager.default.setAttributes([.modificationDate: new], ofItemAtPath: claimed.path)
+            return try Data(contentsOf: claimed)
+        })
+
+        XCTAssertEqual(read.text, "new")
+        XCTAssertEqual(read.revision.modifiedAt, new)
+    }
+}
+
+/// Claims `size` bytes without using disk space.
+private func makeSparseFile(_ url: URL, size: Int) throws {
+    try Data().write(to: url)
+    guard truncate(url.path, off_t(size)) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 }

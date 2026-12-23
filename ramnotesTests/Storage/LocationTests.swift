@@ -209,7 +209,7 @@ final class LocationTests: XCTestCase {
         let original = Data("original".utf8)
         try original.write(to: url)
         XCTAssertThrowsError(try StorageFiles.saveAuthorizedFile(Data("new".utf8), at: url,
-            afterStaging: { throw NoteOperationError.inputOutput("staged failure") }))
+            afterStaging: { _ in throw NoteOperationError.inputOutput("staged failure") }))
         XCTAssertEqual(try Data(contentsOf: url), original)
         try StorageFiles.saveAuthorizedFile(Data("retry".utf8), at: url)
         XCTAssertEqual(try Data(contentsOf: url), Data("retry".utf8))
@@ -376,6 +376,29 @@ final class LocationTests: XCTestCase {
         XCTAssertEqual(restored, attribute)
     }
 
+    /// The coordinator can hand back a URL other than the recorded path. Verify the file that
+    /// the effects will touch.
+    func testMoveEffectsVerifyTheCoordinatedSource() async throws {
+        let fixture = try TestFixture()
+        let (note, target, id) = try await prepareCopy(fixture)
+        let catalog = try CatalogPersistence.load(at: fixture.root.appendingPathComponent("collection.json"))
+        var operation = try XCTUnwrap(catalog.operations[id])
+        let other = note.fileURL.deletingLastPathComponent().appendingPathComponent("other.txt")
+        try Data(contentsOf: note.fileURL).write(to: other)
+        try FileManager.default.setAttributes([.modificationDate: try XCTUnwrap(note.fileRevision).modifiedAt], ofItemAtPath: other.path)
+
+        XCTAssertThrowsError(try LocationFiles.createDestination(operation, from: other, to: target,
+            coordinator: NSFileCoordinator(), fault: { _ in }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+
+        try StorageFiles.copyExclusive(note.fileURL, to: target)
+        operation.destinationResource = try StorageFiles.fileResourceID(target)
+        XCTAssertThrowsError(try LocationFiles.removeSource(operation, from: other, to: target,
+            coordinator: NSFileCoordinator(), syncParentDirectory: true, fault: { _ in }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.fileURL.path))
+    }
+
     func testCopyRemovalFailureRetainsBothAndRetriesWithoutCopyingAgain() async throws {
         let fixture = try TestFixture()
         let (note, target, id) = try await prepareCopy(fixture)
@@ -516,6 +539,72 @@ final class LocationTests: XCTestCase {
         }
     }
 
+    func testRepeatedMoveRetriesKeepOneGrantPerPath() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture, fault: {
+            if $0 == .moveCatalog { throw NoteOperationError.permissionDenied }
+        })
+        guard case .interrupted = await move(store, note, to: directory.appendingPathComponent("moved.txt")).outcome
+        else { return XCTFail("Expected interruption") }
+        _ = await store.reconcileLocationOperations()
+        let first = await store.accessLeases[note.id]?.count
+        for _ in 0..<5 { _ = await store.reconcileLocationOperations() }
+        let last = await store.accessLeases[note.id]
+        XCTAssertGreaterThan(last?.count ?? 0, 0)
+        XCTAssertEqual(last?.count, first)
+        XCTAssertEqual(Set(last?.map(\.url.path) ?? []).count, last?.count)
+    }
+
+    /// A symlink in an ancestor gives one file two spellings. A bookmark returns the other one.
+    func testSymlinkedAncestorCausesNoConflictOrRevisionChurn() async throws {
+        let fixture = try TestFixture()
+        let aliasRoot = try TestFixture()
+        let alias = aliasRoot.root.appendingPathComponent("Alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.root)
+        var aliasHooks = hooks
+        let real = fixture.root.path
+        aliasHooks.resolve = { data in
+            let path = String(decoding: data, as: UTF8.self)
+            return (URL(fileURLWithPath: path.hasPrefix(real) ? alias.path + path.dropFirst(real.count) : path), false)
+        }
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: aliasHooks)
+        let selection = try await store.openSelectedFolder()
+        let inside = selection.url.appendingPathComponent("inside.txt")
+        try Data("inside".utf8).write(to: inside)
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("custom".utf8).write(to: custom)
+        _ = try await store.registerFile(custom, collectionToken: selection.collectionToken)
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let before = await store.records
+        XCTAssertEqual(before.count, 2)
+        for pass in 0..<3 {
+            // A new file ID makes the store resolve the bookmark of the default-folder note again.
+            try Data("inside \(pass)".utf8).write(to: inside, options: .atomic)
+            try await store.reconcile(collectionToken: selection.collectionToken)
+        }
+        let after = await store.records
+        XCTAssertEqual(Set(after.keys), Set(before.keys))
+        for (id, note) in after {
+            XCTAssertEqual(note.availability, .available)
+            XCTAssertNil(note.accessFailure)
+            XCTAssertEqual(note.locationRevision, before[id]?.locationRevision)
+            XCTAssertEqual(note.fileURL.path, before[id]?.fileURL.path, "Stored spelling stays")
+        }
+
+        // The same folder, chosen by its other spelling, is not a second location of the note.
+        let changed = try await store.changeDefaultFolder(to: alias.appendingPathComponent("Custom", isDirectory: true),
+            moveExisting: false, from: selection.collectionToken)
+        XCTAssertNil(changed.error)
+        let tracked = await store.identities.mapping
+        XCTAssertEqual(Set(tracked.map(\.id)), Set(before.keys))
+    }
+
+    private func directory(_ name: String, in fixture: TestFixture) throws -> URL {
+        let url = fixture.root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
     func testUncheckpointedCopyNeverDeletesEitherFileBasedOnText() async throws {
         let fixture = try TestFixture()
         let (note, target, _) = try await prepareCopy(fixture)
@@ -528,6 +617,775 @@ final class LocationTests: XCTestCase {
         XCTAssertEqual(try StorageFiles.fileResourceID(target), copiedIdentity)
         let unfinished = await restarted.unfinishedLocationOperations()
         XCTAssertEqual(unfinished.count, 1)
+    }
+
+    private static func truncateDate(_ url: URL) throws {
+        let date = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))],
+                                              ofItemAtPath: url.path)
+    }
+
+    /// The state of an operation that failed between the copy and its checkpoint.
+    private func leaveUncheckpointedCopy(_ note: NoteSnapshot, _ target: URL) throws {
+        try StorageFiles.copyExclusive(note.fileURL, to: target)
+        try Self.truncateDate(target)
+    }
+
+    func testCopyToCoarseTimestampVolumeCompletes() async throws {
+        let fixture = try TestFixture()
+        let (note, target, _) = try await prepareCopy(fixture)
+        let store = try NoteStore(support: fixture.root, fault: {
+            if $0 == .moveAfterFilesystem { try Self.truncateDate(target) }
+        }, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        XCTAssertEqual(selection.recoveryDiagnostics, [])
+        XCTAssertEqual(selection.notes.map(\.fileURL), [target])
+        XCTAssertEqual(selection.notes.first?.id, note.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.fileURL.path))
+        let unfinished = await store.unfinishedLocationOperations()
+        XCTAssertTrue(unfinished.isEmpty)
+    }
+
+    func testRetryRecoversOperationStuckAfterItsCopy() async throws {
+        let fixture = try TestFixture()
+        let (note, target, id) = try await prepareCopy(fixture)
+        try leaveUncheckpointedCopy(note, target)
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        XCTAssertFalse(selection.recoveryDiagnostics.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.fileURL.path), "Only the user's Retry continues without a checkpoint")
+        let result = try await store.retryLocationOperation(id)
+        guard case .moved = result.outcome else { return XCTFail("Retry stayed stuck: \(result)") }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), note.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.fileURL.path))
+        let moved = try await store.read(note.id, collectionToken: selection.collectionToken)
+        XCTAssertEqual(moved.fileURL, target)
+        // The note accepts edits again.
+        let edit = EditSnapshot(id: note.id, collectionToken: selection.collectionToken, revision: EditRevision(rawValue: 9),
+            baseRevision: moved.fileRevision, text: "after retry", locationRevision: moved.locationRevision)
+        guard case .saved = await store.save(edit) else { return XCTFail("Save stayed blocked") }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "after retry")
+    }
+
+    func testRetryReleasesNoteWhenDestinationIsNotProvenOurs() async throws {
+        for text in ["other", nil] {
+            let fixture = try TestFixture()
+            let (note, target, id) = try await prepareCopy(fixture)
+            // The same text with another date is also somebody else's file.
+            try Data((text ?? note.text).utf8).write(to: target)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: target.path)
+            let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let result = try await store.retryLocationOperation(id)
+            guard case .failed(.destinationOccupied) = result.outcome else { return XCTFail("Unexpected: \(result)") }
+            XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), text ?? note.text)
+            XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), note.text)
+            let current = try await store.read(note.id, collectionToken: selection.collectionToken)
+            let again = await store.moveNote(note.id, to: target.deletingLastPathComponent().appendingPathComponent("free.txt"),
+                collectionToken: selection.collectionToken, locationRevision: current.locationRevision, editRevision: current.editRevision)
+            guard case .moved = again.outcome else { return XCTFail("The note stayed locked: \(again)") }
+        }
+    }
+
+    func testRetryReleasesNoteWhenVerifiedCopyWasEditedOutside() async throws {
+        let fixture = try TestFixture()
+        let (note, target, id) = try await prepareCopy(fixture)
+        let store = try NoteStore(support: fixture.root, fault: { stage in
+            if stage == .moveVerified { try Data("external destination edit".utf8).write(to: target) }
+        }, folderAccessHooks: hooks)
+        _ = try await store.openSelectedFolder()
+        let result = try await store.retryLocationOperation(id)
+        guard case .failed(.conflict) = result.outcome else { return XCTFail("Unexpected: \(result)") }
+        XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), note.text)
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "external destination edit")
+        let unfinished = await store.unfinishedLocationOperations()
+        XCTAssertTrue(unfinished.isEmpty)
+    }
+
+    /// A retry must never read the source as its own copy through another spelling and then delete it.
+    func testRetryNeverAdoptsTheSourceAsItsOwnCopy() async throws {
+        let fixture = try TestFixture()
+        let (note, _, id) = try await prepareCopy(fixture)
+        let folder = note.fileURL.deletingLastPathComponent()
+        let respelled = folder.appendingPathComponent(note.fileURL.lastPathComponent.uppercased())
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: respelled.path), "The volume distinguishes case")
+        let catalogURL = fixture.root.appendingPathComponent("collection.json")
+        var catalog = try CatalogPersistence.load(at: catalogURL)
+        catalog.operations[id]?.destination = NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer)
+        catalog.operations[id]?.destinationParentResource = try StorageFiles.resourceID(folder)
+        catalog.operations[id]?.destinationName = respelled.lastPathComponent
+        try CatalogPersistence.save(catalog, at: catalogURL)
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        _ = try await store.openSelectedFolder()
+        _ = try await store.retryLocationOperation(id)
+        XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), note.text)
+    }
+
+    func testMoveOntoPathOfMissingNoteIsRejectedBeforeAnyEffect() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture)
+        let target = directory.appendingPathComponent("target.txt")
+        try Data("other note".utf8).write(to: target)
+        let other = try await store.registerFile(target, collectionToken: note.collectionToken)
+        try FileManager.default.removeItem(at: target)
+        for name in ["target.txt", "Target.txt"] {
+            let result = await move(store, note, to: directory.appendingPathComponent(name))
+            guard case .failed(.destinationOccupied) = result.outcome else { return XCTFail("Unexpected: \(result)") }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.fileURL.path))
+        let state = await (store.identities.identity(other.id), store.unfinishedLocationOperations())
+        XCTAssertNotNil(state.0)
+        XCTAssertTrue(state.1.isEmpty)
+    }
+
+    /// The source is already gone and another note holds the destination path in the catalog.
+    func testOperationStuckAfterSourceRemovalCommitsNextToOtherRegistration() async throws {
+        for duplicate in [false, true] {
+            let fixture = try TestFixture()
+            let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveCatalog { throw NoteOperationError.cancelled } })
+            let target = directory.appendingPathComponent("target.txt")
+            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            let catalogURL = fixture.root.appendingPathComponent("collection.json")
+            var catalog = try CatalogPersistence.load(at: catalogURL)
+            XCTAssertEqual(catalog.operations[id]?.stage, .sourceRemoved)
+            let other = NoteLocationRecord(id: NoteID(), resource: duplicate ? try StorageFiles.fileResourceID(target) : "vol:gone:1",
+                path: target.path, parentResource: try StorageFiles.resourceID(directory),
+                fileAccess: NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file))
+            catalog.notes[other.id] = other
+            try CatalogPersistence.save(catalog, at: catalogURL)
+
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await restarted.openSelectedFolder()
+            XCTAssertEqual(selection.recoveryDiagnostics, [])
+            let moved = try XCTUnwrap(selection.notes.first { $0.id == note.id })
+            XCTAssertEqual(moved.fileURL, target)
+            XCTAssertEqual(moved.text, note.text)
+            let read = try await restarted.read(note.id, collectionToken: selection.collectionToken)
+            XCTAssertEqual(read.text, note.text)
+            let state = await (restarted.unfinishedLocationOperations(), restarted.identities.identity(other.id))
+            XCTAssertTrue(state.0.isEmpty)
+            if duplicate { XCTAssertNil(state.1, "One file is one note") }
+            else { XCTAssertNotNil(state.1, "A missing custom-path note stays for Locate or Remove") }
+        }
+    }
+
+    /// A crash came between a copy into the default folder and its checkpoint.
+    private func leaveCopyInDefaultFolder(_ fixture: TestFixture, fileScope: Bool = false) async throws -> (NoteSnapshot, URL, UUID) {
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("only copy".utf8).write(to: custom)
+        let store = try NoteStore(support: fixture.root, fault: { if $0 == .movePrepared { throw NoteOperationError.cancelled } }, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let target = selection.url.appendingPathComponent("moved.txt")
+        let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
+        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
+        let catalogURL = fixture.root.appendingPathComponent("collection.json")
+        var catalog = try CatalogPersistence.load(at: catalogURL)
+        catalog.operations[id]?.crossVolume = true
+        if fileScope { catalog.operations[id]?.destination = NoteAccessDescriptor(url: target, bookmark: nil, scope: .file) }
+        try CatalogPersistence.save(catalog, at: catalogURL)
+        try StorageFiles.copyExclusive(custom, to: target)
+        return (note, target, id)
+    }
+
+    func testOnlyRemainingCopyIsListedAndRetryFinishesItsMove() async throws {
+        for (fileScope, removesFolder) in [(false, false), (true, false), (false, true), (true, true)] {
+            let fixture = try TestFixture()
+            let (note, target, id) = try await leaveCopyInDefaultFolder(fixture, fileScope: fileScope)
+            try FileManager.default.removeItem(at: removesFolder ? note.fileURL.deletingLastPathComponent() : note.fileURL)
+            let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            XCTAssertEqual(selection.notes.filter { $0.availability == .available }.map(\.text), ["only copy"], "The only copy was hidden")
+            let result = try await store.retryLocationOperation(id)
+            guard case .moved = result.outcome else { return XCTFail("Retry stayed stuck: \(result)") }
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            let records = await store.records
+            XCTAssertEqual(records.keys.map { $0 }, [note.id])
+            XCTAssertEqual(records[note.id]?.fileURL, target)
+            XCTAssertEqual(records[note.id]?.text, "only copy")
+            let unfinished = await store.unfinishedLocationOperations()
+            XCTAssertTrue(unfinished.isEmpty)
+        }
+    }
+
+    func testRetryFreesNoteWhenSourceIsGoneAndTheCopyWasEditedOrDeleted() async throws {
+        for text in ["edited copy", nil] {
+            let fixture = try TestFixture()
+            let (note, target, id) = try await leaveCopyInDefaultFolder(fixture)
+            try FileManager.default.removeItem(at: note.fileURL)
+            if let text { try Data(text.utf8).write(to: target) } else { try FileManager.default.removeItem(at: target) }
+            let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let result = try await store.retryLocationOperation(id)
+            guard case .failed(.conflict) = result.outcome else { return XCTFail("Unexpected: \(result)") }
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            let records = await store.records
+            let missing = try XCTUnwrap(records[note.id])
+            XCTAssertEqual(missing.availability, .missingOriginal)
+            XCTAssertEqual(records.values.filter { $0.id != note.id }.map(\.text), text.map { [$0] } ?? [])
+            try await store.removeUnavailableNote(note.id, collectionToken: selection.collectionToken, locationRevision: missing.locationRevision)
+        }
+    }
+
+    func testSourceIsMissingOnlyOnAReachableVolume() throws {
+        let fixture = try TestFixture()
+        let folder = try directory("Gone", in: fixture)
+        let url = folder.appendingPathComponent("note.txt")
+        try Data("text".utf8).write(to: url)
+        let source = NoteLocationRecord(id: NoteID(), resource: nil, path: url.path, parentResource: try StorageFiles.resourceID(folder))
+        XCTAssertFalse(LocationFiles.isSourceMissing(source, at: url))
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertTrue(LocationFiles.isSourceMissing(source, at: url))
+        let ejected = NoteLocationRecord(id: NoteID(), resource: nil, path: url.path, parentResource: "vol:\(UUID().uuidString):2")
+        XCTAssertFalse(LocationFiles.isSourceMissing(ejected, at: url))
+    }
+
+    /// The source was removed, the checkpoint was not saved, and somebody else's file took the old path.
+    func testRetryFinishesMoveWhenAStrangersFileTookTheSourcePath() async throws {
+        for editsCopy in [false, true] {
+            let fixture = try TestFixture()
+            let (note, target, id) = try await prepareCopy(fixture)
+            let crashed = try NoteStore(support: fixture.root, fault: { if $0 == .moveAfterSourceRemoval { throw NoteOperationError.cancelled } }, folderAccessHooks: hooks)
+            _ = try await crashed.openSelectedFolder()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: note.fileURL.path))
+            try Data("stranger".utf8).write(to: note.fileURL)
+            if editsCopy { try Data("edited copy".utf8).write(to: target) }
+            let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let result = try await store.retryLocationOperation(id)
+            XCTAssertEqual(try String(contentsOf: note.fileURL, encoding: .utf8), "stranger")
+            if editsCopy {
+                guard case .failed(.conflict) = result.outcome else { return XCTFail("Unexpected: \(result)") }
+                XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "edited copy")
+                continue
+            }
+            guard case .moved = result.outcome else { return XCTFail("The note took the stranger's file: \(result)") }
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            let records = await store.records
+            XCTAssertEqual(records[note.id]?.fileURL, target)
+            XCTAssertEqual(records[note.id]?.text, note.text)
+            XCTAssertEqual(records.values.filter { $0.id != note.id }.map(\.text), ["stranger"])
+        }
+    }
+
+    func testRetryFinishesRenameWithoutFileIDsAfterACrash() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveAfterFilesystem { throw NoteOperationError.cancelled } })
+        let target = directory.appendingPathComponent("moved.txt")
+        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        let catalogURL = fixture.root.appendingPathComponent("collection.json")
+        var catalog = try CatalogPersistence.load(at: catalogURL)
+        let saved = try XCTUnwrap(catalog.operations[id])
+        var source = saved.source
+        source.resource = LocationFiles.missingFileID
+        catalog.operations[id] = LocationOperation(id: id, noteID: note.id, source: source, destination: saved.destination,
+            expectedEditRevision: saved.expectedEditRevision, stage: .prepared, expectedFileRevision: saved.expectedFileRevision,
+            destinationParentResource: saved.destinationParentResource, crossVolume: false, destinationName: saved.destinationName)
+        try CatalogPersistence.save(catalog, at: catalogURL)
+        let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await restarted.openSelectedFolder()
+        XCTAssertFalse(selection.recoveryDiagnostics.isEmpty, "Only the user's Retry accepts matching text")
+        guard case .moved = try await restarted.retryLocationOperation(id).outcome else { return XCTFail("Retry stayed stuck") }
+        let moved = try await restarted.read(note.id, collectionToken: selection.collectionToken)
+        XCTAssertEqual(moved.fileURL, target)
+        XCTAssertEqual(moved.text, note.text)
+    }
+
+    /// A move that removed its source and could not commit, next to another registration at its destination.
+    private func leaveUncommittedMove(_ fixture: TestFixture, to folder: String, resource: ((URL) throws -> String?)) async throws -> (note: NoteSnapshot, target: URL, id: UUID, other: NoteLocationRecord) {
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("moved text".utf8).write(to: custom)
+        // Without folder access the move copies, so the destination gets its own file ID.
+        var fileHooks = hooks
+        fileHooks.start = { $0.pathExtension == "txt" }
+        let store = try NoteStore(support: fixture.root, fault: { if $0 == .moveCatalog { throw NoteOperationError.cancelled } }, folderAccessHooks: fileHooks)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
+        let target = try directory(folder, in: fixture).appendingPathComponent("target.txt")
+        guard case let .interrupted(id) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
+        let catalogURL = fixture.root.appendingPathComponent("collection.json")
+        var catalog = try CatalogPersistence.load(at: catalogURL)
+        let other = NoteLocationRecord(id: NoteID(), resource: try resource(target), path: target.path,
+            parentResource: try StorageFiles.resourceID(target.deletingLastPathComponent()),
+            fileAccess: NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file))
+        catalog.notes[other.id] = other
+        try CatalogPersistence.save(catalog, at: catalogURL)
+        return (note, target, id, other)
+    }
+
+    /// The order of the catalog is random, so one pass proves little.
+    func testMovedNoteOwnsItsFileAndTheVacatedNoteStaysListed() async throws {
+        for _ in 0..<8 {
+            let fixture = try TestFixture()
+            let (note, target, _, other) = try await leaveUncommittedMove(fixture, to: "Destination", resource: { _ in "vol:gone:1" })
+            let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            func check(_ notes: [NoteSnapshot], _ text: String) {
+                XCTAssertEqual(Set(notes.map(\.id)), [note.id, other.id])
+                XCTAssertEqual(notes.count, 2)
+                let moved = notes.first { $0.id == note.id }, vacated = notes.first { $0.id == other.id }
+                XCTAssertEqual(moved?.availability, .available)
+                XCTAssertEqual(moved?.fileURL, target)
+                XCTAssertEqual(moved?.text, text)
+                XCTAssertNotEqual(vacated?.availability, .available)
+                XCTAssertEqual(vacated?.text, "")
+            }
+            check(selection.notes, "moved text")
+            // An editor that saves atomically gives the file a new ID.
+            try Data("outside edit".utf8).write(to: target, options: .atomic)
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            check(Array(await store.records.values), "outside edit")
+            let read = try await store.read(note.id, collectionToken: selection.collectionToken)
+            XCTAssertEqual(read.text, "outside edit")
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let reopened = try await restarted.openSelectedFolder()
+            check(reopened.notes, "outside edit")
+            let vacated = try XCTUnwrap(reopened.notes.first { $0.id == other.id })
+            try await restarted.removeUnavailableNote(other.id, collectionToken: reopened.collectionToken, locationRevision: vacated.locationRevision)
+            try await restarted.reconcile(collectionToken: reopened.collectionToken)
+            let left = await restarted.records
+            XCTAssertEqual(left.keys.map { $0 }, [note.id])
+        }
+    }
+
+    /// Every place that can hold the text: recovery notes, journals of either kind, and pending edits.
+    private func places(of text: String, in store: NoteStore) async -> (notes: Int, detached: Int, active: Int, pending: Int) {
+        let records = await store.records.values, pending = await store.pending.values
+        let journals = await store.recovery.load().records.filter { $0.text == text }
+        return (records.filter { $0.text == text }.count, journals.filter(\.trackingRemoved).count,
+                journals.filter { !$0.trackingRemoved }.count, pending.filter { $0.text == text }.count)
+    }
+
+    func testUnsavedTextOfADroppedRegistrationMovesToOneRecoveryNote() async throws {
+        for composing in [false, true] {
+            let fixture = try TestFixture()
+            let (note, target, id, other) = try await leaveUncommittedMove(fixture, to: "Destination", resource: StorageFiles.fileResourceID)
+            let blocked = Mutex(true)
+            let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(60)),
+                fault: { if $0 == .moveCatalog, blocked.withLock({ $0 }) { throw NoteOperationError.cancelled } }, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let duplicate = try XCTUnwrap(selection.notes.first { $0.id == other.id })
+            func edit(_ revision: UInt64, _ text: String) -> EditSnapshot {
+                EditSnapshot(id: other.id, collectionToken: selection.collectionToken, revision: EditRevision(rawValue: revision),
+                    baseRevision: duplicate.fileRevision, text: text, locationRevision: duplicate.locationRevision)
+            }
+            if composing { try await store.setWriting(true, for: other.id) }
+            guard case .pending = await store.submit(edit(1, "unsaved")) else { return XCTFail("The edit was not accepted") }
+            blocked.withLock { $0 = false }
+            guard case .moved = try await store.retryLocationOperation(id).outcome else { return XCTFail("Retry failed") }
+            let registered = await store.registeredNoteIDs()
+            XCTAssertFalse(registered.contains(other.id))
+            try await store.reconcile(collectionToken: selection.collectionToken)
+            let final = composing ? "unsaved composed" : "unsaved"
+            if composing {
+                let open = await store.pending[other.id]
+                XCTAssertEqual(open?.text, "unsaved", "An open composition keeps its text")
+                try await store.finishWriting(edit(2, final))
+            }
+            for _ in 0..<2 {
+                let found = await places(of: final, in: store)
+                XCTAssertTrue(found == (1, 0, 0, 0), "composing \(composing): \(found)")
+                try await store.reconcile(collectionToken: selection.collectionToken)
+            }
+            let records = await store.records
+            XCTAssertEqual(records.count, 2)
+            XCTAssertNil(records[other.id])
+            XCTAssertEqual(records[note.id]?.text, "moved text")
+            XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "moved text")
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let reopened = try await restarted.openSelectedFolder()
+            XCTAssertEqual(reopened.notes.filter { $0.text == final }.count, 1)
+        }
+    }
+
+    func testJournalOfADroppedRegistrationIsKeptOnceAfterRestart() async throws {
+        for (folder, resource) in [("Destination", StorageFiles.fileResourceID), ("Notes", { _ in "vol:gone:1" })] as [(String, (URL) throws -> String?)] {
+            let fixture = try TestFixture()
+            let (note, target, _, other) = try await leaveUncommittedMove(fixture, to: folder, resource: resource)
+            try RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).persist(RecoveryRecord(
+                id: UUID(), noteID: other.id, collectionToken: CollectionToken(), originalURL: target,
+                folderIdentity: other.parentResource, originalResourceIdentity: other.resource, baseRevision: nil,
+                editRevision: EditRevision(rawValue: 3), text: "journaled", createdAt: Date(), reason: .saveFailure, promotedNoteID: nil))
+            for _ in 0..<2 {
+                let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+                let selection = try await store.openSelectedFolder()
+                try await store.reconcile(collectionToken: selection.collectionToken)
+                let found = await places(of: "journaled", in: store)
+                XCTAssertTrue(found == (folder == "Notes" ? (1, 0, 0, 0) : (0, 1, 0, 0)), "\(folder): \(found)")
+                let records = await store.records
+                XCTAssertEqual(records[note.id]?.text, "moved text")
+                XCTAssertNil(records[other.id])
+            }
+            XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "moved text")
+        }
+    }
+
+    /// A file grant can come without access to its folder, so the operation can lack the folder identity.
+    func testFileOnlyMoveCompletesWithoutFolderIdentity() async throws {
+        let fixture = try TestFixture()
+        let blocked: StorageFault = { if $0 == .moveFilesystem { throw NoteOperationError.permissionDenied } }
+        var fileHooks = hooks
+        fileHooks.start = { $0.pathExtension == "txt" }
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("file only".utf8).write(to: custom)
+        let first = try NoteStore(support: fixture.root, fault: blocked, folderAccessHooks: fileHooks)
+        let opened = try await first.openSelectedFolder()
+        let note = try await first.registerFile(custom, collectionToken: opened.collectionToken)
+        let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
+        guard case let .interrupted(id) = await move(first, note, to: target).outcome else { return XCTFail("Expected interruption") }
+        let catalogURL = fixture.root.appendingPathComponent("collection.json")
+        var catalog = try CatalogPersistence.load(at: catalogURL)
+        let saved = try XCTUnwrap(catalog.operations[id])
+        var source = saved.source
+        source.parentResource = nil
+        catalog.notes[note.id]?.parentResource = nil
+        catalog.operations[id] = LocationOperation(id: id, noteID: note.id, source: source, destination: saved.destination,
+            expectedEditRevision: saved.expectedEditRevision, stage: .prepared, expectedFileRevision: saved.expectedFileRevision,
+            destinationParentResource: saved.destinationParentResource, crossVolume: true, destinationName: saved.destinationName)
+        try CatalogPersistence.save(catalog, at: catalogURL)
+
+        let waiting = try await NoteStore(support: fixture.root, fault: blocked, folderAccessHooks: fileHooks).openSelectedFolder()
+        XCTAssertEqual(waiting.notes.first { $0.id == note.id }?.availability, .available, "The original is still in place")
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: fileHooks)
+        let selection = try await store.openSelectedFolder()
+        XCTAssertEqual(selection.recoveryDiagnostics, [])
+        XCTAssertEqual(selection.notes.first { $0.id == note.id }?.fileURL, target)
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "file only")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: custom.path))
+    }
+
+    func testSourceWithoutFolderIdentityStillNeedsItsFileIDRevisionAndSingleLink() throws {
+        let fixture = try TestFixture()
+        let folder = try directory("Custom", in: fixture)
+        let url = folder.appendingPathComponent("source.txt")
+        try Data("text".utf8).write(to: url)
+        let revision = try StorageFiles.locationRevision(url)
+        func source(_ resource: String?, _ parent: String? = nil) -> NoteLocationRecord {
+            NoteLocationRecord(id: NoteID(), resource: resource, path: url.path, parentResource: parent)
+        }
+        let resource = try StorageFiles.fileResourceID(url)
+        XCTAssertNoThrow(try LocationFiles.verifySource(source(resource), revision: revision, at: url))
+        XCTAssertThrowsError(try LocationFiles.verifySource(source(resource, "vol:other:1"), revision: revision, at: url))
+        XCTAssertThrowsError(try LocationFiles.verifySource(source("vol:other:1"), revision: revision, at: url))
+        XCTAssertFalse(LocationFiles.isInRecordedFolder(source(nil), at: url), "Without a file ID, only the folder can prove the original")
+        XCTAssertFalse(LocationFiles.isInRecordedFolder(source(LocationFiles.missingFileID), at: url))
+        let link = folder.appendingPathComponent("link.txt")
+        try FileManager.default.linkItem(at: url, to: link)
+        XCTAssertThrowsError(try LocationFiles.verifySource(source(resource), revision: revision, at: url))
+        try FileManager.default.removeItem(at: link)
+        try Data("edited".utf8).write(to: url)
+        XCTAssertThrowsError(try LocationFiles.verifySource(source(resource), revision: revision, at: url))
+    }
+
+    /// After a restart, only the operation knows the source grant, and a Save panel grants the destination.
+    func testRetryAfterRestartRestoresTheSourceGrant() async throws {
+        let fixture = try TestFixture()
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("custom".utf8).write(to: custom)
+        let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
+        var fileHooks = hooks
+        fileHooks.start = { $0.pathExtension == "txt" }
+        let crashed = try NoteStore(support: fixture.root, fault: { if $0 == .moveFilesystem { throw NoteOperationError.cancelled } }, folderAccessHooks: fileHooks)
+        let opened = try await crashed.openSelectedFolder()
+        let note = try await crashed.registerFile(custom, collectionToken: opened.collectionToken)
+        guard case let .interrupted(id) = await move(crashed, note, to: target).outcome else { return XCTFail("Expected interruption") }
+
+        let granted = Mutex(false), scopes = Mutex([String: Int]())
+        fileHooks.start = { url in
+            guard url.pathExtension == "txt", url.path != target.path || granted.withLock({ $0 }) else { return false }
+            scopes.withLock { $0[url.path, default: 0] += 1 }
+            return true
+        }
+        fileHooks.stop = { url in scopes.withLock { $0[url.path, default: 0] -= 1 } }
+        let sourceScopes = Mutex<Int?>(nil)
+        let store = try NoteStore(support: fixture.root, fault: {
+            if $0 == .moveFilesystem { sourceScopes.withLock { $0 = scopes.withLock { $0[custom.path] } } }
+        }, folderAccessHooks: fileHooks)
+        let selection = try await store.openSelectedFolder()
+        XCTAssertFalse(selection.recoveryDiagnostics.isEmpty)
+        granted.withLock { $0 = true }
+        guard case .moved = try await store.retryLocationOperation(id).outcome else { return XCTFail("Retry failed") }
+        XCTAssertEqual(sourceScopes.withLock { $0 }, 1, "The move ran without the source grant")
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "custom")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: custom.path))
+        // A reconcile can finish the move while the user confirms Retry.
+        guard case .moved = try await store.retryLocationOperation(id).outcome else { return XCTFail("A finished move is not a failure") }
+    }
+
+    func testRetryReleasesNoteWhenTheCopyOrItsFolderIsGone() async throws {
+        for removesFolder in [false, true] {
+            let fixture = try TestFixture()
+            var fileHooks = hooks
+            fileHooks.start = { $0.pathExtension == "txt" }
+            // A bookmark of a deleted file does not resolve.
+            fileHooks.resolve = { data in
+                let url = URL(fileURLWithPath: String(decoding: data, as: UTF8.self))
+                guard FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
+                return (url, false)
+            }
+            let store = try NoteStore(support: fixture.root, fault: { if $0 == .moveVerified { throw NoteOperationError.cancelled } }, folderAccessHooks: fileHooks)
+            let selection = try await store.openSelectedFolder()
+            let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+            let target = try directory("Destination", in: fixture).appendingPathComponent("moved.txt")
+            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            try FileManager.default.removeItem(at: removesFolder ? target.deletingLastPathComponent() : target)
+            guard case .failed = try await store.retryLocationOperation(id).outcome else { return XCTFail("The note stayed locked") }
+            let unfinished = await store.unfinishedLocationOperations()
+            XCTAssertTrue(unfinished.isEmpty)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: note.fileURL.path))
+        }
+    }
+
+    func testRemovalFinishesTheMoveInsteadOfForgettingIt() async throws {
+        let fixture = try TestFixture()
+        let (note, target, _) = try await leaveCopyInDefaultFolder(fixture)
+        try FileManager.default.removeItem(at: note.fileURL)
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let waiting = try XCTUnwrap(selection.notes.first { $0.id == note.id })
+        XCTAssertNotEqual(waiting.availability, .available)
+        do {
+            try await store.removeUnavailableNote(note.id, collectionToken: selection.collectionToken, locationRevision: waiting.locationRevision)
+            XCTFail("The move was forgotten")
+        } catch { XCTAssertEqual(error as? NoteOperationError, .originalNotMissing) }
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let records = await store.records
+        XCTAssertEqual(records.keys.map { $0 }, [note.id])
+        XCTAssertEqual(records[note.id]?.fileURL, target)
+        XCTAssertEqual(records[note.id]?.text, "only copy")
+    }
+
+    func testRemovalFreesNoteWhoseMoveCanNeverFinish() async throws {
+        for removesFolder in [false, true] {
+            let fixture = try TestFixture()
+            // Every file of the move is gone after the source removal, so Retry has nothing to bind.
+            let (note, target, _, _) = try await leaveUncommittedMove(fixture, to: "Destination", resource: { _ in "vol:gone:1" })
+            try FileManager.default.removeItem(at: removesFolder ? target.deletingLastPathComponent() : target)
+            let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let waiting = try XCTUnwrap(selection.notes.first { $0.id == note.id })
+            try await store.removeUnavailableNote(note.id, collectionToken: selection.collectionToken, locationRevision: waiting.locationRevision)
+            let state = await (store.registeredNoteIDs(), store.unfinishedLocationOperations())
+            XCTAssertFalse(state.0.contains(note.id))
+            XCTAssertTrue(state.1.isEmpty)
+        }
+    }
+
+    func testRemovalWaitsWhileRetryCanStillSettleTheMove() async throws {
+        // The copy needs a new grant from the Save panel.
+        let fixture = try TestFixture()
+        let (note, target, id) = try await leaveCopyInDefaultFolder(fixture, fileScope: true)
+        try FileManager.default.removeItem(at: note.fileURL)
+        let granted = Mutex(false)
+        var fileHooks = hooks
+        fileHooks.start = { $0.path != target.path || granted.withLock { $0 } }
+        // The destination is outside the container, where a path alone gives no access.
+        let catalogURL = fixture.root.appendingPathComponent("collection.json")
+        let outside = try directory("Outside", in: fixture).appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: target, to: outside)
+        var catalog = try CatalogPersistence.load(at: catalogURL)
+        catalog.operations[id]?.destination = NoteAccessDescriptor(url: outside, bookmark: nil, scope: .file)
+        catalog.operations[id]?.destinationParentResource = try StorageFiles.resourceID(outside.deletingLastPathComponent())
+        try CatalogPersistence.save(catalog, at: catalogURL)
+        fileHooks.start = { $0.path != outside.path || granted.withLock { $0 } }
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: fileHooks)
+        let selection = try await store.openSelectedFolder()
+        let waiting = try XCTUnwrap(selection.notes.first { $0.id == note.id })
+        do {
+            try await store.removeUnavailableNote(note.id, collectionToken: selection.collectionToken, locationRevision: waiting.locationRevision)
+            XCTFail("The move was forgotten")
+        } catch { XCTAssertEqual(error as? NoteOperationError, .locationOperationPending) }
+        let unfinished = await store.unfinishedLocationOperations()
+        XCTAssertEqual(unfinished.map(\.id), [id])
+        granted.withLock { $0 = true }
+        guard case .moved = try await store.retryLocationOperation(id).outcome else { return XCTFail("Retry failed") }
+    }
+
+    /// The original is in place but its text cannot be read. Finishing the move would delete it.
+    func testRemovalNeverFinishesAMoveWithItsOriginalInPlace() async throws {
+        let fixture = try TestFixture()
+        let (note, target, id) = try await prepareCopy(fixture)
+        let store = try NoteStore(support: fixture.root, fault: { if $0 == .moveVerified { throw NoteOperationError.cancelled } }, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let bytes = Data([0xff, 0xfe])
+        try bytes.write(to: note.fileURL)
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        do {
+            try await store.removeUnavailableNote(note.id, collectionToken: selection.collectionToken, locationRevision: note.locationRevision)
+            XCTFail("The move was forgotten")
+        } catch { XCTAssertEqual(error as? NoteOperationError, .locationOperationPending) }
+        XCTAssertEqual(try Data(contentsOf: note.fileURL), bytes)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target.path))
+        // Retry ends the move, and then removal frees the note.
+        guard case .failed = try await store.retryLocationOperation(id).outcome else { return XCTFail("Retry did not end the move") }
+        try await store.removeUnavailableNote(note.id, collectionToken: selection.collectionToken, locationRevision: note.locationRevision)
+        XCTAssertEqual(try Data(contentsOf: note.fileURL), bytes)
+    }
+
+    func testDeletedFileOfAMovedNotePromotesItsUnsavedText() async throws {
+        let fixture = try TestFixture()
+        let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+        try Data("custom".utf8).write(to: custom)
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
+        let target = selection.url.appendingPathComponent("moved.txt")
+        guard case .moved = await move(store, note, to: target).outcome else { return XCTFail("Move failed") }
+        let moved = try await store.read(note.id, collectionToken: selection.collectionToken)
+        let access = await store.identities.identity(note.id)?.access
+        XCTAssertNil(access, "Only a legacy registration has a folder grant")
+        try FileManager.default.removeItem(at: target)
+        let result = await store.save(EditSnapshot(id: note.id, collectionToken: selection.collectionToken, revision: EditRevision(rawValue: 1),
+            baseRevision: moved.fileRevision, text: "unsaved", locationRevision: moved.locationRevision))
+        guard case .recovered = result else { return XCTFail("The text has no recovery note: \(result)") }
+        let found = await places(of: "unsaved", in: store)
+        XCTAssertTrue(found == (1, 0, 0, 0), "\(found)")
+    }
+
+    func testCommittedMoveCompletesAfterAnOutsideChange() async throws {
+        for text in ["outside edit", nil] {
+            let fixture = try TestFixture()
+            let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveComplete { throw NoteOperationError.cancelled } })
+            let target = directory.appendingPathComponent("moved.txt")
+            guard case .interrupted = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            if let text { try Data(text.utf8).write(to: target, options: .atomic) } else { try FileManager.default.removeItem(at: target) }
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await restarted.openSelectedFolder()
+            XCTAssertEqual(selection.recoveryDiagnostics, [])
+            let unfinished = await restarted.unfinishedLocationOperations()
+            XCTAssertTrue(unfinished.isEmpty)
+            let moved = try XCTUnwrap(selection.notes.first { $0.id == note.id })
+            XCTAssertEqual(moved.fileURL, target)
+            XCTAssertEqual(moved.text, text ?? "")
+            XCTAssertEqual(moved.availability, text == nil ? .missingOriginal : .available)
+        }
+    }
+
+    func testMoveKeepsTheReservedRecoveryFileOfItsJournal() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture, fault: { if $0 == .movePrepared { throw NoteOperationError.cancelled } })
+        guard case .interrupted = await move(store, note, to: directory.appendingPathComponent("moved.txt")).outcome else { return XCTFail("Expected interruption") }
+        let folder = note.fileURL.deletingLastPathComponent()
+        let reserved = folder.appendingPathComponent("rn-reserved.txt")
+        try Data("draft".utf8).write(to: reserved)
+        var record = RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(), originalURL: note.fileURL,
+            folderIdentity: try StorageFiles.resourceID(folder), baseRevision: FileRevision(fingerprint: "other", modifiedAt: .distantPast),
+            editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict, promotedNoteID: nil)
+        record.promotionURL = reserved
+        record.promotionAccess = NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer)
+        record.promotionParentResource = try StorageFiles.resourceID(folder)
+        record.promotionResource = try StorageFiles.fileResourceID(reserved)
+        try RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).persist(record)
+        let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await restarted.openSelectedFolder()
+        XCTAssertEqual(selection.notes.filter { $0.text == "draft" }.map(\.fileURL.lastPathComponent), ["rn-reserved.txt"], "The promotion made a second file")
+    }
+
+    /// The app stopped after a move removed a second registration and before reconcile placed its unsaved text.
+    func testUnsavedTextOfADroppedCustomNoteIsDetachedAfterACrash() async throws {
+        let fixture = try TestFixture()
+        let (note, _, id, other) = try await leaveUncommittedMove(fixture, to: "Destination", resource: StorageFiles.fileResourceID)
+        let stage = Mutex(StorageStage.moveCatalog)
+        var timing = StoreTiming(saveDebounce: .seconds(60))
+        timing.reconcileDebounce = .seconds(60)
+        let store = try NoteStore(support: fixture.root, timing: timing,
+            fault: { if $0 == stage.withLock({ $0 }) { throw NoteOperationError.cancelled } }, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let duplicate = try XCTUnwrap(selection.notes.first { $0.id == other.id })
+        guard case .pending = await store.submit(EditSnapshot(id: other.id, collectionToken: selection.collectionToken, revision: EditRevision(rawValue: 1),
+            baseRevision: duplicate.fileRevision, text: "unsaved", locationRevision: duplicate.locationRevision)) else { return XCTFail("The edit was not accepted") }
+        stage.withLock { $0 = .moveComplete }
+        guard case .interrupted = try await store.retryLocationOperation(id).outcome else { return XCTFail("Expected interruption") }
+        for _ in 0..<2 {
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            _ = try await restarted.openSelectedFolder()
+            let found = await places(of: "unsaved", in: restarted)
+            XCTAssertTrue(found == (0, 1, 0, 0), "\(found)")
+            let registered = await restarted.registeredNoteIDs()
+            XCTAssertEqual(registered, [note.id])
+        }
+    }
+
+    func testFileOnlyCaseRenameCompletes() async throws {
+        let fixture = try TestFixture()
+        var fileHooks = hooks
+        fileHooks.start = { $0.pathExtension.lowercased() == "txt" }
+        let directory = try directory("Custom", in: fixture)
+        let source = directory.appendingPathComponent("case.txt"), target = directory.appendingPathComponent("Case.txt")
+        try Data("case text".utf8).write(to: source)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: target.path), "The volume distinguishes case")
+        for stage in [StorageStage.moveComplete, .moveAfterFilesystem] {
+            let store = try NoteStore(support: fixture.root, fault: {
+                if stage == .moveAfterFilesystem, $0 == stage { throw NoteOperationError.cancelled }
+            }, folderAccessHooks: fileHooks)
+            let selection = try await store.openSelectedFolder()
+            let note = try await store.registerFile(source, collectionToken: selection.collectionToken)
+            let destination = note.fileURL.lastPathComponent == "case.txt" ? target : source
+            let result = await move(store, note, to: destination)
+            if stage == .moveAfterFilesystem {
+                guard case .interrupted = result.outcome else { return XCTFail("Expected interruption: \(result)") }
+                let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+                let resumed = try await restarted.openSelectedFolder()
+                XCTAssertEqual(resumed.recoveryDiagnostics, [])
+                XCTAssertEqual(resumed.notes.first { $0.id == note.id }?.fileURL.lastPathComponent, destination.lastPathComponent)
+            } else {
+                guard case .moved = result.outcome else { return XCTFail("Case rename failed: \(result)") }
+            }
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [destination.lastPathComponent])
+            XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "case text")
+        }
+    }
+
+    func testUnfinishedMoveDestinationInDefaultFolderIsNotASecondNote() async throws {
+        for stage in [StorageStage.moveAfterFilesystem, .moveVerified, .moveSourceRemoved] {
+            let fixture = try TestFixture()
+            let custom = try directory("Custom", in: fixture).appendingPathComponent("custom.txt")
+            try Data("custom text".utf8).write(to: custom)
+            let target = fixture.root.appendingPathComponent("Notes/moved.txt")
+            var fileHooks = hooks
+            fileHooks.start = { _ in true }
+            // The Save panel grants only the file, and a failed resume keeps the operation unfinished.
+            fileHooks.resolve = { data in
+                let url = URL(fileURLWithPath: String(decoding: data, as: UTF8.self))
+                if url.lastPathComponent == "moved.txt" { throw NoteOperationError.permissionDenied }
+                return (url, false)
+            }
+            let store = try NoteStore(support: fixture.root, fault: { if $0 == stage { throw NoteOperationError.permissionDenied } },
+                                      folderAccessHooks: fileHooks)
+            let selection = try await store.openSelectedFolder()
+            let note = try await store.registerFile(custom, collectionToken: selection.collectionToken)
+            guard case let .interrupted(id) = await move(store, note, to: target).outcome else { return XCTFail("Expected interruption") }
+            let catalogURL = fixture.root.appendingPathComponent("collection.json")
+            var catalog = try CatalogPersistence.load(at: catalogURL)
+            var operation = try XCTUnwrap(catalog.operations[id])
+            operation.destination = NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file)
+            operation.crossVolume = true
+            if stage == .moveAfterFilesystem {
+                try FileManager.default.moveItem(at: target, to: custom)
+                try StorageFiles.copyExclusive(custom, to: target)
+            }
+            catalog.operations[id] = operation
+            try CatalogPersistence.save(catalog, at: catalogURL)
+
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: fileHooks)
+            let reopened = try await restarted.openSelectedFolder()
+            XCTAssertEqual(reopened.notes.map(\.id), [note.id], "\(stage)")
+        }
+    }
+
+    /// The default folder cannot be read, and one of its notes has an unfinished move without a source.
+    func testUnreadableDefaultFolderReportsInterruptedNoteOnce() async throws {
+        let fixture = try TestFixture()
+        let (store, note, directory) = try await setup(fixture, fault: { if $0 == .moveCatalog { throw NoteOperationError.cancelled } })
+        guard case .interrupted = await move(store, note, to: directory.appendingPathComponent("moved.txt")).outcome else { return XCTFail("Expected interruption") }
+        try FileManager.default.removeItem(at: note.fileURL.deletingLastPathComponent())
+        let restored = try NoteStore(support: fixture.root, fault: { if $0 == .moveCatalog { throw NoteOperationError.cancelled } }, folderAccessHooks: hooks)
+        let folder = await restored.defaultFolder()
+        let identities = await restored.identities
+        let custom = try await restored.customLocations(defaultURL: folder)
+        let scan = try await restored.scanner.run(folder, identities: identities, cache: [:], collectionToken: CollectionToken(),
+            custom: custom, defaultFailure: .unavailable, check: {})
+        XCTAssertEqual(scan.snapshots.map(\.id), [note.id])
+        XCTAssertEqual(scan.discovery.mapping.map(\.id), [note.id])
     }
 
     func testDestinationCreationRaceReturnsExactCollisionAndAllowsNewDecision() async throws {
@@ -629,7 +1487,9 @@ final class LocationTests: XCTestCase {
         let linked = try await store.relinkNote(note.id, file: try await store.acquireFile(target),
             collectionToken: note.collectionToken, locationRevision: note.locationRevision)
         guard case .failed(.staleLocation) = await store.save(edit) else { return XCTFail("Old location accepted") }
-        let editorEdit = EditSnapshot(id: note.id, collectionToken: note.collectionToken, revision: edit.revision,
+        // The relink used up the revision of the detached draft.
+        XCTAssertEqual(linked.editRevision, edit.revision)
+        let editorEdit = EditSnapshot(id: note.id, collectionToken: note.collectionToken, revision: EditRevision(rawValue: 2),
             baseRevision: edit.baseRevision, text: edit.text, locationRevision: linked.locationRevision)
         _ = await store.submit(editorEdit)
         try await waitUntil { !(await store.hasPendingEdits()) }
@@ -669,6 +1529,36 @@ final class LocationTests: XCTestCase {
         XCTAssertTrue(retained.edits.contains { $0.noteID == note.id && $0.text == "retained draft" })
     }
 
+    func testMoveAndRelinkKeepUnreplayedDraftApartFromNewEdits() async throws {
+        for relinks in [false, true] {
+            let fixture = try TestFixture()
+            let (store, note, directory) = try await setup(fixture)
+            let recovery = await store.recovery
+            // Equal and higher revisions of the new session must not replace this draft.
+            try recovery.write(RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(),
+                originalURL: note.fileURL, folderIdentity: "another folder", baseRevision: note.fileRevision,
+                editRevision: .init(rawValue: 2), text: "earlier draft", createdAt: .distantPast, reason: .saveFailure))
+            let target = directory.appendingPathComponent("target.txt")
+            if relinks {
+                try FileManager.default.removeItem(at: note.fileURL)
+                try Data("target".utf8).write(to: target)
+                _ = try await store.relinkNote(note.id, file: try await store.acquireFile(target),
+                    collectionToken: note.collectionToken, locationRevision: note.locationRevision)
+                XCTAssertFalse(StorageFiles.exists(recovery.url(note.id)))
+            } else {
+                guard case .moved = await move(store, note, to: target).outcome else { return XCTFail("Move failed") }
+            }
+            let updated = await store.records[note.id]
+            let current = try XCTUnwrap(updated)
+            for revision: UInt64 in [2, 3] {
+                _ = await store.submit(EditSnapshot(id: note.id, collectionToken: note.collectionToken,
+                    revision: .init(rawValue: revision), baseRevision: current.fileRevision, text: "new edit \(revision)",
+                    locationRevision: current.locationRevision))
+                XCTAssertEqual(Set(recovery.load().records.map(\.text)), ["earlier draft", "new edit \(revision)"])
+            }
+        }
+    }
+
     func testRelinkDoesNotAutomaticallySaveExportedBuffer() async throws {
         let fixture = try TestFixture()
         let (store, _, directory) = try await setup(fixture)
@@ -685,12 +1575,16 @@ final class LocationTests: XCTestCase {
         try Data("original".utf8).write(to: target)
         _ = try await store.relinkNote(note.id, file: try await store.acquireFile(target),
             collectionToken: note.collectionToken, locationRevision: note.locationRevision)
+        // A fixed wait, twice the save debounce: it shows that no save follows.
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "original")
         let pending = await store.hasPendingEdits()
         XCTAssertFalse(pending)
-        let retained = await store.retainedBuffer(note.id)
-        XCTAssertEqual(retained?.text, "exported draft")
+        // The buffer belonged to the old file. Only the recovery record keeps it now.
+        let buffer = await store.retainedBuffer(note.id)
+        XCTAssertNil(buffer)
+        let retained = await store.retainedRecovery()
+        XCTAssertEqual(retained.edits.map(\.text), ["exported draft"])
     }
 
     func testRelinkRejectsDuplicateAndRemovalForgetsNoteCompletely() async throws {
@@ -837,6 +1731,22 @@ final class DefaultFolderChangeTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: entry.destination, encoding: .utf8), "source")
     }
 
+    func testMovedNotesSkipThePathOfAMissingNoteInTheDestination() async throws {
+        let fixture = try TestFixture()
+        let (store, selection, old) = try await start(fixture)
+        let destination = try directory("Destination", fixture)
+        let missing = destination.appendingPathComponent("note.txt")
+        try Data("other".utf8).write(to: missing)
+        _ = try await store.registerFile(missing, collectionToken: selection.collectionToken)
+        try FileManager.default.removeItem(at: missing)
+        let result = try await store.changeDefaultFolder(to: destination, moveExisting: true, from: selection.collectionToken)
+        let entry = try XCTUnwrap(result.batch?.entries.first)
+        XCTAssertEqual(entry.state, .moved, entry.message ?? "")
+        XCTAssertEqual(entry.destination.lastPathComponent, "Note (2).txt")
+        let record = await store.records[old.id]
+        XCTAssertEqual(record?.fileURL.lastPathComponent, "Note (2).txt")
+    }
+
     func testCheckedMovesOnlyCapturedMembersWithDeterministicCollisionNames() async throws {
         let fixture = try TestFixture()
         let (store, selection, old) = try await start(fixture)
@@ -941,6 +1851,36 @@ final class DefaultFolderChangeTests: XCTestCase {
         do { _ = try await store.retryDefaultFolderChange(try XCTUnwrap(result.batch?.id), from: selection.collectionToken); XCTFail("Obsolete destination accepted") } catch { }
         let note = await store.records[old.id]
         XCTAssertEqual(note?.fileURL, old.fileURL)
+    }
+
+    func testNotesAddedAfterPreparationBelongToTheChange() async throws {
+        for moveExisting in [true, false] {
+            let fixture = try TestFixture()
+            let (store, selection, old) = try await start(fixture)
+            let destination = try directory("Destination", fixture)
+            let prepared = try await store.prepareDefaultFolder(to: destination, moveExisting: moveExisting, from: selection.collectionToken)
+            let created = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+            // The flush inside the commit finds a conflict and puts the draft in the old folder.
+            _ = await store.submit(EditSnapshot(id: old.id, collectionToken: old.collectionToken, revision: EditRevision(rawValue: 1), baseRevision: old.fileRevision, text: "draft"))
+            try Data("external".utf8).write(to: old.fileURL)
+
+            let result = try await store.commitDefaultFolder(prepared)
+
+            let notices = await store.recoveryNotices()
+            let recovered = try XCTUnwrap(notices.first).recoveryNoteID
+            let expected = moveExisting ? destination : selection.url
+            for id in [created.id, recovered] {
+                let record = await store.records[id]
+                XCTAssertEqual(record?.availability, .available)
+                XCTAssertEqual(record?.fileURL.deletingLastPathComponent().path, expected.path)
+                if !moveExisting {
+                    let access = await store.identities.identity(id)?.access, leases = await store.accessLeases[id]
+                    XCTAssertEqual(access?.url.path, selection.url.path)
+                    XCTAssertFalse(leases?.isEmpty ?? true, "A note left behind keeps access to the old folder.")
+                }
+            }
+            XCTAssertEqual(Set(result.batch?.entries.map(\.sourceID) ?? []), moveExisting ? [old.id, created.id, recovered] : [])
+        }
     }
 
     func testCapturedNoteMovedElsewhereCannotBeMovedByBatch() async throws {
@@ -1879,20 +2819,20 @@ extension LocationTests {
         let selection = try await store.openSelectedFolder()
         let original = try await store.registerFile(originalURL, collectionToken: selection.collectionToken)
         let edit = EditSnapshot(id: original.id, collectionToken: selection.collectionToken,
-            revision: EditRevision(rawValue: 1), baseRevision: original.fileRevision, text: "copy me",
+            revision: EditRevision(rawValue: 1), baseRevision: original.fileRevision, text: "caf\u{e9}",
             locationRevision: original.locationRevision)
         _ = await store.submit(edit)
         guard case .failed = await store.save(edit) else { return XCTFail("The save should fail") }
         let blocked = await store.canDispose(original.id)
         XCTAssertFalse(blocked)
 
-        // A copy of different text must not release the note.
-        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "other",
+        // A copy of different text, even in canonically equivalent form, must not release the note.
+        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "cafe\u{301}",
             to: try await store.acquireDestinationFile(otherURL))
         let stillBlocked = await store.canDispose(original.id)
         XCTAssertFalse(stillBlocked)
 
-        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "copy me",
+        _ = try await store.createCopy(from: original, editRevision: edit.revision, text: "caf\u{e9}",
             to: try await store.acquireDestinationFile(copyURL))
         let released = await store.canDispose(original.id)
         let status = await store.status(original.id)
@@ -2092,6 +3032,9 @@ final class CatalogForgettingTests: XCTestCase {
         XCTAssertNil(forgotten.defaultBatches[onlyGone.id])
         XCTAssertEqual(forgotten.defaultBatches[mixed.id]?.entries.map(\.source.id), [kept])
         XCTAssertTrue(forgotten.recoveryLinks.isEmpty)
+
+        XCTAssertNotNil(catalog.forgetting([gone], keepingNoticesOf: [gone]).recoveryLinks[link])
+        XCTAssertTrue(catalog.forgetting([gone, kept], keepingNoticesOf: [gone, kept]).recoveryLinks.isEmpty)
     }
 
     /// A catalog saved before batches were pruned can keep entries for notes it no longer
@@ -2120,10 +3063,12 @@ final class CatalogForgettingTests: XCTestCase {
 
 extension LocationTests {
     /// Each forget path leaves no durable trace: after a restart and the app's window-state
-    /// pruning, the NoteID is in no file under the support directory.
+    /// pruning, the NoteID is in no file under the support directory. A rescan is not a user
+    /// decision to discard text, so it keeps the unsaved draft as a detached record, and the
+    /// notice that names the remaining recovery note.
     func testRemovedNoteLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.removeFromList) }
     func testTrashedNoteLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.trash) }
-    func testRescanDroppingGoneTrashedFileLeavesNoDurableTraceAfterRestart() async throws { try await assertNoDurableTrace(.rescan) }
+    func testRescanDroppingGoneTrashedFileLeavesOnlyDetachedDraftAndNoticeAfterRestart() async throws { try await assertNoDurableTrace(.rescan) }
 
     private enum ForgetPath { case removeFromList, trash, rescan }
 
@@ -2206,7 +3151,15 @@ extension LocationTests {
         XCTAssertNotNil(pruned.notes[keptID], file: file, line: line)
         try await metadata.saveCollection(pruned)
 
-        XCTAssertEqual(Self.filesContaining(needle, under: fixture.root), [], file: file, line: line)
+        let detached = await restarted.recovery.load().records.filter { $0.noteID == goneID }
+        XCTAssertEqual(detached.map(\.text), path == .rescan ? ["journaled"] : [], file: file, line: line)
+        XCTAssertTrue(detached.allSatisfy(\.trackingRemoved), file: file, line: line)
+        let final = try CatalogPersistence.load(at: catalogURL)
+        XCTAssertNil(final.notes[goneID], file: file, line: line)
+        XCTAssertFalse(final.defaultBatches.values.contains { $0.entries.contains { $0.source.id == goneID } }, file: file, line: line)
+        XCTAssertEqual(final.recoveryLinks.values.map(\.recoveryNoteID), path == .rescan ? [keptID] : [], file: file, line: line)
+        XCTAssertEqual(Set(Self.filesContaining(needle, under: fixture.root)),
+            Set(detached.map { $0.id.uuidString + ".json" } + (path == .rescan ? ["collection.json"] : [])), file: file, line: line)
         XCTAssertEqual(Self.filesContaining(Data(goneID.rawValue.uuidString.lowercased().utf8), under: fixture.root), [], file: file, line: line)
     }
 
@@ -2249,5 +3202,330 @@ extension LocationTests {
         running.state = .running
         catalog.defaultBatches = [running.id: running]
         XCTAssertNotNil(catalog.pruningFinished().operations[doneOp.id], "a running batch may still need the finished operation")
+    }
+}
+
+/// Relinks, renewed access, registration, and names of files that exist on disk.
+final class LocationBindingTests: XCTestCase {
+    private var hooks: FolderAccessHooks {
+        FolderAccessHooks(bookmark: { Data($0.path.utf8) }, resolve: { (URL(fileURLWithPath: String(decoding: $0, as: UTF8.self)), false) }, start: { _ in true }, stop: { _ in })
+    }
+
+    private func folder(_ name: String, in fixture: TestFixture) throws -> URL {
+        let url = fixture.root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func start(_ fixture: TestFixture) async throws -> (NoteStore, FolderSelection) {
+        let store = try NoteStore(support: fixture.root, timing: StoreTiming(saveDebounce: .seconds(3600)), folderAccessHooks: hooks)
+        return (store, try await store.openSelectedFolder())
+    }
+
+    private func edit(_ note: NoteSnapshot, _ revision: UInt64, _ text: String) -> EditSnapshot {
+        EditSnapshot(id: note.id, collectionToken: note.collectionToken, revision: EditRevision(rawValue: revision),
+            baseRevision: note.fileRevision, text: text, locationRevision: note.locationRevision)
+    }
+
+    /// A note with an unsaved draft whose file is gone, and another file with the same bytes.
+    private func prepareRelink(_ fixture: TestFixture) async throws -> (store: NoteStore, note: NoteSnapshot, target: URL) {
+        let (store, selection) = try await start(fixture)
+        let directory = try folder("External", in: fixture)
+        let source = directory.appendingPathComponent("source.txt"), target = directory.appendingPathComponent("target.txt")
+        try Data("same bytes".utf8).write(to: source)
+        try Data("same bytes".utf8).write(to: target)
+        let note = try await store.registerFile(source, collectionToken: selection.collectionToken)
+        _ = await store.submit(edit(note, 5, "old draft"))
+        try FileManager.default.removeItem(at: source)
+        return (store, note, target)
+    }
+
+    private func relink(_ store: NoteStore, _ note: NoteSnapshot, to target: URL) async throws -> NoteSnapshot {
+        try await store.relinkNote(note.id, file: try await store.acquireFile(target),
+            collectionToken: note.collectionToken, locationRevision: note.locationRevision)
+    }
+
+    func testRenewedAccessRecordsTheNewFolder() async throws {
+        for toDefault in [false, true] {
+            let fixture = try TestFixture()
+            let (store, selection) = try await start(fixture)
+            let source = try folder("A", in: fixture).appendingPathComponent("note.txt")
+            try Data("text".utf8).write(to: source)
+            let note = try await store.registerFile(source, collectionToken: selection.collectionToken)
+            let target = (toDefault ? selection.url : try folder("B", in: fixture)).appendingPathComponent("note.txt")
+            try FileManager.default.moveItem(at: source, to: target)
+            let renewed = try await relink(store, note, to: target)
+            guard case .saved = await store.save(edit(renewed, 1, "edited")) else { return XCTFail("Save failed, default=\(toDefault)") }
+            let destination = try folder("C", in: fixture).appendingPathComponent("note.txt")
+            let moved = await store.moveNote(note.id, to: destination, collectionToken: note.collectionToken,
+                locationRevision: renewed.locationRevision, editRevision: nil)
+            guard case .moved = moved.outcome else { return XCTFail("Move failed, default=\(toDefault): \(moved)") }
+            XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "edited")
+        }
+    }
+
+    func testDraftSurvivesFailedSaveAfterRenewedAccess() async throws {
+        // The first round fails the save after renewal. The second also keeps the journal of the old folder.
+        for staleJournal in [false, true] {
+            let fixture = try TestFixture()
+            let failing = Mutex(true)
+            let store = try NoteStore(support: fixture.root, fault: {
+                if $0 == .beforeReplacement, failing.withLock({ $0 }) { throw NoteOperationError.permissionDenied }
+            }, folderAccessHooks: hooks)
+            let selection = try await store.openSelectedFolder()
+            let source = try folder("A", in: fixture).appendingPathComponent("note.txt")
+            try Data("text".utf8).write(to: source)
+            let note = try await store.registerFile(source, collectionToken: selection.collectionToken)
+            _ = await store.save(edit(note, 1, "draft"))
+            let journal = await store.recovery.url(note.id)
+            let old = try Data(contentsOf: journal)
+            let target = try folder("B", in: fixture).appendingPathComponent("note.txt")
+            try FileManager.default.moveItem(at: source, to: target)
+            _ = try? await relink(store, note, to: target)
+            if staleJournal { try old.write(to: journal) }
+
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            _ = try await restarted.openSelectedFolder()
+            try await restarted.flush()
+            XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "draft", "staleJournal=\(staleJournal)")
+        }
+    }
+
+    func testRenewedAccessKeepsTheNoteRegisteredAtThatPath() async throws {
+        let fixture = try TestFixture()
+        let (store, selection) = try await start(fixture)
+        let first = try folder("A", in: fixture).appendingPathComponent("note.txt")
+        let second = try folder("B", in: fixture).appendingPathComponent("note.txt")
+        try Data("first".utf8).write(to: first)
+        try Data("second".utf8).write(to: second)
+        let note = try await store.registerFile(first, collectionToken: selection.collectionToken)
+        let other = try await store.registerFile(second, collectionToken: selection.collectionToken)
+        _ = try FileManager.default.replaceItemAt(second, withItemAt: first, options: .usingNewMetadataOnly)
+        try? FileManager.default.removeItem(at: first)
+        _ = try? await relink(store, note, to: second)
+        let registered = await store.registeredNoteIDs()
+        XCTAssertEqual(registered, [note.id, other.id])
+    }
+
+    func testOldDraftNeverReachesTheLinkedFile() async throws {
+        let fixture = try TestFixture()
+        let (store, note, target) = try await prepareRelink(fixture)
+        let linked = try await relink(store, note, to: target)
+        let renewed = try await store.renewFileAccess(note.id, file: try await store.acquireFile(target),
+            collectionToken: linked.collectionToken, locationRevision: linked.locationRevision)
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "same bytes")
+        let source = try await store.copySource(note.id, collectionToken: note.collectionToken)
+        XCTAssertEqual(source.text, "same bytes")
+        XCTAssertEqual(source.editRevision, linked.editRevision)
+        // An editor continues from the revision of the detached draft, also after a later reconcile.
+        try await store.reconcile(collectionToken: note.collectionToken)
+        let current = await store.records[note.id]
+        XCTAssertEqual(current?.editRevision, EditRevision(rawValue: 5))
+        let copyURL = target.deletingLastPathComponent().appendingPathComponent("copy.txt")
+        let copy = try await store.createCopy(from: renewed, editRevision: renewed.editRevision, text: renewed.text,
+            to: try await store.acquireDestinationFile(copyURL))
+        XCTAssertEqual(copy.text, "same bytes")
+        let recovery = await store.retainedRecovery()
+        XCTAssertEqual(recovery.edits.map(\.text), ["old draft"])
+        guard case .saved = await store.save(edit(renewed, 6, "new edit")) else { return XCTFail("New edit was not saved") }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "new edit")
+    }
+
+    func testFailedRelinkKeepsTheJournalAndThePendingEdit() async throws {
+        let fixture = try TestFixture()
+        let (store, note, target) = try await prepareRelink(fixture)
+        let recovery = await store.recovery
+        let journal = try XCTUnwrap(recovery.active(note.id))
+        // The catalog cannot be replaced, but Recovery stays writable.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.root.path) }
+        do {
+            _ = try await relink(store, note, to: target)
+            XCTFail("The catalog write should fail")
+        } catch {}
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.root.path)
+        XCTAssertEqual(recovery.active(note.id), journal)
+        XCTAssertEqual(recovery.load().records, [journal])
+        let retainedFiles = try FileManager.default.contentsOfDirectory(atPath: recovery.root.appendingPathComponent("Retained").path)
+        XCTAssertEqual(retainedFiles, [])
+        let pending = await store.pending[note.id]
+        XCTAssertEqual(pending?.text, "old draft")
+        // The next attempt works.
+        _ = try await relink(store, note, to: target)
+        XCTAssertNil(recovery.active(note.id))
+        XCTAssertEqual(recovery.load().records.map(\.text), ["old draft"])
+    }
+
+    func testJournalLeftByACrashAfterRelinkIsNotReplayed() async throws {
+        let fixture = try TestFixture()
+        let (store, note, target) = try await prepareRelink(fixture)
+        let slot = await store.recovery.url(note.id)
+        let journal = try Data(contentsOf: slot)
+        _ = try await relink(store, note, to: target)
+        // The state between the catalog commit and the removal of the journal.
+        try journal.write(to: slot)
+        let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+        let selection = try await restarted.openSelectedFolder()
+        XCTAssertEqual(selection.notes.map(\.text), ["same bytes"])
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "same bytes")
+        XCTAssertFalse(StorageFiles.exists(slot))
+        let recovery = await restarted.retainedRecovery()
+        XCTAssertEqual(recovery.edits.map(\.text), ["old draft"])
+    }
+
+    func testReaddedOriginalOfARecoveredNoteKeepsItsIdentity() async throws {
+        let fixture = try TestFixture()
+        let (store, selection) = try await start(fixture)
+        let directory = try folder("External", in: fixture)
+        let source = directory.appendingPathComponent("note.txt"), moved = directory.appendingPathComponent("moved.txt")
+        try Data("text".utf8).write(to: source)
+        let note = try await store.registerFile(source, collectionToken: selection.collectionToken)
+        let pending = edit(note, 1, "draft")
+        _ = await store.submit(pending)
+        try FileManager.default.moveItem(at: source, to: moved)
+        _ = await store.promote(pending, original: source, missing: true)
+        let published = await store.records[note.id]
+        XCTAssertNil(published)
+        let added = try await store.registerFile(moved, collectionToken: selection.collectionToken)
+        XCTAssertEqual(added.id, note.id)
+        XCTAssertEqual(added.text, "text")
+        let registered = await store.registeredNoteIDs()
+        XCTAssertEqual(registered.count, 2, "The note and its recovery note")
+    }
+
+    func testSymlinkedFolderCannotRegisterATakenPathAgain() async throws {
+        let fixture = try TestFixture()
+        let (store, selection) = try await start(fixture)
+        let directory = try folder("Real", in: fixture)
+        let alias = fixture.root.appendingPathComponent("Alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
+        let source = directory.appendingPathComponent("note.txt")
+        try Data("text".utf8).write(to: source)
+        let note = try await store.registerFile(source, collectionToken: selection.collectionToken)
+        try FileManager.default.moveItem(at: source, to: fixture.root.appendingPathComponent("elsewhere.txt"))
+        try Data("replacement".utf8).write(to: source)
+        do {
+            _ = try await store.registerFile(alias.appendingPathComponent("note.txt"), collectionToken: selection.collectionToken)
+            XCTFail("One path was registered twice")
+        } catch { XCTAssertEqual(error as? NoteOperationError, .conflict) }
+        let registered = await store.registeredNoteIDs()
+        XCTAssertEqual(registered, [note.id])
+    }
+
+    func testAppleDoubleFileIsNotANote() async throws {
+        let fixture = try TestFixture()
+        let (store, selection) = try await start(fixture)
+        let directory = try folder("External", in: fixture)
+        let companion = directory.appendingPathComponent("._note.md"), note = directory.appendingPathComponent("._user.md")
+        let bytes = Data([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00])
+        try bytes.write(to: companion)
+        try Data("a real note".utf8).write(to: note)
+        let results = await store.registerFiles([companion, note], collectionToken: selection.collectionToken)
+        guard case .failure = results[0].outcome else { return XCTFail("The metadata file was registered") }
+        XCTAssertEqual(try results[1].outcome.get().text, "a real note")
+        XCTAssertEqual(try Data(contentsOf: companion), bytes)
+    }
+
+    func testDefaultFolderChangeClearsTheFailureOfAnAdoptedNote() async throws {
+        let fixture = try TestFixture()
+        let denied = Mutex(false)
+        var injected = hooks
+        injected.resolve = { data in
+            let url = URL(fileURLWithPath: String(decoding: data, as: UTF8.self))
+            if url.pathExtension == "txt", denied.withLock({ $0 }) { throw CocoaError(.fileReadNoPermission) }
+            return (url, false)
+        }
+        let store = try NoteStore(support: fixture.root, folderAccessHooks: injected)
+        let selection = try await store.openSelectedFolder()
+        let directory = try folder("New default", in: fixture)
+        let url = directory.appendingPathComponent("note.txt")
+        try Data("text".utf8).write(to: url)
+        let note = try await store.registerFile(url, collectionToken: selection.collectionToken)
+        denied.withLock { $0 = true }
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let failed = await store.records[note.id]
+        XCTAssertNotNil(failed?.accessFailure)
+        _ = try await store.changeDefaultFolder(to: directory, moveExisting: false, from: selection.collectionToken)
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let adopted = await store.records[note.id]
+        XCTAssertNil(adopted?.accessFailure)
+        XCTAssertEqual(adopted?.availability, .available)
+    }
+
+    func testFinderSlashNamesMoveAndConvert() async throws {
+        let fixture = try TestFixture()
+        let (store, selection) = try await start(fixture)
+        try Data("text".utf8).write(to: selection.url.appendingPathComponent("a:b.txt"))
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let prepared = try await store.prepareFormatConversion(to: .markdown, collectionToken: selection.collectionToken)
+        let converted = try await store.convertFormat(XCTUnwrap(prepared))
+        guard case .converted? = converted.entries.first?.outcome else { return XCTFail("Not converted: \(converted)") }
+        let directory = try folder("New default", in: fixture)
+        try Data("occupied".utf8).write(to: directory.appendingPathComponent("a:b.md"))
+        let result = try await store.changeDefaultFolder(to: directory, moveExisting: true, from: selection.collectionToken)
+        XCTAssertEqual(result.batch?.entries.map(\.state), [.moved])
+        let target = directory.appendingPathComponent("a:b (2).md")
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "text")
+        let records = await store.records
+        let note = try XCTUnwrap(records.values.first { $0.fileURL.lastPathComponent == target.lastPathComponent })
+        let moved = await store.moveNote(note.id, to: try folder("Other", in: fixture).appendingPathComponent("a:b.md"),
+            collectionToken: note.collectionToken, locationRevision: note.locationRevision, editRevision: nil)
+        guard case .moved = moved.outcome else { return XCTFail("Move To failed: \(moved)") }
+    }
+
+    func testLongNamesNeverLeaveAnUnfinishedMove() async throws {
+        let fixture = try TestFixture()
+        let (store, selection) = try await start(fixture)
+        let name = String(repeating: "é", count: 126) + ".md"
+        XCTAssertEqual(name.utf8.count, 255)
+        try Data("text".utf8).write(to: selection.url.appendingPathComponent(name))
+        try await store.reconcile(collectionToken: selection.collectionToken)
+        let prepared = try await store.prepareFormatConversion(to: .text, collectionToken: selection.collectionToken)
+        let converted = try await store.convertFormat(XCTUnwrap(prepared))
+        guard case .failed(.invalidFilename)? = converted.entries.first?.outcome else { return XCTFail("Unexpected: \(converted)") }
+        let unfinished = await store.unfinishedLocationOperations()
+        XCTAssertTrue(unfinished.isEmpty)
+        let directory = try folder("New default", in: fixture)
+        try Data("occupied".utf8).write(to: directory.appendingPathComponent(name))
+        let result = try await store.changeDefaultFolder(to: directory, moveExisting: true, from: selection.collectionToken)
+        XCTAssertEqual(result.batch?.entries.map(\.state), [.moved])
+        XCTAssertEqual(Set(try StorageFiles.childNames(directory).map { $0.precomposedStringWithCanonicalMapping }),
+            [name, String(repeating: "é", count: 124) + " (2).md"])
+    }
+
+    func testMoveEndsWhenTheVolumeRefusesTheName() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, fault: {
+            if $0 == .moveFilesystem { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENAMETOOLONG)) }
+        }, folderAccessHooks: hooks)
+        let selection = try await store.openSelectedFolder()
+        let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+        let moved = await store.moveNote(note.id, to: selection.url.appendingPathComponent("long.md"),
+            collectionToken: note.collectionToken, locationRevision: note.locationRevision, editRevision: nil)
+        guard case .failed(.invalidFilename) = moved.outcome else { return XCTFail("Unexpected: \(moved)") }
+        let unfinished = await store.unfinishedLocationOperations()
+        XCTAssertTrue(unfinished.isEmpty)
+        XCTAssertTrue(StorageFiles.exists(note.fileURL))
+    }
+
+    func testTrashUsesTheSelectedFolderGrantWithoutAFileGrant() async throws {
+        let fixture = try TestFixture()
+        var folderOnly = hooks
+        folderOnly.bookmark = { url in
+            guard url.pathExtension.isEmpty else { throw CocoaError(.fileReadNoPermission) }
+            return Data(url.path.utf8)
+        }
+        let trash = try folder("Trash", in: fixture)
+        let service = TrashService(move: { source in
+            let target = trash.appendingPathComponent(source.lastPathComponent)
+            try FileManager.default.moveItem(at: source, to: target)
+            return target
+        })
+        let store = try NoteStore(support: fixture.root, trashService: service, folderAccessHooks: folderOnly)
+        let selection = try await store.setUpNotesFolder(try folder("Chosen", in: fixture))
+        let note = try await store.create(in: selection.url, collectionToken: selection.collectionToken)
+        try await store.moveToTrash(note.id, collectionToken: selection.collectionToken)
+        XCTAssertFalse(StorageFiles.exists(note.fileURL))
+        XCTAssertTrue(StorageFiles.exists(trash.appendingPathComponent(note.fileURL.lastPathComponent)))
     }
 }

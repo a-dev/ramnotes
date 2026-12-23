@@ -7,8 +7,9 @@ CONFIGURATION, SPARKLE_FEED_URL, SPARKLE_PUBLIC_ED_KEY, and SPARKLE_TEST_FEED
 from the build environment. Debug builds must leave feed and key empty unless
 SPARKLE_TEST_FEED=YES, in which case they must provide a loopback fixture feed
 and a valid base64-encoded 32-byte Ed25519 public key. Release builds require
-an HTTPS feed URL and the same public-key format. This script never generates
-or stores private keys and performs no network access.
+an HTTPS feed URL and the same public-key format. Generated Release plists
+always require a signed feed. This script never generates or stores private keys
+and performs no network access.
 """
 
 import base64
@@ -103,7 +104,8 @@ def validate(configuration: str, feed: str, key: str, test_feed: str) -> None:
 def write_target_plist(output_path: str, base_path: str, configuration: str, feed: str, key: str, test_feed: str) -> None:
     with Path(base_path).open("rb") as source:
         info = plistlib.load(source)
-    for name in ("SUFeedURL", "SUPublicEDKey", "SUEnableAutomaticChecks", "SUAllowsAutomaticUpdates", "RNUpdateMode"):
+    for name in ("SUFeedURL", "SUPublicEDKey", "SUEnableAutomaticChecks", "SUAllowsAutomaticUpdates", "RNUpdateMode",
+                 "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
         info.pop(name, None)
 
     info["SUEnableInstallerLauncherService"] = True
@@ -112,6 +114,9 @@ def write_target_plist(output_path: str, base_path: str, configuration: str, fee
     if configuration == "Release":
         info["SUFeedURL"] = feed
         info["SUPublicEDKey"] = key
+        # Sparkle refuses to start with a signed feed unless it also verifies archives before extraction.
+        info["SURequireSignedFeed"] = True
+        info["SUVerifyUpdateBeforeExtraction"] = True
         info["RNUpdateMode"] = "release"
     elif test_feed == "YES":
         info["SUFeedURL"] = feed

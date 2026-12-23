@@ -13,6 +13,7 @@ extension NoteOperationError: LocalizedError {
         case .permissionDenied: String(localized: "Permission to write the notes folder was denied.", comment: "Error when macOS denies write access to the notes folder")
         case .unavailable: String(localized: "The note or notes folder is unavailable.", comment: "Error when the note or its folder cannot be reached")
         case .unsupportedEncoding: String(localized: "The file is not valid UTF-8.", comment: "Error when a file cannot be read as text. Keep UTF-8 unchanged")
+        case .fileTooLarge: String(localized: "The note is larger than the \(StorageFiles.noteSizeLimit.formatted(.byteCount(style: .file))) limit.", comment: "Error when a note file, or the text to save, is over the size limit. The value is a size such as 20 MB")
         case let .inputOutput(message): String(localized: message)
         case let .unfinishedMove(destination):
             String(localized: "Finish the interrupted move to \(PathIsolation.isolate(destination.path)) before choosing another location.", comment: "Error; value is the destination file path")

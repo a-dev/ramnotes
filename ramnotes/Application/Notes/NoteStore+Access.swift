@@ -37,30 +37,53 @@ extension NoteStore {
         var custom: [NoteLocationRecord] = []
         let unfinished = Set(unfinishedLocationOperations().map(\.noteID))
         // Several IDs can share a path, so collisions check for any other owner.
-        func pathOwners() -> [String: Set<NoteID>] {
-            identities.catalog.notes.reduce(into: [:]) { $0[$1.value.path, default: []].insert($1.key) }
+        var paths = FolderPaths()
+        // A file is in the Trash exactly when its folder is, and the lookup is slow.
+        var trashFolders: [String: Bool] = [:]
+        func isInTrash(_ url: URL) -> Bool {
+            let folder = StorageFiles.parentPath(url.path), contained = trashFolders[folder] ?? trashService.contains(url)
+            trashFolders[folder] = contained
+            return contained
         }
-        var owners = pathOwners()
+        var owners: [String: Set<NoteID>]?
+        func holders(of target: URL, except id: NoteID) -> Set<NoteID> {
+            if requestedID != nil {
+                // A save checks one note. Resolve only folders that hold the same filename, so an
+                // unreachable volume of another note cannot stall it.
+                return Set(identities.catalog.notes.values.filter {
+                    let url = URL(fileURLWithPath: $0.path)
+                    return $0.id != id && url.lastPathComponent == target.lastPathComponent && paths.comparisonPath(url) == paths.comparisonPath(target)
+                }.map(\.id))
+            }
+            let all = owners ?? identities.catalog.notes.reduce(into: [:]) {
+                $0[paths.comparisonPath(URL(fileURLWithPath: $1.value.path)), default: []].insert($1.key)
+            }
+            owners = all
+            return all[paths.comparisonPath(target), default: []].subtracting([id])
+        }
         for original in identities.mapping {
             if let requestedID, original.id != requestedID { continue }
             if unfinished.contains(original.id) {
                 var retained = original
-                if (try? StorageFiles.supported(URL(fileURLWithPath: original.path))) != true {
+                if !holdsOwnFile(original) {
                     retained.availability = .unavailable(reason: String(localized: "A location operation needs retry or review.", comment: "Reason shown for a note whose unfinished move or rename must be retried"))
                 }
                 custom.append(retained)
                 continue
             }
-            let oldURL = URL(fileURLWithPath: original.path).standardizedFileURL
-            let wasDefault = oldURL.deletingLastPathComponent() == defaultURL.standardizedFileURL
+            let wasDefault = paths.isFile(original.path, in: defaultURL)
             guard !wasDefault || original.fileAccess != nil else { continue }
+            if wasDefault, unchanged.contains(original.id) { continue }
+            let oldURL = URL(fileURLWithPath: original.path).standardizedFileURL
             if wasDefault {
-                if unchanged.contains(original.id) { continue }
                 // The default-folder scanner owns replacements at the same path.
                 // Only a bookmark that follows this note outside that path needs file restoration.
                 guard let data = original.fileAccess?.bookmark,
                       let resolved = try? folderAccess.hooks.resolve(data),
-                      resolved.url.standardizedFileURL != oldURL else { continue }
+                      !StorageFiles.sameFile(resolved.url, oldURL) else { continue }
+                // The scan matches the files of this folder by resource ID. After a swap, a bookmark
+                // can name the file of another note, so it is not evidence here.
+                if original.resource != nil, Self.sameDirectory(resolved.url.deletingLastPathComponent(), defaultURL) { continue }
             }
             var location = original
             do {
@@ -71,24 +94,53 @@ extension NoteStore {
                 defer { withExtendedLifetime(restored) {} }
                 let file = restored.0
                 let target = file.url
-                guard owners[target.path, default: []].subtracting([original.id]).isEmpty else {
-                    throw NoteOperationError.conflict
+                var holders = holders(of: target, except: original.id)
+                // A finished move can take the path of a missing note. That note stays listed without a parent
+                // identity. It does not contest this file, also after an outside save changes the file ID,
+                // unless its own original came back.
+                if original.parentResource != nil, StorageFiles.sameFile(target, oldURL) {
+                    let resource = try StorageFiles.fileResourceID(target)
+                    holders = holders.filter {
+                        guard let holder = identities.identity($0) else { return true }
+                        return holder.parentResource != nil || (resource != nil && holder.resource == resource)
+                    }
+                }
+                if !holders.isEmpty {
+                    // A swap or an overwriting rename put this note's own file at the path of another note.
+                    // Storing one note here would evict the other. The scan matches both files by
+                    // resource ID, and one catalog write stores both locations. An unfinished move of a
+                    // holder keeps its registration, because eviction would erase the operation.
+                    guard requestedID == nil, holders.isDisjoint(with: unfinished), original.access == nil, !isInTrash(target),
+                          let resource = original.resource, try StorageFiles.fileResourceID(target) == resource,
+                          holders.allSatisfy({ identities.identity($0)?.resource.map { $0 != resource } == true }) else {
+                        throw NoteOperationError.conflict
+                    }
+                    accessLeases[original.id] = [file]
+                    accessFailures[original.id] = nil
+                    location.path = target.path
+                    location.availability = .available
+                    if !Self.sameDirectory(target.deletingLastPathComponent(), defaultURL) { custom.append(location) }
+                    continue
                 }
                 location.fileAccess = restored.1
                 location.access = nil
-                if target != oldURL {
+                if !StorageFiles.sameFile(target, oldURL) {
                     location.path = target.path
                     location.parentResource = try? StorageFiles.resourceID(target.deletingLastPathComponent())
                     location.revision.advance()
+                    // A bookmark resolves by path first, so one made at the old path can later name a new file there.
+                    if let bookmark = try? folderAccess.hooks.bookmark(target) {
+                        location.fileAccess = NoteAccessDescriptor(url: target, bookmark: bookmark, scope: .file)
+                    }
                 }
-                location.availability = trashService.contains(target) ? .trashed : .available
+                location.availability = isInTrash(target) ? .trashed : .available
                 var updated = identities
                 _ = updated.remember(location)
                 // Never release a legacy parent before the file descriptor is on disk.
                 if updated.catalog.notes != identities.catalog.notes {
                     try fault(.accessMigrationCatalog)
                     try writeIdentities(updated)
-                    owners = pathOwners()
+                    owners = nil
                 }
                 accessLeases[location.id] = [file]
                 accessFailures[location.id] = nil
@@ -106,7 +158,7 @@ extension NoteStore {
                     : failure
                 location.availability = StorageFiles.isMissing(oldURL) ? .missingOriginal : .unavailable(reason: error.localizedDescription)
             }
-            if URL(fileURLWithPath: location.path).deletingLastPathComponent().standardizedFileURL != defaultURL.standardizedFileURL {
+            if !Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), defaultURL) {
                 custom.append(location)
             }
         }
@@ -123,7 +175,7 @@ extension NoteStore {
             if try StorageFiles.fileResourceID(restored.0.url) != original.resource {
                 // Preserve the existing observed-replacement rule. This authorizes reading,
                 // never replaying an old buffer: save still checks identity and base revision.
-                guard restored.0.url.standardizedFileURL.path == original.path,
+                guard StorageFiles.sameFile(restored.0.url, URL(fileURLWithPath: original.path)),
                       let parent = original.parentResource,
                       try StorageFiles.resourceID(restored.0.url.deletingLastPathComponent()) == parent else {
                     throw NoteOperationError.conflict
@@ -149,7 +201,7 @@ extension NoteStore {
         guard try StorageFiles.supported(target) else { throw NoteOperationError.unavailable }
         let resource = try StorageFiles.fileResourceID(target)
         if resource != original.resource {
-            guard target.standardizedFileURL.path == original.path,
+            guard StorageFiles.sameFile(target, oldURL),
                   let expectedParent = original.parentResource,
                   try StorageFiles.resourceID(parent.url) == expectedParent else { throw NoteOperationError.conflict }
         }
@@ -159,7 +211,7 @@ extension NoteStore {
             bookmark: try folderAccess.hooks.bookmark(target), scope: .file)
         // Resolve the newly encoded bookmark before replacing the legacy descriptor.
         let checked = try verified(fileDescriptor)
-        guard checked.0.url.standardizedFileURL == target.standardizedFileURL,
+        guard StorageFiles.sameFile(checked.0.url, target),
               try StorageFiles.fileResourceID(checked.0.url) == resource else { throw NoteOperationError.conflict }
         return (checked.0, checked.1, parent)
     }
@@ -169,13 +221,12 @@ extension NoteStore {
     func registerCustomFile(_ url: URL, parent: FolderLease) throws -> NoteSnapshot {
         guard folder != nil else { throw NoteOperationError.unavailable }
         let parent = try folderAccess.acquire(parent.url)
-        guard url.deletingLastPathComponent().standardizedFileURL == parent.url.standardizedFileURL,
+        guard Self.sameDirectory(url.deletingLastPathComponent(), parent.url),
               try StorageFiles.supported(url) else { throw NoteOperationError.unavailable }
         let file = try folderAccess.acquireFile(url)
         let resource = try StorageFiles.fileResourceID(url)
         if let existing = identities.mapping.first(where: { $0.resource != nil && $0.resource == resource }) {
-            guard URL(fileURLWithPath: existing.path).resolvingSymlinksInPath().standardizedFileURL ==
-                  url.resolvingSymlinksInPath().standardizedFileURL else { throw NoteOperationError.conflict }
+            guard StorageFiles.sameFile(URL(fileURLWithPath: existing.path), url) else { throw NoteOperationError.conflict }
             return try read(existing.id, collectionToken: collectionToken)
         }
         guard identities.identity(atPath: url.path, parentResource: try StorageFiles.resourceID(parent.url)) == nil else {

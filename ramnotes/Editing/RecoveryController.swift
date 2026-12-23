@@ -16,6 +16,8 @@ protocol RecoveryHost: AnyObject {
     var recoveryBlocked: Bool { get }
     func showMessage(_ text: String)
     func refreshList()
+    /// An editor's text changed. Comes once per keystroke.
+    func noteTextChanged()
     func showList()
     func revealNote(_ id: NoteID)
     func persistMetadata()
@@ -48,9 +50,13 @@ final class RecoveryController {
         didSet {
             for record in oldValue where !retainedEdits.contains(where: { $0.id == record.id }) {
                 announcements.update(nil, for: record.id.uuidString)
+                if !NSApp.isHidden, let window = recoveryWindows[record.id]?.window, !window.isVisible, !window.isMiniaturized {
+                    recoveryWindows[record.id] = nil
+                }
             }
             for record in retainedEdits {
-                announcements.update(String(localized: "Recovery text is available for \(PathIsolation.isolate(record.originalURL.lastPathComponent)). Use Open Preserved Text on its note.", comment: "VoiceOver announcement. The value is a file name. Open Preserved Text must match the translated context menu item"),
+                announcements.update(!needsAttention(record) ? nil : isListed(record) ? Self.listedText(record)
+                                        : String(localized: "Recovery text is available for \(PathIsolation.isolate(record.originalURL.lastPathComponent)). Use Open Preserved Text on its note.", comment: "VoiceOver announcement. The value is a file name. Open Preserved Text must match the translated context menu item"),
                                      for: record.id.uuidString)
             }
             if oldValue != retainedEdits { refreshList() }
@@ -90,7 +96,7 @@ final class RecoveryController {
             blocked: blocked,
             notices: recoveryNotices.values
                 .sorted { $0.recoveryURL.path < $1.recoveryURL.path },
-            records: retainedEdits)
+            records: retainedEdits.filter(isListed).sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) })
         guard presentation != recoveryPresentation else { return }
         recoveryPresentation = presentation
         rebuildCount += 1
@@ -103,8 +109,14 @@ final class RecoveryController {
             let text = notice.originalMissing
                 ? String(localized: "Original missing. Local text preserved: \(name)", comment: "Note list footer about a recovery note. The value is the original file name")
                 : String(localized: "External change. Local text preserved: \(name)", comment: "Note list footer about a recovery note. The value is the original file name")
-            stack.addArrangedSubview(FooterMessage(text, toolTip: notice.originalURL.path) { [weak self] in
+            stack.addArrangedSubview(FooterMessage(text, toolTip: PathIsolation.isolate(notice.originalURL.path)) { [weak self] in
                 self?.reveal(notice)
+            })
+        }
+        for record in presentation.records {
+            stack.addArrangedSubview(FooterMessage(Self.listedText(record), toolTip: PathIsolation.isolate(record.originalURL.path),
+                help: String(localized: "Open Preserved Text", comment: "Note row context menu item that opens the text kept for an unavailable note")) { [weak self] in
+                self?.openRetained(record)
             })
         }
         for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
@@ -175,7 +187,7 @@ final class RecoveryController {
         controller.editor.contentChanged = { [weak self] note in
             guard note.collectionToken == self?.folder?.collectionToken else { return }
             self?.host?.folderState.apply(.changed(note))
-            self?.refreshList()
+            self?.host?.noteTextChanged()
         }
         if let store {
             Task { [weak controller] in
@@ -183,7 +195,7 @@ final class RecoveryController {
                 if let status = await store.status(controller.editor.note.id) {
                     controller.editor.receive(status)
                     // The warning already appeared in an earlier window for this note.
-                    if case .recoverable = status { controller.dismissRecoveryWarning() }
+                    if case .recoverable = status { controller.hideRecoveryBanner() }
                 }
                 else if controller.editor.note.availability != .available { controller.display(.failed(controller.editor.state.currentRevision, .unavailable, journaled: false)) }
             }
@@ -204,11 +216,11 @@ final class RecoveryController {
             guard let note = controller?.editor.note else { return }
             self?.showLocation?(note, onDismiss)
         }
-        controller.exportRequested = { [weak controller] in
-            guard let controller, let window = controller.window else { return }
+        controller.exportRequested = { [weak self, weak controller] in
+            guard let self, let controller, let window = controller.window else { return }
             let panel = NSSavePanel()
             NoteFilePanelTypes.configureSavePanel(panel, sourceURL: controller.editor.note.fileURL,
-                defaultFormat: self.settings.defaultNewFileFormat,
+                defaultFormat: settings.defaultNewFileFormat,
                 suggestedBaseName: String(localized: "Recovered note", comment: "Suggested filename for an exported recovered note, without extension"))
             panel.beginSheetModal(for: window) { response in
                 Task { @MainActor in controller.restoreRecoveryActionFocus(to: "Export") }
@@ -243,20 +255,43 @@ final class RecoveryController {
         if let id = sourceID(of: notice), notes[id] != nil { return id }
         return notes[notice.recoveryNoteID] != nil ? notice.recoveryNoteID : nil
     }
+    /// True for text that no note can show or save: detached text, text of a note without a row, and a
+    /// journal that the open file did not take. The footer lists it until the user discards it.
+    private func isListed(_ record: RetainedEditSummary) -> Bool {
+        guard windows?.windows[record.noteID] == nil || record.custody != .live else { return false }
+        guard let note = notes[record.noteID] else { return true }
+        return record.custody == .detached || (record.custody == .waiting && note.availability == .available)
+    }
+    /// False for an edit that its available note is still saving.
+    private func needsAttention(_ record: RetainedEditSummary) -> Bool {
+        record.custody != .live || notes[record.noteID]?.availability != .available
+    }
+    private static func listedText(_ record: RetainedEditSummary) -> String {
+        String(localized: "Preserved text: \(PathIsolation.isolate(record.originalURL.lastPathComponent))", comment: "Note list footer line and VoiceOver announcement about text that is no longer part of a note. A click opens it. The value is the original file name")
+    }
     /// Show a card warning while retained text needs attention.
     func cardIssue(for id: NoteID) -> String? {
-        if retainedEdit(for: id) != nil {
+        if retainedEdit(for: id) != nil, notes[id]?.availability != .available {
             return String(localized: "Original unavailable. Local text preserved.", comment: "Line below a note card title about retained text")
         }
         return nil
     }
-    /// Retained text for a note whose original is unavailable, if any.
-    func retainedEdit(for id: NoteID) -> RetainedEditSummary? { retainedEdits.first { $0.noteID == id } }
+    /// The text that the row of an unavailable note opens: its draft, else its latest detached text.
+    func retainedEdit(for id: NoteID) -> RetainedEditSummary? {
+        let own = retainedEdits.filter { $0.noteID == id }
+        return own.first { $0.custody != .detached } ?? own.max { $0.createdAt < $1.createdAt }
+    }
+    private func discard(_ record: RetainedEditSummary) async throws {
+        guard let store else { throw NoteOperationError.unavailable }
+        try await store.discardRetainedEdit(record)
+        recoveryWindows[record.id]?.close()
+        retainedEdits = await store.retainedRecovery().edits
+    }
     private func openOriginal(_ notice: RecoveryNotice) {
         let note: NoteSnapshot?
         if let id = notice.sourceNoteID { note = notes[id] }
         else { note = notes.values.first(where: { $0.fileURL == notice.originalURL }) }
-        if let note { windows?.open(note) }
+        if let note { Task { await windows?.openCurrent(note) } }
         else { message(String(localized: "The original is unavailable. Open its preserved text. RAMnotes reconnects when the folder returns.", comment: "Note list message. Keep the product name RAMnotes unchanged.")); showList(nil) }
     }
     private func openRecovery(_ notice: RecoveryNotice) {
@@ -266,7 +301,7 @@ final class RecoveryController {
         }
         Task {
             do { let note = try await store.read(notice.recoveryNoteID, collectionToken: folder.collectionToken)
-                guard folder.collectionToken == self.folder?.collectionToken else { return }; host?.folderState.apply(.changed(note)); windows?.open(note) }
+                guard folder.collectionToken == self.folder?.collectionToken else { return }; host?.folderState.apply(.changed(note)); await windows?.openCurrent(note) }
             catch {
                 guard folder.collectionToken == self.folder?.collectionToken else { return }
                 message(String(localized: "Cannot open recovery note: \(error.localizedDescription)", comment: "Note list message. The value is the system error"))
@@ -277,7 +312,12 @@ final class RecoveryController {
         guard openingRecords.insert(record.id).inserted else { return }
         Task { [weak self] in
             guard let self else { return }
-            defer { self.openingRecords.remove(record.id) }
+            let requested = record.id
+            defer { self.openingRecords.remove(requested) }
+            // Typing updates the journal after the caller read its record.
+            let current = await store?.retainedRecovery().edits ?? []
+            let newest = current.first { $0.id == record.id }
+            let record = newest ?? record
             var tone: NoteBackgroundTone?
             var fontSize: Double?
             if let metadataStore {
@@ -288,6 +328,9 @@ final class RecoveryController {
             if let loadTone { tone = await loadTone(record) }
             let controller = recoveryWindows[record.id] ?? RecoveryWindowController(record: record, backgroundTone: tone,
                 settings: settings, fontSize: fontSize, exporter: exporter)
+            // Without a journal, the caller's record can be older than the text this window already shows.
+            if let newest { controller.show(newest) }
+            controller.discard = { [weak self] in try await self?.discard($0) }
             recoveryWindows[record.id] = controller
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -367,10 +410,12 @@ final class RecoveryController {
     }
 }
 
-/// A footer status line that selects its note when clicked.
+/// A footer status line that shows its note or its text when clicked.
 final class FooterMessage: NSTextField {
     private let onPress: () -> Void
-    init(_ text: String, toolTip: String, action: @escaping () -> Void) {
+    init(_ text: String, toolTip: String,
+         help: String = String(localized: "Shows this note in the list.", comment: "Accessibility help of a recovery message in the note list footer"),
+         action: @escaping () -> Void) {
         onPress = action
         super.init(frame: .zero)
         stringValue = text
@@ -387,7 +432,7 @@ final class FooterMessage: NSTextField {
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         setAccessibilityRole(.button)
         setAccessibilityLabel(text)
-        setAccessibilityHelp(String(localized: "Shows this note in the list.", comment: "Accessibility help of a recovery message in the note list footer"))
+        setAccessibilityHelp(help)
         addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(press)))
     }
     required init?(coder: NSCoder) { nil }

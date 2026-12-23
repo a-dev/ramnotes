@@ -47,6 +47,10 @@ extension NoteStore {
     func openSelectedFolder(progress: (@Sendable ([NoteSnapshot]) -> Void)? = nil) throws -> FolderSelection {
         guard folder == nil else { throw NoteOperationError.inputOutput(LocalizedStringResource("A notes folder is already active", comment: "Error when a notes folder is chosen while another is already open")) }
         try fault(.folderAccess)
+        // A failed or cancelled open leaves no grants or failures behind. The next attempt restores its own.
+        let prior = (leases: accessLeases, failures: accessFailures)
+        var opened = false
+        defer { if !opened { (accessLeases, accessFailures) = (prior.leases, prior.failures) } }
         let acquired: FolderLease?
         let selectedURL: URL
         var accessFailure: NoteOperationError?
@@ -58,27 +62,33 @@ extension NoteStore {
             guard !identities.mapping.isEmpty else { throw error }
             acquired = nil
             accessFailure = NoteFailureMapping.operationError(error)
-            selectedURL = try CatalogPersistence.load(at: folderAccess.selectionURL).defaultFolder?.url ?? folderAccess.defaultURL
+            selectedURL = try folderAccess.catalog.load().defaultFolder?.url ?? folderAccess.defaultURL
         }
         let operationDiagnostics = reconcileLocationOperations()
         let token = CollectionToken()
         let identity = (try? StorageFiles.resourceID(selectedURL)) ?? identities.mapping.first {
-            URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL == selectedURL.standardizedFileURL
+            Self.sameDirectory(URL(fileURLWithPath: $0.path).deletingLastPathComponent(), selectedURL)
         }?.parentResource
-        let custom = try customLocations(defaultURL: selectedURL)
+        // Resolving a bookmark for each note would dominate a launch. The listing proves which notes did not move.
+        let candidates = FolderScanner.Candidates.capture(selectedURL, failure: accessFailure)
+        let custom = try customLocations(defaultURL: selectedURL, unchanged: candidates.unchangedIDs(previous: identities.mapping))
         let result = try scanner.run(selectedURL, identities: identities, cache: bodyCache, collectionToken: token,
-                                     custom: custom, defaultFailure: accessFailure, check: { try Task.checkCancellation() })
+                                     custom: custom, defaultFailure: accessFailure, prepared: candidates, check: { try Task.checkCancellation() })
+        // Commit first: it clears the failure of a note that the scan found again.
+        try commitIdentities(result.discovery)
         let notes = result.snapshots.map { note in
             var note = note
             note.accessFailure = accessFailures[note.id] ?? note.accessFailure
             return note
         }
-        try commitIdentities(result.discovery)
-        pruneUnregisteredJournals()
         bodyCache = result.cache
         progress?(notes)
         try Task.checkCancellation()
-        if let acquired { try folderAccess.commit(acquired) }
+        if let acquired {
+            var catalog = try folderAccess.catalog.load()
+            try commitDefaultAccess(acquired, into: &catalog)
+        }
+        opened = true
         resetFolderState()
         lease = acquired
         defaultAccessFailure = accessFailure
@@ -88,6 +98,8 @@ extension NoteStore {
         records = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
         session.knownLocations = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0.fileURL) })
         let diagnostics = operationDiagnostics.map { String(localized: $0) } + replayRecovery() + resumeDefaultFolderChanges()
+        // Replay first: an unregistered note's journal can hold its only unsaved text.
+        detachUnregisteredJournals()
         startObserving()
         return FolderSelection(url: selectedURL, collectionToken: token, notes: Array(records.values), recoveryDiagnostics: diagnostics)
     }
@@ -126,8 +138,18 @@ extension NoteStore {
         preservedBuffers.merging(pending) { _, pending in pending }.filter { $0.value.collectionToken == collectionToken }
     }
 
+    /// Unsaved text that a new editor continues: every pending edit, and an exported buffer only if `known`
+    /// still holds it, because Export releases the note.
+    func restorableEdits(known: Set<NoteID>) -> [NoteID: EditSnapshot] {
+        retainedEdits().filter { pending[$0.key] != nil || known.contains($0.key) }
+    }
+
     func retainedRecovery() -> (edits: [RetainedEditSummary], diagnostics: [String]) {
         let loaded = recovery.load()
-        return (loaded.records.map(RetainedEditSummary.init), loaded.diagnostics)
+        return (loaded.records.map { record in
+            var edit = RetainedEditSummary(record)
+            if edit.custody == .waiting, session.journalRecords[record.noteID]?.id == record.id { edit.custody = .live }
+            return edit
+        }, loaded.diagnostics)
     }
 }

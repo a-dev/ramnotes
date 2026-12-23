@@ -6,8 +6,8 @@ struct TrashService: Sendable {
     var contains: @Sendable (URL) -> Bool = { url in
         var relationship: FileManager.URLRelationship = .other
         do {
-            try FileManager.default.getRelationship(&relationship, of: .trashDirectory,
-                in: .userDomainMask, toItemAt: url)
+            // An empty mask selects the Trash of the item's volume. The user domain names only `~/.Trash`.
+            try FileManager.default.getRelationship(&relationship, of: .trashDirectory, in: [], toItemAt: url)
             return relationship == .contains || relationship == .same
         } catch { return false }
     }

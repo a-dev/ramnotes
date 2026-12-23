@@ -19,6 +19,8 @@ Command-line build settings can override `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_
 The private key is in the login Keychain, under Sparkle account `com.ramnotes.RAMnotes`. It is separate from the Developer ID identity.
 Back up signing keys securely. Keep private keys outside build settings and source control.
 `scripts/validate-direct-update-config.py` checks these values and generates the direct target's plist.
+Release plists always set `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction`. The app then rejects a feed or release notes without a valid signature from the release key, and checks each archive before it extracts it. Sparkle does not start if only the first key is set.
+If the feed signature stays invalid for 20 days (the Sparkle default), Sparkle offers updates again but hides their release notes. The archive signature is still necessary.
 `ramnotes/App/Info.plist` contains shared metadata.
 
 Ordinary Debug builds omit update metadata and never start the updater.
@@ -57,7 +59,7 @@ Do not commit `build/Localizations`.
 bash scripts/check-builds.sh
 ```
 
-This checks direct Debug and Release, AppStore, hostless domain tests, and the update validator sequentially.
+This runs `check-phase.sh`, `check-localizations.sh`, and the script tests (`scripts/test_*.py`). Then it checks direct Debug and Release, AppStore, and hostless domain tests sequentially.
 It inspects built bundles and signatures with ad-hoc signing. It does not run UI tests.
 Its Release feed and key are dummy values. Do not distribute those artifacts.
 `RAMNOTES_BUILD_ROOT` overrides `build/CI`.
@@ -164,16 +166,16 @@ It needs the Sparkle 2.10.0 tools. A previous archive puts them in `build/Archiv
 Remove `--dry-run` for the real run. The script does these steps:
 
 1. Archives with `scripts/archive-build.sh direct` and exports with Developer ID.
-2. Checks the app version, feed, key, signature, Hardened Runtime, and bundle.
+2. Checks the app version, feed, key, signed-feed settings, signature, Hardened Runtime, and bundle.
 3. Notarizes the app, requires `Accepted`, keeps the notary logs, and staples the app.
 4. Makes the update ZIP from the stapled app with `ditto --keepParent --sequesterRsrc`, and checks that it extracts to identical files.
 5. Makes the DMG with `scripts/package-dmg.sh`. Signs, notarizes, and staples it. Packaging needs a logged-in, unlocked desktop. The terminal app needs permission to control Finder in System Settings > Privacy & Security > Automation. The script checks this before it archives.
-6. Signs the ZIP with the Keychain key and makes a feed with one item and embedded release notes. Sparkle and a separate CryptoKit check both verify the signature. Delta updates are off.
+6. Signs the ZIP with the Keychain key and makes a feed with one item and embedded release notes. `generate_appcast` also signs the feed, because the app sets `SURequireSignedFeed`. The signature is in a comment at the end of `appcast.xml` and covers the release notes. Sparkle and a separate CryptoKit check both verify the ZIP and feed signatures. Delta updates are off.
 7. Writes `publication.json` and `SHA256.json` with the hashes of the DMG, the ZIP, and the feed.
 
-If a step fails, the script stops and keeps the partial output. Fix the cause and run again with a new output folder. Do not change files after signing.
+If a step fails, the script stops and keeps the partial output. Fix the cause and run again with a new output folder. Do not change files after signing. A change to one byte of `appcast.xml`, including its whitespace, makes installed apps reject the feed.
 
-`scripts/test_release.py` and `scripts/test_publish_github.py` test the scripts offline. `scripts/check-builds.sh` runs them.
+`scripts/test_release.py` and `scripts/test_publish_github.py` test the scripts offline. `scripts/test_trash_service.py` checks `TrashService` on a temporary disk image, because the sandboxed hosted tests cannot write to another volume. `scripts/check-builds.sh` runs all `scripts/test_*.py`.
 
 ### Publish
 
@@ -191,17 +193,19 @@ scripts/publish-github.py --candidate build/candidate-1.0.0-1 --notes build/rele
 
 To publish, add `--publish`. The script does these steps in this order:
 
-1. Checks the candidate files against `SHA256.json`, and checks that the URLs are the GitHub hosting URLs.
-2. Reads the live feed. Stops if the build is not greater than the live build.
-3. Creates the GitHub Release `<VERSION>-<BUILD>` with the ZIP, the DMG, and `SHA256.json`.
+1. Checks the candidate files against `SHA256.json`, and checks that the URLs are the GitHub hosting URLs. `SHA256.json` must list `updates/appcast.xml`, and every name in it must stay inside the candidate folder. The feed must have a valid signature from the production key. The plan does this check too.
+2. Reads the live feed. Stops if the build is not greater than the live build, or if a live item has no `sparkle:version` element or enclosure attribute.
+3. Creates the GitHub Release `<VERSION>-<BUILD>` with the ZIP, the DMG, and `SHA256.json`. `gh` uploads the files to a draft and then publishes it, so the script never changes a published release and immutable releases can be on. If the release is already published, the script skips this step.
 4. Downloads the assets without credentials and compares the bytes.
-5. Replaces `appcast.xml` on `gh-pages`. This step fails if the file changed after step 2.
+5. Replaces `appcast.xml` on `gh-pages` with the signed bytes from the candidate. This step fails if the file changed after step 2.
 
 The feed changes last, so a failure keeps the old feed.
 
-- If step 3 or 4 fails, delete the incomplete release and its tag, then run the script again.
+- If step 3, 4, or 5 fails, run the script again. It continues from the published release. If it reports a draft, delete the draft first.
+- If a published asset is wrong, make a new candidate with a greater build. GitHub does not permit a second release with the tag of a deleted immutable release.
 - If the candidate must change, make a new candidate with a greater build.
-- GitHub Pages can need a few minutes to serve the new feed.
-- To withdraw a release, put the previous `appcast.xml` back on `gh-pages`. Never use the withdrawn build number again.
+- GitHub Pages can need a few minutes to serve the new feed. Then compare `curl -fsS https://a-dev.github.io/ramnotes/appcast.xml | shasum -a 256` with the feed hash in `SHA256.json`.
+- Never edit `appcast.xml` on `gh-pages`. The script is the only way to change it, except to withdraw a release.
+- To withdraw a release, put the exact previous `appcast.xml` back on `gh-pages`. The 1.2.0 feed and older feeds are not signed. Before you put one of them back, sign it with `sign_update --account com.ramnotes.RAMnotes appcast.xml`. Never use the withdrawn build number again.
 
 Keep the private key out of the repository, build settings, and CI logs. Back it up securely. Losing it means installed apps cannot accept new updates.

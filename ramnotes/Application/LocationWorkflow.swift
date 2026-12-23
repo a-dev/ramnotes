@@ -8,7 +8,9 @@ protocol LocationEditor: AnyObject {
     func beginEditingLock(_ token: UUID) -> UUID
     func endEditingLock(_ token: UUID)
     func prepareForTrackingRemoval() async throws
-    func prepareForMove() async throws -> EditRevision
+    /// Ends the composition and delivers the text. A first move also saves it. A retry cannot save before
+    /// the move ends, so its text stays journaled and follows the note.
+    func prepareForMove(retrying: Bool) async throws -> EditRevision
     func acceptLocation(_ note: NoteSnapshot)
 }
 
@@ -26,27 +28,39 @@ final class LocationWorkflow {
 
     func move(_ expected: NoteSnapshot, to target: URL, retry: UUID? = nil,
               editor: (any LocationEditor)? = nil) async throws -> NoteMoveResult {
-        if let retry { return try await notes.retryLocationOperation(retry) }
         return try await withEditor(editor) {
+            if let retry {
+                guard editor.map({ $0.note.collectionToken == expected.collectionToken }) ?? true else { throw NoteOperationError.staleCollection }
+                _ = try await editor?.prepareForMove(retrying: true)
+                let result = try await notes.retryLocationOperation(retry)
+                await acceptLocation(of: result, collectionToken: expected.collectionToken, editor: editor)
+                return result
+            }
             let current: NoteSnapshot
-            let revision: EditRevision
+            // Nil: the unsaved edits of a closed note are only in storage, which saves them before the move.
+            var revision: EditRevision?
             if let editor {
                 guard editor.note.collectionToken == expected.collectionToken,
                       editor.note.locationRevision == expected.locationRevision else { throw NoteOperationError.staleLocation }
-                revision = try await editor.prepareForMove()
+                revision = try await editor.prepareForMove(retrying: false)
                 current = editor.note
             } else {
                 current = try await notes.read(expected.id, collectionToken: expected.collectionToken)
                 guard current.locationRevision == expected.locationRevision else { throw NoteOperationError.staleLocation }
-                revision = current.editRevision
             }
             let result = await notes.moveNote(current.id, to: target, collectionToken: current.collectionToken,
                 locationRevision: current.locationRevision, editRevision: revision)
-            if case .moved = result.outcome, let editor {
-                editor.acceptLocation(try await notes.read(current.id, collectionToken: current.collectionToken))
-            }
+            await acceptLocation(of: result, collectionToken: current.collectionToken, editor: editor)
             return result
         }
+    }
+
+    /// The move is durable now, so a failed read cannot fail it. The change event also brings the location.
+    private func acceptLocation(of result: NoteMoveResult, collectionToken: CollectionToken,
+                                editor: (any LocationEditor)?) async {
+        guard case .moved = result.outcome, let editor,
+              let moved = try? await notes.read(result.noteID, collectionToken: collectionToken) else { return }
+        editor.acceptLocation(moved)
     }
 
     func renewAccess(_ expected: NoteSnapshot, file: any FileGrant, editor: (any LocationEditor)? = nil) async throws -> NoteSnapshot {

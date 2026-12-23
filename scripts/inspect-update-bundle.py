@@ -138,6 +138,8 @@ def inspect(mode: str, app: Path):
     if mode == "release":
         ensure(isinstance(info.get("SUFeedURL"), str) and info["SUFeedURL"].startswith("https://"), "release bundle must contain an HTTPS SUFeedURL")
         ensure(isinstance(info.get("SUPublicEDKey"), str) and bool(info["SUPublicEDKey"]), "release bundle must contain SUPublicEDKey")
+        for key in ("SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
+            ensure(info.get(key) is True, f"release bundle must set {key} to true")
         ensure("SUEnableAutomaticChecks" not in info, "release bundle must omit SUEnableAutomaticChecks to preserve Sparkle consent")
     elif mode == "fixture":
         ensure(info.get("SUEnableAutomaticChecks") is False, "fixture bundle must disable scheduled checks")

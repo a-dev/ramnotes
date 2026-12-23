@@ -1,3 +1,4 @@
+import Synchronization
 import ramnotesDomain
 import AppKit
 import XCTest
@@ -82,12 +83,30 @@ final class TransitionTests: XCTestCase {
         let mruController = try XCTUnwrap(coordinator.windows[eligibleMRU.id])
         let openedController = try XCTUnwrap(coordinator.windows[openedNote.id])
         XCTAssertEqual(coordinator.requestedFocus, eligibleMRU.id)
-        // A background XCTest host cannot force macOS to transfer foreground ownership.
-        if NSApp.isActive { XCTAssertTrue(mruController.window?.isKeyWindow == true) }
         XCTAssertTrue(mruController.window?.isVisible == true)
         XCTAssertTrue(olderController.window?.isVisible == true)
         XCTAssertTrue(openedController.window?.isVisible == true)
         XCTAssertGreaterThan(coordinator.metadata.notes[eligibleMRU.id]?.focusOrder ?? 0, 99)
+        // A background XCTest host cannot force macOS to transfer foreground ownership.
+        try XCTSkipUnless(NSApp.isActive, "Key window not checked: the test host is not the active app")
+        XCTAssertTrue(mruController.window?.isKeyWindow == true)
+    }
+
+    func testDamagedFocusOrderDoesNotOverflow() async throws {
+        let prepared = try await makeTransitionNotes(count: 2)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        let damaged = prepared.notes[0], opened = prepared.notes[1]
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        coordinator.metadata.notes[damaged.id] = NoteWindowMetadata(isOpen: true, focusOrder: .max, fontSize: 23)
+        coordinator.metadata.notes[opened.id] = NoteWindowMetadata(isOpen: true, focusOrder: 4)
+
+        coordinator.open(opened)
+
+        let state = try XCTUnwrap(coordinator.metadata.notes[damaged.id])
+        XCTAssertEqual(state.fontSize, 23, "Only the focus order is reset")
+        XCTAssertLessThan(state.focusOrder, try XCTUnwrap(coordinator.metadata.notes[opened.id]).focusOrder)
+        XCTAssertGreaterThan(try XCTUnwrap(coordinator.metadata.notes[opened.id]).focusOrder, 4)
     }
 
     func testDeletedLastEligibleNoteFallsBackToList() async throws {
@@ -209,8 +228,9 @@ final class TransitionTests: XCTestCase {
         coordinator.perform(.reveal)
         XCTAssertEqual(coordinator.requestedFocus, prepared.notes[0].id)
         XCTAssertTrue(coordinator.windows[prepared.notes[0].id]?.window?.isVisible == true)
-        if NSApp.isActive { XCTAssertTrue(coordinator.windows[prepared.notes[0].id]?.window?.isKeyWindow == true) }
         XCTAssertNil(coordinator.windows[prepared.notes[1].id])
+        try XCTSkipUnless(NSApp.isActive, "Key window not checked: the test host is not the active app")
+        XCTAssertTrue(coordinator.windows[prepared.notes[0].id]?.window?.isKeyWindow == true)
     }
 
     func testEscapeWhileTransientUIIsActiveLeavesWindowsVisible() async throws {
@@ -373,20 +393,60 @@ extension TransitionTests {
         XCTAssertEqual(persistence.pendingCount, 0)
     }
 
+    private func focusValue(_ order: UInt64) -> MetadataSnapshot {
+        .collection(CollectionMetadata(notes: [NoteID(UUID(uuidString: "11111111-2222-3333-4444-555555555555")!): NoteWindowMetadata(isOpen: true, focusOrder: order)]))
+    }
+
+    private func focusOrders(_ values: [MetadataSnapshot]) -> [UInt64] {
+        values.compactMap { if case let .collection(value) = $0 { value.notes.values.first?.focusOrder } else { nil } }
+    }
+
+    func testDelayedMetadataWritesOnlyTheLastValueOfABurst() async throws {
+        let written = Mutex<[MetadataSnapshot]>([])
+        let persistence = MetadataPersistence(delay: { $0 == .collection ? .milliseconds(50) : .zero }) { value in written.withLock { $0.append(value) } }
+        for order in 1...20 { persistence.submit(focusValue(UInt64(order))) }
+        persistence.submit(.settings(AppSettings()))
+        try await waitUntil { written.withLock { $0.count } == 2 }
+        // The last value arrives without a flush, and other destinations do not wait or end the wait.
+        let values = written.withLock { $0 }
+        guard case .settings = values[0] else { return XCTFail("Settings must not wait") }
+        XCTAssertEqual(focusOrders(values), [20])
+        XCTAssertEqual(persistence.pendingCount, 0)
+    }
+
+    func testFlushAndWriteNowEndTheMetadataDelay() async throws {
+        let written = Mutex<[MetadataSnapshot]>([])
+        let persistence = MetadataPersistence(delay: { _ in .seconds(60) }) { value in written.withLock { $0.append(value) } }
+        persistence.submit(focusValue(1))
+        persistence.submit(focusValue(2))
+        try await persistence.flush()
+        XCTAssertEqual(focusOrders(written.withLock { $0 }), [2])
+        persistence.submit(focusValue(3))
+        persistence.writeNow()
+        try await waitUntil { written.withLock { $0.count } == 2 }
+        XCTAssertEqual(focusOrders(written.withLock { $0 }), [2, 3])
+    }
+
     func testMetadataBarrierDoesNotRequireLaterSubmissions() async throws {
         let writer = SuspendedMetadataWriter()
         let persistence = MetadataPersistence { try await writer.write($0) }
         persistence.submit(.settings(AppSettings()))
         await waitForWrites(1, writer: writer)
         var enteredBarrier = false
-        let barrier = Task { enteredBarrier = true; try await persistence.flush() }
+        let returned = expectation(description: "The barrier returns while the later write is suspended")
+        let barrier = Task { enteredBarrier = true; try await persistence.flush(); returned.fulfill() }
         while !enteredBarrier { await Task.yield() }
         persistence.submit(.collection(CollectionMetadata()))
         await writer.release()
         await waitForWrites(2, writer: writer)
-        try await barrier.value
+        // A timeout here fails the test; the release below still lets a barrier that waits too long finish.
+        await fulfillment(of: [returned], timeout: 2)
         await writer.release()
+        try await barrier.value
         try await persistence.flush()
+        XCTAssertEqual(persistence.pendingCount, 0)
+        let count = await writer.count
+        XCTAssertEqual(count, 2)
     }
 
     func testMetadataFailureIsVisibleAndLatestSnapshotCanBeRetried() async throws {
@@ -613,6 +673,225 @@ extension TransitionTests {
 }
 
 extension TransitionTests {
+    func testConversionExcludesOtherTransactionsRevealAndQuit() async throws {
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in true }
+        var reveals = 0
+        lifecycle.reveal = { reveals += 1 }
+        var gate: CheckedContinuation<Void, Never>?
+        let conversion = Task {
+            try await lifecycle.withFlushedEditors(nil) { await withCheckedContinuation { gate = $0 } }
+        }
+        while gate == nil { await Task.yield() }
+        XCTAssertTrue(lifecycle.busy)
+        lifecycle.requestReveal()
+        XCTAssertEqual(reveals, 0)
+        do {
+            try await lifecycle.transact(.switching, editors: { nil }, flushMetadata: {}) { XCTFail("Overlapping transaction admitted") }
+            XCTFail("Folder change admitted during conversion")
+        } catch is CancellationError { }
+        gate?.resume()
+        try await conversion.value
+        XCTAssertEqual(lifecycle.state, .ready)
+        XCTAssertEqual(reveals, 1)
+
+        gate = nil
+        var converted = false
+        let second = Task {
+            try await lifecycle.withFlushedEditors(nil) {
+                await withCheckedContinuation { gate = $0 }
+                converted = true
+            }
+        }
+        while gate == nil { await Task.yield() }
+        var requested = false
+        let quit = Task {
+            requested = true
+            try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { XCTAssertTrue(converted) }
+        }
+        while !requested { await Task.yield() }
+        gate?.resume()
+        try await second.value
+        try await quit.value
+        XCTAssertEqual(lifecycle.state, .quitting)
+    }
+
+    func testHideDuringConversionCancelsTheQueuedRevealAndTheListStaysAvailable() async throws {
+        let lifecycle = LifecycleController()
+        XCTAssertFalse(lifecycle.canPresentList, "Nothing is loaded yet")
+        await lifecycle.initialize { _ in true }
+        var reveals = 0
+        lifecycle.reveal = { reveals += 1 }
+        var gate: CheckedContinuation<Void, Never>?
+        let conversion = Task {
+            try await lifecycle.withFlushedEditors(nil) { await withCheckedContinuation { gate = $0 } }
+        }
+        while gate == nil { await Task.yield() }
+        XCTAssertTrue(lifecycle.canPresentList, "A recovery notice from the flush must bring up the note list")
+        lifecycle.requestReveal()
+        lifecycle.cancelPendingReveal()
+        gate?.resume()
+        try await conversion.value
+        XCTAssertEqual(reveals, 0)
+        try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }
+        XCTAssertFalse(lifecycle.canPresentList)
+    }
+
+    func testFailedConversionReleasesTheLifecycleAndKeepsAFailedLoad() async throws {
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in false }
+        do {
+            try await lifecycle.withFlushedEditors(nil) { throw NoteOperationError.conflict }
+            XCTFail("Expected failure")
+        } catch { XCTAssertEqual(error as? NoteOperationError, .conflict) }
+        XCTAssertFalse(lifecycle.busy)
+        try await lifecycle.withFlushedEditors(nil) { }
+        XCTAssertEqual(lifecycle.state, .failed)
+    }
+
+    func testQuitWaitsForWorkThatStartsBeforeItResumesAndRetriesAfterFailure() async throws {
+        let lifecycle = LifecycleController()
+        var gates: [CheckedContinuation<Void, Never>] = []
+        let load: (UUID) async -> Bool = { _ in
+            await withCheckedContinuation { gates.append($0) }
+            return false
+        }
+        let first = Task { await lifecycle.initialize(load) }
+        while gates.count < 1 { await Task.yield() }
+        var requested = false
+        let quit = Task {
+            requested = true
+            try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: { throw NoteOperationError.permissionDenied }) { }
+        }
+        while !requested { await Task.yield() }
+        // Joins the first load, then starts another one, usually before the waiting Quit resumes.
+        var retried = false
+        let second = Task {
+            await lifecycle.initialize(load)
+            await lifecycle.initialize(load)
+            retried = true
+        }
+        await Task.yield()
+        gates[0].resume()
+        while gates.count < 2, !retried { await Task.yield() }
+        if gates.count == 2 { gates[1].resume() }
+        await first.value
+        await second.value
+        do { try await quit.value; XCTFail("Expected failure") }
+        catch { XCTAssertEqual(error as? NoteOperationError, .permissionDenied) }
+
+        var reveals = 0
+        lifecycle.reveal = { reveals += 1 }
+        lifecycle.requestReveal()
+        XCTAssertEqual(reveals, 1, "A failed Quit must not suppress later reveals.")
+        try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }
+        XCTAssertEqual(lifecycle.state, .quitting)
+        do { try await lifecycle.transact(.quitting, editors: { nil }, flushMetadata: {}) { }; XCTFail("Quit admitted twice") }
+        catch is CancellationError { }
+    }
+
+    func testDefaultFolderPreparationBelongsToTheTransaction() async throws {
+        let prepared = try await makeTransitionNotes(count: 1)
+        let storage = SuspendedPreparation(store: prepared.store)
+        let lifecycle = LifecycleController()
+        await lifecycle.initialize { _ in true }
+        let change = Task {
+            try await lifecycle.changeDefaultFolder(to: URL(fileURLWithPath: "/missing"), moveExisting: false, using: storage,
+                editors: { nil }, captureGeometry: {}, flushMetadata: {}, willCommit: { XCTFail("Failed preparation committed") }, didCommit: { _ in })
+        }
+        while await !storage.isPreparing { await Task.yield() }
+        XCTAssertEqual(lifecycle.state, .switching)
+        do {
+            try await lifecycle.withFlushedEditors(nil) { XCTFail("Conversion admitted during preparation") }
+            XCTFail("Conversion admitted during preparation")
+        } catch is CancellationError { }
+        await storage.fail()
+        do { try await change.value; XCTFail("Expected failure") }
+        catch { XCTAssertEqual(error as? NoteOperationError, .permissionDenied) }
+        XCTAssertEqual(lifecycle.state, .ready)
+    }
+
+    func testLaterObservationWinsWhenAnEarlierSubscriptionFinishesLast() async throws {
+        let notifications = GatedNotifications()
+        let lifecycle = LifecycleController()
+        var received = 0
+        await notifications.holdNext()
+        let first = Task { await lifecycle.observe(notifications) { _ in received += 1 } }
+        while await !notifications.isHolding { await Task.yield() }
+        await lifecycle.observe(notifications) { _ in received += 1 }
+        await notifications.emit()
+        await notifications.release()
+        await first.value
+        await notifications.emit()
+        var delivered = false
+        let barrier = Task { await lifecycle.awaitPublishedEvents(); delivered = true }
+        defer { lifecycle.stopObservation() }
+        try await waitUntil { delivered }
+        await barrier.value
+        XCTAssertEqual(received, 2, "Each event arrives once.")
+    }
+
+    func testEndedEventStreamReleasesTheDeliveryBarrier() async throws {
+        let notifications = GatedNotifications()
+        let lifecycle = LifecycleController()
+        await lifecycle.observe(notifications) { _ in }
+        await notifications.finish()
+        await notifications.emit()
+        var released = false
+        let barrier = Task { await lifecycle.awaitPublishedEvents(); released = true }
+        defer { lifecycle.stopObservation() }
+        try await waitUntil { released }
+        await barrier.value
+    }
+}
+
+private actor SuspendedPreparation: DefaultFolderChanging {
+    private let store: NoteStore
+    private var gate: CheckedContinuation<Void, Never>?
+    var isPreparing: Bool { gate != nil }
+    init(store: NoteStore) { self.store = store }
+    func fail() { gate?.resume(); gate = nil }
+    var collectionToken: CollectionToken { get async { await store.collectionToken } }
+    func prepareDefaultFolder(to url: URL, moveExisting: Bool, from token: CollectionToken) async throws -> PreparedDefaultFolderChange {
+        await withCheckedContinuation { gate = $0 }
+        throw NoteOperationError.permissionDenied
+    }
+    func commitDefaultFolder(_ prepared: PreparedDefaultFolderChange) async throws -> DefaultFolderChangeResult {
+        try await store.commitDefaultFolder(prepared)
+    }
+    func retryDefaultFolderChange(_ id: UUID, from token: CollectionToken) async throws -> DefaultFolderChangeResult {
+        try await store.retryDefaultFolderChange(id, from: token)
+    }
+}
+
+/// Can hold one subscription after it is registered, as an actor hop can.
+private actor GatedNotifications: NoteNotifications {
+    private var continuations: [AsyncStream<NoteEvent>.Continuation] = []
+    private var published = 0
+    private var holds = false
+    private var gate: CheckedContinuation<Void, Never>?
+    var isHolding: Bool { gate != nil }
+    func holdNext() { holds = true }
+    func release() { gate?.resume(); gate = nil }
+    func emit() {
+        published += 1
+        for continuation in continuations { continuation.yield(.failed(nil, .cancelled)) }
+    }
+    func finish() { for continuation in continuations { continuation.finish() } }
+    func events() -> AsyncStream<NoteEvent> {
+        let pair = AsyncStream<NoteEvent>.makeStream()
+        continuations.append(pair.continuation)
+        return pair.stream
+    }
+    func subscribe() async -> (events: AsyncStream<NoteEvent>, published: Int) {
+        let subscription = (events(), published)
+        if holds { holds = false; await withCheckedContinuation { gate = $0 } }
+        return subscription
+    }
+    func publishedEventCount() -> Int { published }
+}
+
+extension TransitionTests {
     func testStoreReplacementCancelsOldSubscription() async throws {
         let old = try await makeTransitionNotes(count: 1)
         let new = try await makeTransitionNotes(count: 1)
@@ -739,14 +1018,17 @@ extension TransitionTests {
         XCTAssertEqual(customEditor.note.fileURL, customURL)
         XCTAssertEqual(customEditor.textView.string, "custom edited")
         XCTAssertEqual(customEditor.textView.selectedRange(), NSRange(location: 1, length: 2))
-        XCTAssertTrue(customEditor.textView.undoManager?.canUndo == true)
         XCTAssertEqual(windows.metadata.notes[custom.id]?.backgroundTone, .purple)
         XCTAssertEqual(try String(contentsOf: customURL, encoding: .utf8), "custom edited")
         XCTAssertTrue(windows.windows[note.id]?.editor === editor)
         XCTAssertEqual(editor.textView.string, "first composed")
         XCTAssertEqual(editor.note.fileURL.deletingLastPathComponent(), destination)
-        XCTAssertTrue(editor.textView.undoManager?.canUndo == true)
         XCTAssertFalse(editor.textView.isEditable, "Successful Quit retains its own lock")
+        for view in [customEditor.textView, editor.textView] {
+            XCTAssertFalse(view.undoManager?.canUndo == true, "Undo changed locked text")
+            view.isEditable = true
+            XCTAssertTrue(view.undoManager?.canUndo == true, "The transaction lost the Undo history")
+        }
     }
 
     func testDefaultChangeMetadataFailureLeavesCollectionAndEditorIntact() async throws {

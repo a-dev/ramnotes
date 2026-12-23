@@ -199,7 +199,7 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(list.tableView(list.table, pasteboardWriterForRow: 0), "Unavailable originals must not be offered as drag exports.")
         let cell = try XCTUnwrap(list.tableView(list.table, viewFor: list.table.tableColumns[0], row: 0))
         let button = try XCTUnwrap(cell.accessibilityChildren()?.compactMap { $0 as? NSButton }
-            .first { $0.toolTip == note.fileURL.path })
+            .first { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
         XCTAssertEqual(button.accessibilityRole(), .button)
         button.performClick(nil)
         XCTAssertEqual(located, note.id)
@@ -253,6 +253,55 @@ final class SearchTests: XCTestCase {
         pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/unsupported.rtf") as NSURL])
         XCTAssertFalse(list.acceptFileDrop(from: pasteboard))
         XCTAssertEqual(registered, [markdown, text], "Rejected drops must not reach file registration")
+    }
+
+    @MainActor
+    func testManyListRequestsRefreshOnceAndContinuousRequestsStillRefresh() async throws {
+        let schedule = ListRefreshSchedule()
+        schedule.interval = .milliseconds(100)
+        var text = "", shown: [String] = []
+        schedule.perform = { shown.append(text) }
+        for number in 1...100 {
+            text = "edit \(number)"
+            schedule.later()
+        }
+        try await waitUntil { !shown.isEmpty }
+        schedule.flush()
+        XCTAssertEqual(shown, ["edit 100"], "One refresh with the last text, and none left pending")
+
+        // Requests arrive more often than the interval. A debounce would never refresh.
+        try await waitUntil {
+            schedule.later()
+            return shown.count >= 3
+        }
+    }
+
+    @MainActor
+    func testSearchInputAndUserChangesDoNotWaitForTheDelayedRefresh() async throws {
+        let controller = ListWindowController()
+        let list = controller.discovery
+        list.isPresented = { true }
+        let note = snapshot(filename: "note.txt", text: "before")
+        var latest = note
+        var refreshes = 0
+        controller.refresh.interval = .seconds(60)
+        controller.refresh.perform = { refreshes += 1; list.update([latest]) }
+        list.update([note])
+
+        latest = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
+            fileRevision: note.fileRevision, text: "typed just now", availability: .available)
+        controller.refresh.later()
+        list.search.stringValue = "typed"
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        XCTAssertEqual(refreshes, 1)
+        try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
+        XCTAssertEqual(list.results.map(\.note.text), ["typed just now"])
+
+        controller.refresh.later()
+        controller.refresh.soon()
+        try await waitUntil { refreshes == 2 }
+        controller.refresh.flush()
+        XCTAssertEqual(refreshes, 2, "The user change replaced the delayed refresh")
     }
 
     @MainActor
@@ -573,7 +622,8 @@ final class SearchTests: XCTestCase {
         func press(_ code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
                 modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
-                characters: code == 125 ? "\u{F701}" : code == 126 ? "\u{F700}" : code == 45 ? "n" : code == 35 ? "p" : "\r",
+                // A real Control-N or Control-P event carries the control character.
+                characters: code == 125 ? "\u{F701}" : code == 126 ? "\u{F700}" : code == 45 ? "\u{0E}" : code == 35 ? "\u{10}" : "\r",
                 charactersIgnoringModifiers: code == 125 ? "\u{F701}" : code == 126 ? "\u{F700}" : code == 45 ? "n" : code == 35 ? "p" : "\r", isARepeat: false, keyCode: code))
             list.table.keyDown(with: event)
         }
@@ -734,10 +784,11 @@ final class SearchTests: XCTestCase {
         }
         for ascending in [true, false] {
             let expected = notes.sorted {
-                let comparison = $0.listPreview.localizedStandardCompare($1.listPreview)
+                func title(_ note: NoteSnapshot) -> String { note.text.allSatisfy(\.isWhitespace) ? "" : note.listPreview }
+                let comparison = title($0).localizedStandardCompare(title($1))
                 if comparison != .orderedSame { return ascending ? comparison == .orderedAscending : comparison == .orderedDescending }
                 let a = $0.fileURL.lastPathComponent, b = $1.fileURL.lastPathComponent
-                return a == b ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : a < b
+                return a == b ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : ascending ? a < b : a > b
             }
             for _ in 0..<3 {
                 let results = await index.search(notes: notes.reversed(), query: "", sort: .alphabetical, ascending: ascending)
@@ -745,6 +796,26 @@ final class SearchTests: XCTestCase {
                 XCTAssertEqual(results.map(\.preview), expected.map(\.listPreview))
             }
         }
+    }
+
+    func testEmptyNotesSortBeforeTitlesAndNameTiesFollowTheDirection() async {
+        let index = SearchIndex()
+        let apple = snapshot(filename: "1.txt", text: "Apple"), empty = snapshot(filename: "2.txt", text: " \n")
+        let first = snapshot(filename: "3.txt", text: "Zebra"), second = snapshot(filename: "4.txt", text: "Zebra")
+        let notes = [first, empty, second, apple]
+        let ascending = await index.search(notes: notes, query: "", sort: .alphabetical, ascending: true)
+        let descending = await index.search(notes: notes, query: "", sort: .alphabetical, ascending: false)
+        XCTAssertEqual(ascending.map(\.note.id), [empty, apple, first, second].map(\.id))
+        XCTAssertEqual(descending.map(\.note.id), [second, first, apple, empty].map(\.id))
+    }
+
+    func testExcerptJoinsCRLFLinesAndFindsLettersWithCombiningMarks() async {
+        let index = SearchIndex()
+        let lines = await index.search(notes: [snapshot(filename: "a.txt", text: "one\r\nneedle\r\nthree")], query: "needle")
+        XCTAssertEqual(lines.first?.snippet, "one needle three")
+        // No single character exists for x with a circumflex, so the match is only part of a character.
+        let marked = await index.search(notes: [snapshot(filename: "b.txt", text: String(repeating: "padding ", count: 40) + "x\u{302}")], query: "x")
+        XCTAssertTrue(marked.first?.snippet.hasSuffix("x\u{302}") == true)
     }
 
     func testPreviewReplacementAvailabilityRemovalAndFolderReuse() async {
@@ -877,7 +948,7 @@ extension SearchTests {
         XCTAssertEqual(button.accessibilityRole(), .button)
         XCTAssertEqual(button.title, "")
         XCTAssertEqual(button.imagePosition, .imageOnly)
-        XCTAssertEqual(button.toolTip, "/notes/a.txt")
+        XCTAssertEqual(button.toolTip, PathIsolation.isolate("/notes/a.txt"))
         XCTAssertEqual(button.accessibilityLabel(), "Change note location: \(PathIsolation.isolate("/notes/a.txt"))")
         button.performClick(nil)
         XCTAssertTrue(located)
@@ -901,7 +972,7 @@ extension SearchTests {
         try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
         XCTAssertGreaterThan(list.tableView(list.table, heightOfRow: 0), 0)
         XCTAssertEqual(list.tableView(list.table, heightOfRow: 0), list.tableView(list.table, heightOfRow: 1))
-        let location = try XCTUnwrap(buttons.first { $0.toolTip == note.fileURL.path })
+        let location = try XCTUnwrap(buttons.first { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
         XCTAssertEqual(location.cell?.lineBreakMode, .byTruncatingMiddle)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             cell.appearance = NSAppearance(named: appearance)
@@ -924,7 +995,7 @@ extension SearchTests {
         let cell = try XCTUnwrap(list.tableView(list.table, viewFor: list.table.tableColumns[0], row: 0))
         let children = cell.accessibilityChildren() ?? []
         XCTAssertTrue(children.compactMap { ($0 as? NSTextField)?.stringValue }.contains { $0.contains("needle") })
-        XCTAssertTrue(children.compactMap { $0 as? NSButton }.contains { $0.toolTip == note.fileURL.path })
+        XCTAssertTrue(children.compactMap { $0 as? NSButton }.contains { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
         XCTAssertTrue(list.status.stringValue.contains("1 unavailable file"))
         XCTAssertEqual(list.menu(forRow: 0)?.items.first { $0.title == "Remove from List" }?.toolTip,
                        "Removing this entry does not delete any files.")
@@ -968,6 +1039,144 @@ extension SearchTests {
         XCTAssertTrue(list.sortPicker.nextKeyView === list.emptyAddButton)
         XCTAssertTrue(list.emptyAddButton.nextKeyView === list.table)
         XCTAssertTrue(list.table.nextKeyView === list.search)
+    }
+}
+
+extension SearchTests {
+    @MainActor
+    private func listInWindow(_ notes: [NoteSnapshot]) async throws -> (NoteListController, NSWindow) {
+        let list = NoteListController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.view
+        list.update(notes)
+        try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
+        list.view.layoutSubtreeIfNeeded()
+        return (list, window)
+    }
+
+    @MainActor
+    private func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants(of: $0) } }
+
+    @MainActor
+    func testHeaderRowsKeepTheirWidthAcrossEmptyPopulatedAndNoMatch() async throws {
+        let (list, window) = try await listInWindow([])
+        defer { window.close() }
+        list.update([snapshot(filename: "note.txt", text: "text")])
+        try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
+        list.search.stringValue = "no such words"
+        list.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: list.search))
+        try await waitUntil { list.lastAppliedQueryGeneration == list.queryCount }
+        list.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(list.status.isHidden)
+        XCTAssertEqual(list.status.stringValue, "No matching notes.")
+        XCTAssertEqual(list.status.alignmentRect(forFrame: list.status.frame).width, list.view.bounds.width - 24, accuracy: 1)
+    }
+
+    @MainActor
+    func testMixedFinderDropPassesEveryFileToRegistration() {
+        let list = NoteListController()
+        var registered: [URL] = []
+        list.testDelegate.onRegisterFiles = { registered = $0 }
+        let urls = [URL(fileURLWithPath: "/tmp/from-finder.md"), URL(fileURLWithPath: "/tmp/photo.png")]
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("ramnotes-test-\(UUID().uuidString)"))
+        pasteboard.writeObjects(urls.map { $0 as NSURL })
+        XCTAssertTrue(list.acceptFileDrop(from: pasteboard))
+        XCTAssertEqual(registered, urls, "Registration reports the files it cannot add")
+    }
+
+    @MainActor
+    func testDoubleClickOutsideARowOpensNothing() async throws {
+        let (list, window) = try await listInWindow([snapshot(filename: "note.txt", text: "text")])
+        defer { window.close() }
+        var opened = false
+        list.testDelegate.onOpen = { _ in opened = true }
+        XCTAssertEqual(list.table.selectedRow, 0)
+        XCTAssertEqual(list.table.clickedRow, -1)
+        _ = list.table.sendAction(list.table.doubleAction, to: list.table.target)
+        XCTAssertFalse(opened)
+    }
+
+    @MainActor
+    func testControlNAndControlPFollowTheKeyboardLayout() async throws {
+        let (list, window) = try await listInWindow([snapshot(filename: "a.txt", text: "a"), snapshot(filename: "b.txt", text: "b")])
+        defer { window.close() }
+        func press(_ characters: String, code: UInt16) throws {
+            list.table.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+        }
+        // Dvorak types N with the US "L" key and P with the US "R" key.
+        try press("\u{0E}", code: 37)
+        XCTAssertEqual(list.table.selectedRow, 1)
+        try press("\u{10}", code: 15)
+        XCTAssertEqual(list.table.selectedRow, 0)
+        // The US "N" key types B on Dvorak, so it must not move the selection.
+        try press("\u{02}", code: 45)
+        XCTAssertEqual(list.table.selectedRow, 0)
+    }
+
+    @MainActor
+    func testRowAccessibilityActionsFollowTheCurrentSelectionAndState() async throws {
+        let (list, window) = try await listInWindow([snapshot(filename: "a.txt", text: "a"), snapshot(filename: "b.txt", text: "b")])
+        defer { window.close() }
+        list.testDelegate.onActionsAllowed = { true }
+        let cell = try XCTUnwrap(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        func names(_ view: NSView) -> [String] { view.accessibilityCustomActions()?.map(\.name) ?? [] }
+        XCTAssertTrue(names(cell).contains("Open"))
+        list.table.selectRowIndexes(IndexSet(integersIn: 0..<2), byExtendingSelection: false)
+        XCTAssertTrue(names(cell).contains("Open 2 Notes"), "\(names(cell))")
+        XCTAssertFalse(names(cell).contains("Open"))
+        list.testDelegate.onActionsAllowed = { false }
+        XCTAssertEqual(names(cell), [])
+        XCTAssertEqual(names(list.table), [])
+    }
+
+    @MainActor
+    func testListDatesRefreshWhenTheDayOrTimeZoneChanges() async throws {
+        let (list, window) = try await listInWindow([snapshot(filename: "note.txt", text: "text")])
+        defer { window.close() }
+        for name in [NSNotification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification] {
+            let cell = try XCTUnwrap(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+            let date = try XCTUnwrap(cell.accessibilityChildren()?.compactMap { $0 as? NSTextField }.last)
+            let shown = date.stringValue
+            date.stringValue = "stale"
+            // The system posts the day change on a background thread.
+            await Task.detached { NotificationCenter.default.post(name: name, object: nil) }.value
+            try await waitUntil {
+                guard let cell = list.table.view(atColumn: 0, row: 0, makeIfNecessary: true) else { return false }
+                return cell.accessibilityChildren()?.compactMap { $0 as? NSTextField }.last?.stringValue == shown
+            }
+            XCTAssertEqual(list.table.selectedRow, 0)
+        }
+    }
+
+    @MainActor
+    func testLocationWithoutDateAlignsToTheLeadingEdgeInBothDirections() async throws {
+        let note = NoteSnapshot(id: NoteID(), collectionToken: CollectionToken(), fileURL: URL(fileURLWithPath: "/custom/a.txt"),
+                                fileRevision: nil, text: "preview", availability: .available)
+        for direction in [NSUserInterfaceLayoutDirection.leftToRight, .rightToLeft] {
+            let cell = NoteListCell()
+            cell.configure(excerpt: "preview", updated: "", opened: false, tone: nil, unavailableDetail: nil,
+                           path: note.fileURL.path, locationTitle: "/custom/a.txt", locationAction: {})
+            for view in descendants(of: cell) { view.userInterfaceLayoutDirection = direction }
+            cell.frame = NSRect(x: 0, y: 0, width: 396, height: 110)
+            for _ in 0..<3 { cell.needsLayout = true; cell.layoutSubtreeIfNeeded() }
+            let button = try XCTUnwrap(descendants(of: cell).compactMap { $0 as? NSButton }.first { $0.toolTip == PathIsolation.isolate(note.fileURL.path) })
+            let buttonCell = try XCTUnwrap(button.cell as? NSButtonCell)
+            let image = button.convert(buttonCell.imageRect(forBounds: button.bounds.insetBy(dx: 8, dy: 2)), to: cell)
+            // The card content is inset 12 pt for the card and 12 pt inside it.
+            if direction == .leftToRight { XCTAssertEqual(image.minX, 24, accuracy: 1) }
+            else { XCTAssertEqual(image.maxX, cell.bounds.width - 24, accuracy: 1) }
+
+            let frame = NSRect(x: 40, y: 0, width: 100, height: 16)
+            let canvas = NSImage(size: NSSize(width: 200, height: 40))
+            canvas.lockFocus()
+            let drawn = buttonCell.drawTitle(NSAttributedString(string: "path"), withFrame: frame, in: button)
+            canvas.unlockFocus()
+            XCTAssertEqual(drawn.minX - frame.minX, direction == .leftToRight ? 4 : -4, "The gap keeps the title off the icon")
+        }
     }
 }
 

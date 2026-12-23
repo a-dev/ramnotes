@@ -21,25 +21,6 @@ struct PreparedDefaultFolderChange: Sendable {
     let unchanged: Bool
 }
 
-private struct DefaultFolderFilenameCandidates {
-    private let original: String
-    private let stem: String
-    private let ext: String
-    private var suffix = 1
-
-    init(original: String) {
-        self.original = original
-        let suffixLength = (NoteFilename.fileExtension(of: original)?.suffix.count) ?? 0
-        self.stem = String(original.dropLast(suffixLength))
-        self.ext = String(original.suffix(suffixLength))
-    }
-
-    mutating func next() -> String {
-        defer { suffix += 1 }
-        return suffix == 1 ? original : "\(stem) (\(suffix))\(ext)"
-    }
-}
-
 extension NoteStore {
     func prepareDefaultFolder(to requested: URL, moveExisting: Bool,
                               from token: CollectionToken) throws -> PreparedDefaultFolderChange {
@@ -52,10 +33,7 @@ extension NoteStore {
         // A read failure must stop here, not look like an empty folder.
         // Read only the folder's own note files.
         if !unchanged { _ = try FolderScanner.candidates(in: acquired.url) { try Task.checkCancellation() } }
-        let members = identities.mapping.filter { location in
-            guard let folder, location.parentResource == activeFolderIdentity else { return false }
-            return Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), folder)
-        }.sorted { $0.path == $1.path ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : $0.path < $1.path }
+        let members = defaultFolderMembers()
         try fault(.defaultPrepared)
         return PreparedDefaultFolderChange(token: token, previousDecision: identities.catalog.defaultDecision,
             oldFolder: folder, oldResource: activeFolderIdentity,
@@ -63,8 +41,15 @@ extension NoteStore {
             members: members.map { .init(id: $0.id, path: $0.path, revision: $0.revision, parentResource: $0.parentResource) }, moveExisting: moveExisting, unchanged: unchanged)
     }
 
+    private func defaultFolderMembers() -> [NoteLocationRecord] {
+        identities.mapping.filter { location in
+            guard let folder, location.parentResource == activeFolderIdentity else { return false }
+            return Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), folder)
+        }.sorted { $0.path == $1.path ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : $0.path < $1.path }
+    }
+
     static func sameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.resolvingSymlinksInPath().standardizedFileURL == rhs.resolvingSymlinksInPath().standardizedFileURL
+        StorageFiles.sameDirectory(lhs, rhs)
     }
 
     func changeDefaultFolder(to requested: URL, moveExisting: Bool,
@@ -79,7 +64,7 @@ extension NoteStore {
         try validate(prepared.token)
         guard let destination = prepared.destination as? PreparedFolderGrant else { throw NoteOperationError.unavailable }
         guard identities.catalog.defaultDecision == prepared.previousDecision,
-              folder == prepared.oldFolder else { throw NoteOperationError.staleLocation }
+              folder == prepared.oldFolder, activeFolderIdentity == prepared.oldResource else { throw NoteOperationError.staleLocation }
         if prepared.unchanged {
             return DefaultFolderChangeResult(batch: nil, folder: prepared.destination.url, collectionToken: collectionToken)
         }
@@ -96,17 +81,26 @@ extension NoteStore {
         let oldAccess = try lease.map { try folderAccess.descriptor(for: $0) }
         var entries: [DefaultFolderBatch.Entry] = []
         var reserved = Set(try StorageFiles.childNames(prepared.destination.url).map { $0.lowercased() })
+        // The path of a missing file still belongs to its note.
+        for location in identities.mapping where location.parentResource == prepared.destinationResource {
+            reserved.insert(URL(fileURLWithPath: location.path).lastPathComponent.lowercased())
+        }
         for captured in prepared.members {
             // A flush can replace the file atomically. It must not move the note
             // or change its location revision.
-            guard var current = identities.identity(captured.id), current.path == captured.path,
+            guard let current = identities.identity(captured.id), current.path == captured.path,
                   current.revision == captured.revision,
                   current.parentResource == captured.parentResource else { throw NoteOperationError.staleLocation }
+        }
+        // Editors stay usable until the flush, and the flush can put a recovery note in the old folder.
+        // Those notes belong to this change too.
+        let members = defaultFolderMembers()
+        for var current in members {
             if let oldAccess { current.access = oldAccess }
             catalog.notes[current.id] = current
             if prepared.moveExisting {
                 let original = URL(fileURLWithPath: current.path).lastPathComponent
-                var candidates = DefaultFolderFilenameCandidates(original: original)
+                var candidates = NumberedNoteFilenames(original: original)
                 var name = candidates.next()
                 while reserved.contains(name.lowercased()) {
                     name = candidates.next()
@@ -119,7 +113,8 @@ extension NoteStore {
         // Add every note found in the new folder. Custom and old-default notes stay
         // tracked on disk even if no move starts.
         for var location in destinationScan.discovery.mapping {
-            if let previous = identities.identity(location.id), previous.path != location.path,
+            if let previous = identities.identity(location.id),
+               !StorageFiles.sameFile(URL(fileURLWithPath: previous.path), URL(fileURLWithPath: location.path)),
                let resource = location.resource, previous.resource == resource,
                (try? StorageFiles.fileResourceID(URL(fileURLWithPath: previous.path))) == resource {
                 throw NoteOperationError.conflict
@@ -127,6 +122,8 @@ extension NoteStore {
             if location.fileAccess == nil || location.fileAccess?.url.path != location.path {
                 let url = URL(fileURLWithPath: location.path)
                 location.fileAccess = NoteAccessDescriptor(url: url, bookmark: try folderAccess.hooks.bookmark(url), scope: .file)
+            } else if accessFailures[location.id] != nil, let bookmark = try? folderAccess.hooks.bookmark(URL(fileURLWithPath: location.path)) {
+                location.fileAccess?.bookmark = bookmark
             }
             catalog.notes[location.id] = location
         }
@@ -140,10 +137,10 @@ extension NoteStore {
         try Task.checkCancellation()
         // One atomic catalog write saves the new folder and every note to move.
         try fault(.defaultCommit)
-        try CatalogPersistence.save(catalog, at: folderAccess.selectionURL)
+        try folderAccess.catalog.save(catalog)
         installCatalog(catalog)
         if let lease {
-            for member in prepared.members where !accessLeases[member.id, default: []].contains(where: { $0 === lease }) {
+            for member in members where !accessLeases[member.id, default: []].contains(where: { $0 === lease }) {
                 accessLeases[member.id, default: []].append(lease)
             }
         }
@@ -152,6 +149,8 @@ extension NoteStore {
         activeFolderIdentity = prepared.destinationResource
         defaultAccessFailure = nil
         for var note in destinationScan.snapshots {
+            // The folder grant now covers a note that had a failed file grant.
+            if note.availability == .available { accessFailures[note.id] = nil }
             note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
             let existing = records[note.id] != nil
             records[note.id] = note
@@ -249,7 +248,7 @@ extension NoteStore {
                         let current = identities.identity(entry.source.id) ?? operation.source
                         result = NoteMoveResult(noteID: current.id, location: current.applicationLocation, outcome: .moved)
                     } else if operation.stage != .complete {
-                        result = try retryLocationOperation(operation.id)
+                        result = try resumeLocationOperation(operation.id, retrying: retryFailures)
                     } else { throw NoteOperationError.conflict }
                 } else {
                     guard let current = identities.identity(entry.source.id), current.path == entry.source.path,
@@ -260,12 +259,15 @@ extension NoteStore {
                     }
                     // A new file can take a reserved name after the commit. Save a new
                     // suffix before retrying. Exclusive create still guards the last race.
-                    if StorageFiles.exists(entry.destination) {
+                    func occupied(_ url: URL) -> Bool {
+                        StorageFiles.exists(url) || isLocationTaken(url, parentResource: batch.destinationResource, except: current.id)
+                    }
+                    if occupied(entry.destination) {
                         let original = URL(fileURLWithPath: entry.source.path).lastPathComponent
-                        var candidates = DefaultFolderFilenameCandidates(original: original)
+                        var candidates = NumberedNoteFilenames(original: original)
                         let reserved = Set(batch.entries.enumerated().filter { $0.offset != index }.map { $0.element.destination.lastPathComponent.lowercased() })
                         var name = candidates.next()
-                        while reserved.contains(name.lowercased()) || StorageFiles.exists(destinationLease.url.appendingPathComponent(name)) {
+                        while reserved.contains(name.lowercased()) || occupied(destinationLease.url.appendingPathComponent(name)) {
                             name = candidates.next()
                         }
                         entry.destination = destinationLease.url.appendingPathComponent(name)

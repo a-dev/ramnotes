@@ -42,6 +42,20 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), writtenBytes)
     }
 
+    func testClosingANoteReleasesItsWindowAndEditor() async throws {
+        let prepared = try await makeWindowNotes(count: 1)
+        let note = prepared.notes[0]
+        let coordinator = WindowCoordinator(store: prepared.store)
+        coordinator.open(note, focus: false)
+        weak var controller = coordinator.windows[note.id]
+        weak var editor = coordinator.windows[note.id]?.editor
+        XCTAssertNotNil(controller)
+        editor?.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
+        coordinator.closeNote(note.id)
+        try await waitUntil { coordinator.windows[note.id] == nil }
+        try await waitUntil { controller == nil && editor == nil }
+    }
+
     func testLockedNoteShowsOnlyApplicableRecoveryButtonsAndNoMenu() async throws {
         let prepared = try await makeRecoveryNote(failDestination: true)
         let controller = NoteWindowController(editor: NoteEditorController(note: prepared.note, store: prepared.store))
@@ -101,6 +115,43 @@ final class WindowTests: XCTestCase {
         XCTAssertFalse(coordinator.autoHideCountdownRunning, "hiding the group cancels it")
     }
 
+    func testBatchFileObservationReportsOneChangeWithTheResultOfPerNoteCalls() async throws {
+        let prepared = try await makeWindowNotes(count: 1)
+        let token = prepared.notes[0].collectionToken
+        let accepted = Date(timeIntervalSince1970: 1_000), observed = accepted.addingTimeInterval(60)
+        var before = CollectionMetadata()
+        let notes = (0..<8).map { index in
+            var note = NoteSnapshot(id: NoteID(), collectionToken: token, fileURL: URL(fileURLWithPath: "/tmp/\(index).txt"),
+                fileRevision: FileRevision(fingerprint: "\(index)", modifiedAt: observed), text: "", availability: index == 7 ? .trashed : .available)
+            note.fileObservation = index.isMultiple(of: 2) ? .disk : .ownWrite
+            // Cover new, changed, already current, and trashed entries.
+            if index > 1 {
+                var saved = NoteWindowMetadata(isOpen: index == 7)
+                saved.acceptedFileModifiedAt = index == 6 ? observed : accepted
+                saved.editorPosition = EditorPosition(selections: [], scrollX: 0, scrollY: 40, hasActiveCaret: false, fileModifiedAt: saved.acceptedFileModifiedAt)
+                before.notes[note.id] = saved
+            }
+            return note
+        }
+        func observe(_ batches: [[NoteSnapshot]], from metadata: CollectionMetadata) -> (CollectionMetadata, reports: Int) {
+            let coordinator = WindowCoordinator(store: prepared.store)
+            coordinator.metadata = metadata
+            var reports = 0
+            coordinator.changed = { reports += 1 }
+            for batch in batches { coordinator.acceptFileObservations(batch) }
+            return (coordinator.metadata, reports)
+        }
+        let single = observe(notes.map { [$0] }, from: before)
+        let batch = observe([notes], from: before)
+        XCTAssertEqual(batch.0, single.0)
+        XCTAssertEqual(batch.reports, 1)
+        XCTAssertEqual(batch.0.notes[notes[0].id]?.acceptedFileModifiedAt, observed)
+        XCTAssertEqual(batch.0.notes[notes[2].id]?.externalChangeNoticeAt, observed)
+        XCTAssertEqual(batch.0.notes[notes[3].id]?.editorPosition?.fileModifiedAt, observed)
+        XCTAssertEqual(batch.0.notes[notes[7].id]?.isOpen, false)
+        XCTAssertEqual(observe([notes], from: batch.0).reports, 0, "nothing changed, so nothing to persist")
+    }
+
     func testTrashObservationClosesWindowAndClearsOpenState() async throws {
         let prepared = try await makeWindowNotes(count: 1)
         let shared = FolderState()
@@ -111,7 +162,7 @@ final class WindowTests: XCTestCase {
         let note = NoteSnapshot(id: original.id, collectionToken: original.collectionToken,
             fileURL: original.fileURL, fileRevision: original.fileRevision, text: "", availability: .trashed)
         shared.apply(.changed(note))
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertNil(coordinator.windows[note.id])
         XCTAssertEqual(shared.notes[note.id]?.availability, .trashed)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.isOpen, false)
@@ -119,7 +170,7 @@ final class WindowTests: XCTestCase {
         coordinator.open(note, focus: false)
         XCTAssertNil(coordinator.windows[note.id])
         shared.apply(.changed(original))
-        coordinator.acceptFileObservation(original)
+        coordinator.acceptFileObservations([original])
         XCTAssertEqual(shared.notes[note.id]?.availability, .available)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.isOpen, false)
         coordinator.open(original, focus: false)
@@ -151,7 +202,7 @@ final class WindowTests: XCTestCase {
                 fileURL: original.fileURL, fileRevision: original.fileRevision, text: "", availability: .trashed)
             // No suspension: the newest delivery has not reached the storage actor.
             coordinator.folderState.apply(.changed(trashed))
-            coordinator.acceptFileObservation(trashed)
+            coordinator.acceptFileObservations([trashed])
             XCTAssertNotNil(coordinator.windows[original.id], "Disposal must wait for durable acknowledgement")
             for _ in 0..<1000 where coordinator.windows[original.id] != nil { await Task.yield() }
             XCTAssertNil(coordinator.windows[original.id])
@@ -173,7 +224,7 @@ final class WindowTests: XCTestCase {
         let trashed = NoteSnapshot(id: note.id, collectionToken: note.collectionToken,
             fileURL: note.fileURL, fileRevision: note.fileRevision, text: "", availability: .trashed)
         coordinator.folderState.apply(.changed(trashed))
-        coordinator.acceptFileObservation(trashed)
+        coordinator.acceptFileObservations([trashed])
         for _ in 0..<1000 where coordinator.closing.contains(note.id) { await Task.yield() }
         XCTAssertFalse(coordinator.closing.contains(note.id))
         XCTAssertTrue(coordinator.windows[note.id]?.editor === editor)
@@ -217,7 +268,7 @@ final class WindowTests: XCTestCase {
         let coordinator = WindowCoordinator(store: prepared.store)
         var note = prepared.note
         note.fileObservation = .disk
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         coordinator.open(note, focus: false)
         defer { coordinator.perform(.hide) }
         let controller = try XCTUnwrap(coordinator.windows[note.id])
@@ -227,7 +278,7 @@ final class WindowTests: XCTestCase {
                 fileRevision: FileRevision(fingerprint: "external", modifiedAt: date), text: note.text,
                 availability: .available, fileObservation: .disk)
         }
-        coordinator.acceptFileObservation(external(stamp))
+        coordinator.acceptFileObservations([external(stamp)])
         XCTAssertTrue(controller.externalChangeFooter.stringValue.hasPrefix("Changed outside • "))
         XCTAssertTrue(controller.externalChangeFooter.toolTip?.contains("Changed outside RAMnotes") == true)
         XCTAssertEqual(controller.externalChangeFooter.accessibilityValue(), controller.externalChangeFooter.toolTip)
@@ -239,7 +290,7 @@ final class WindowTests: XCTestCase {
         controller.editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
         controller.editor.capture()
         note.fileObservation = .ownWrite
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, stamp)
         controller.editor.textView.string += " local"
         controller.editor.capture()
@@ -247,15 +298,15 @@ final class WindowTests: XCTestCase {
         controller.display(.failed(revision, .permissionDenied, journaled: false))
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, stamp)
         let newer = stamp.addingTimeInterval(30)
-        coordinator.acceptFileObservation(external(newer))
+        coordinator.acceptFileObservations([external(newer)])
         var saved = note
         saved.editRevision = revision
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, newer)
         controller.editor.textView.string += " newer edit"
         controller.editor.capture()
         saved.editRevision = controller.editor.state.currentRevision
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertNil(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt)
         XCTAssertTrue(controller.externalChangeFooter.superview?.isHidden == true)
         try await controller.editor.flush()
@@ -282,14 +333,14 @@ final class WindowTests: XCTestCase {
         controller.editor.capture()
         var saved = prepared.note
         saved.fileObservation = .ownWrite
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertEqual(coordinator.metadata.notes[id]?.externalChangeNoticeAt, stamp)
         saved.editRevision = controller.editor.state.currentRevision
         saved.locationRevision = LocationRevision(rawValue: saved.locationRevision.rawValue + 1)
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertEqual(coordinator.metadata.notes[id]?.externalChangeNoticeAt, stamp)
         saved.locationRevision = prepared.note.locationRevision
-        coordinator.acceptFileObservation(saved)
+        coordinator.acceptFileObservations([saved])
         XCTAssertNil(coordinator.metadata.notes[id]?.externalChangeNoticeAt)
         try await controller.editor.flush()
     }
@@ -383,27 +434,27 @@ final class WindowTests: XCTestCase {
         let coordinator = WindowCoordinator(store: prepared.store)
         var note = prepared.note
         note.fileObservation = .disk
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertNil(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt)
         let original = try XCTUnwrap(note.fileRevision)
         let timestamp = original.modifiedAt.addingTimeInterval(-60)
         note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
             fileRevision: FileRevision(fingerprint: original.fingerprint, modifiedAt: timestamp), text: note.text,
             availability: .available, fileObservation: .disk)
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertTrue(coordinator.windows.isEmpty)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, timestamp)
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.editorPosition?.hasActiveCaret, false)
         let clicked = EditorPosition(selections: [.init(location: 1, length: 0)], scrollX: 0, scrollY: 10,
             hasActiveCaret: true, fileModifiedAt: timestamp)
         coordinator.metadata.notes[note.id]?.editorPosition = clicked
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.editorPosition, clicked)
         note.fileObservation = nil
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.editorPosition, clicked)
         note.fileObservation = .ownWrite
-        coordinator.acceptFileObservation(note)
+        coordinator.acceptFileObservations([note])
         XCTAssertEqual(coordinator.metadata.notes[note.id]?.externalChangeNoticeAt, timestamp)
     }
 
@@ -474,6 +525,26 @@ final class WindowTests: XCTestCase {
             XCTAssertEqual(coordinator.requestedFocus, newerOpen ? latest.id : nil)
             XCTAssertTrue(selected.allSatisfy { coordinator.metadata.notes[$0.id]?.isOpen != true })
         }
+    }
+
+    func testLateFocusOfAnOpenedNoteDoesNotCancelTheNextOpen() async throws {
+        let gate = ReadGate()
+        let prepared = try await makeWindowNotes(count: 3, readBody: gate.read)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide); gate.release() }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        let first = prepared.notes[0], next = prepared.notes[1]
+        await coordinator.openVerified(first)
+        try Data("changed before presentation".utf8).write(to: next.fileURL)
+        gate.stall(next.fileURL)
+        let opening = Task { await coordinator.openVerified(next) }
+        try await waitUntil { gate.isStalled }
+        coordinator.windows[first.id]?.focused?()
+        gate.release()
+        await opening.value
+        XCTAssertFalse(gate.timedOut)
+        XCTAssertNotNil(coordinator.windows[next.id], "The late focus of the first note is not newer navigation")
+        XCTAssertEqual(coordinator.requestedFocus, next.id)
     }
 
     func testVerifiedOpenReadsDiskBeforeCreatingWindow() async throws {
@@ -596,7 +667,7 @@ final class WindowTests: XCTestCase {
 
         XCTAssertEqual(restored.editor.textView.selectedRange(), selection)
         XCTAssertGreaterThan(restored.editor.scrollView.contentView.bounds.origin.y, 0)
-        XCTAssertGreaterThan(restored.editor.textView.font?.pointSize ?? 0, 14)
+        XCTAssertGreaterThan(restored.editor.textView.font?.pointSize ?? 0, AppSettings().fontSize)
         let glyphs = layout.glyphRange(forCharacterRange: selection, actualCharacterRange: nil)
         let selectionRect = layout.boundingRect(forGlyphRange: glyphs, in: restoredContainer)
             .offsetBy(dx: restored.editor.textView.textContainerOrigin.x, dy: restored.editor.textView.textContainerOrigin.y)
@@ -721,7 +792,14 @@ final class WindowTests: XCTestCase {
         for title in ["Open", "Show in Finder", "Move to Trash…"] {
             XCTAssertFalse(try XCTUnwrap(missing.items.first { $0.title == title }).isEnabled)
         }
-        XCTAssertTrue(try XCTUnwrap(missing.items.first { $0.title == "Save a Copy…" }).isEnabled)
+        // Save a Copy needs text: preserved text, or a note window that still holds it.
+        func saveCopyEnabled() throws -> Bool { try XCTUnwrap(list.menu(forRow: 0)?.items.first { $0.title == "Save a Copy…" }).isEnabled }
+        XCTAssertFalse(try saveCopyEnabled())
+        list.testDelegate.onHasPreservedText = { _ in true }
+        XCTAssertTrue(try saveCopyEnabled())
+        list.testDelegate.onHasPreservedText = { _ in false }
+        list.testDelegate.onHasEditor = { _ in true }
+        XCTAssertTrue(try saveCopyEnabled())
         XCTAssertEqual(missing.items.last?.title, "Remove from List")
         var located = false
         list.testDelegate.onLocate = { _ in located = true }
@@ -852,7 +930,7 @@ final class WindowTests: XCTestCase {
         XCTAssertFalse(appMenu.validateMenuItem(trash), "A note window without an active storage context cannot delete")
         let view = try XCTUnwrap(menu.item(withTitle: "View")?.submenu)
         let increase = try XCTUnwrap(view.item(withTitle: "Increase Font Size"))
-        let before = note.editor.fontSizeOverride ?? 14
+        let before = note.editor.fontSizeOverride ?? AppSettings().fontSize
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(increase.action), to: increase.target, from: increase))
         XCTAssertEqual(note.editor.fontSizeOverride, before + 1)
         let tint = try XCTUnwrap(view.item(withTitle: "Background Tint")?.submenu?.item(withTitle: "Blue"))
@@ -976,6 +1054,190 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(coordinator.requestedFocus, available.id)
         XCTAssertEqual(coordinator.windows[available.id]?.window?.isVisible, true)
         XCTAssertNil(coordinator.windows[missing.id])
+    }
+
+    func testVerifiedRevealShowsRestoredJournalText() async throws {
+        for count in [1, 2] {
+            let prepared = try await makeWindowNotes(failDestination: true, count: count)
+            let restored = prepared.notes[0]
+            let first = WindowCoordinator(store: prepared.store)
+            first.open(restored, focus: false)
+            let editor = try XCTUnwrap(first.windows[restored.id]?.editor)
+            editor.textView.string = "unsaved draft"
+            editor.capture()
+            do { try await editor.flush(); XCTFail("The save must fail") } catch {}
+            first.perform(.hide)
+
+            let relaunched = WindowCoordinator(store: prepared.store)
+            defer { relaunched.perform(.hide) }
+            relaunched.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+            relaunched.adoptRetainedEdits(await prepared.store.retainedEdits())
+            for (order, note) in prepared.notes.enumerated() {
+                relaunched.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true, focusOrder: UInt64(order + 1))
+            }
+            relaunched.showList = { XCTFail("The restored note is shown, so the list is not needed") }
+
+            let completed = await relaunched.revealVerified()
+
+            XCTAssertTrue(completed)
+            XCTAssertEqual(relaunched.windows[restored.id]?.window?.isVisible, true)
+            XCTAssertEqual(relaunched.windows[restored.id]?.editor.textView.string, "unsaved draft")
+            XCTAssertEqual(relaunched.windows[restored.id]?.editor.state.hasUnsavedEdits, true)
+            XCTAssertEqual(relaunched.windows.count, count)
+            XCTAssertEqual(relaunched.requestedFocus, prepared.notes.last?.id)
+        }
+    }
+
+    func testVerifiedRevealShowsListWhenNoOpenNoteCanBeShown() async throws {
+        let prepared = try await makeWindowNotes(count: 1)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        let note = prepared.notes[0]
+        coordinator.folderState.apply(.changed(note))
+        coordinator.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true)
+        try FileManager.default.removeItem(at: note.fileURL)
+        var listRequests = 0
+        coordinator.showList = { listRequests += 1 }
+        let completed = await coordinator.revealVerified()
+        XCTAssertTrue(completed)
+        XCTAssertEqual(listRequests, 1)
+        XCTAssertTrue(coordinator.windows.isEmpty)
+    }
+
+    func testRevealRestoresMinimizedNoteWithoutGivingItTheFocus() async throws {
+        let prepared = try await makeWindowNotes(count: 3)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        for note in prepared.notes { coordinator.open(note, focus: true) }
+        let oldest = try XCTUnwrap(coordinator.windows[prepared.notes[0].id])
+        let recent = prepared.notes[2]
+        let window = try XCTUnwrap(oldest.window)
+        window.miniaturize(nil)
+        try await waitUntil(timeout: .seconds(5)) { window.isMiniaturized }
+        for note in prepared.notes.dropFirst() { coordinator.windows[note.id]?.window?.orderOut(nil) }
+        let order = prepared.notes.map { coordinator.metadata.notes[$0.id]?.focusOrder }
+
+        // AppKit gives a window that leaves the Dock the key status, at once or later.
+        let becameKey = Notification(name: NSWindow.didBecomeKeyNotification, object: window)
+        var handoffs = 0
+        coordinator.openStateChanged = {
+            guard handoffs == 0 else { return }
+            handoffs += 1
+            oldest.windowDidBecomeKey(becameKey)
+        }
+        let completed = await coordinator.revealVerified()
+        oldest.windowDidBecomeKey(becameKey)
+
+        XCTAssertTrue(completed)
+        XCTAssertEqual(handoffs, 1)
+        XCTAssertFalse(window.isMiniaturized)
+        XCTAssertTrue(coordinator.windows.values.allSatisfy { $0.window?.isVisible == true })
+        XCTAssertEqual(coordinator.requestedFocus, recent.id)
+        XCTAssertEqual(coordinator.metadata.notes[prepared.notes[0].id]?.focusOrder, order[0])
+        XCTAssertEqual(coordinator.metadata.notes[prepared.notes[1].id]?.focusOrder, order[1])
+        XCTAssertGreaterThan(try XCTUnwrap(coordinator.metadata.notes[recent.id]?.focusOrder), try XCTUnwrap(order[2]))
+
+        try await waitUntil(timeout: .seconds(5)) { !oldest.restoringWithoutFocus }
+        oldest.windowDidBecomeKey(becameKey)
+        XCTAssertGreaterThan(try XCTUnwrap(coordinator.metadata.notes[prepared.notes[0].id]?.focusOrder),
+            try XCTUnwrap(coordinator.metadata.notes[recent.id]?.focusOrder), "A later focus change belongs to the user")
+    }
+
+    /// Needs an unlocked screen: AppKit makes no window key while the screen is locked.
+    func testRevealWithMinimizedNoteEndsWithMostRecentNoteKey() async throws {
+        let prepared = try await makeWindowNotes(count: 2)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        for note in prepared.notes { coordinator.open(note, focus: true) }
+        let minimized = try XCTUnwrap(coordinator.windows[prepared.notes[0].id])
+        let recent = try XCTUnwrap(coordinator.windows[prepared.notes[1].id]?.window)
+        minimized.window?.miniaturize(nil)
+        try await waitUntil(timeout: .seconds(5)) { minimized.window?.isMiniaturized == true }
+        recent.orderOut(nil)
+        await coordinator.revealVerified()
+        try await waitUntil(timeout: .seconds(5)) { !minimized.restoringWithoutFocus }
+        try await waitUntil(timeout: .seconds(5)) { recent.isKeyWindow }
+    }
+
+    func testUserFocusDuringBatchOpenCancelsTheRest() async throws {
+        let gate = ReadGate()
+        let prepared = try await makeWindowNotes(count: 3, readBody: gate.read)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide); gate.release() }
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: prepared.notes.map { ($0.id, $0) }))
+        let chosen = prepared.notes[0]
+        coordinator.open(chosen, focus: false)
+        let delayed = prepared.notes[1]
+        try Data("changed before presentation".utf8).write(to: delayed.fileURL)
+        gate.stall(delayed.fileURL)
+        let batch = Task { await coordinator.openBatchVerified(Array(prepared.notes.dropFirst())) }
+        try await waitUntil { gate.isStalled }
+        coordinator.windows[chosen.id]?.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        gate.release()
+        await batch.value
+        XCTAssertEqual(Set(coordinator.windows.keys), [chosen.id])
+    }
+
+    func testHideDuringRevealReportsCancellation() async throws {
+        let gate = ReadGate()
+        let prepared = try await makeWindowNotes(count: 1, readBody: gate.read)
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { gate.release() }
+        let note = prepared.notes[0]
+        coordinator.folderState.apply(.changed(note))
+        coordinator.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true)
+        coordinator.showList = { XCTFail("Hide must also cancel the list") }
+        try Data("changed before presentation".utf8).write(to: note.fileURL)
+        gate.stall(note.fileURL)
+        let reveal = Task { await coordinator.revealVerified() }
+        try await waitUntil { gate.isStalled }
+        coordinator.perform(.hide)
+        gate.release()
+        let completed = await reveal.value
+        XCTAssertFalse(completed)
+        XCTAssertTrue(coordinator.windows.isEmpty)
+    }
+
+    func testAutoHideIsNotifiedWhenASheetOpensAndCloses() async throws {
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        parent.orderFront(nil)
+        defer { parent.orderOut(nil) }
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        @MainActor final class Log { var states: [Bool] = [] }
+        let log = Log()
+        // Read the state in a later turn, as the app does.
+        let tokens = AutoHideCondition.changeNotifications.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: parent, queue: nil) { _ in
+                Task { @MainActor in log.states.append(parent.attachedSheet != nil) }
+            }
+        }
+        defer { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
+        parent.beginSheet(sheet, completionHandler: nil)
+        try await waitUntil { log.states.contains(true) }
+        log.states = []
+        parent.endSheet(sheet)
+        try await waitUntil { log.states.contains(false) }
+    }
+
+    func testCommandDeleteEditsSearchTextBeforeItTrashesNotes() throws {
+        let list = NoteListController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.view
+        defer { window.contentView = nil }
+        XCTAssertFalse(list.deleteSearchText(), "Without a caret, the command belongs to the selected notes")
+        XCTAssertTrue(window.makeFirstResponder(list.search))
+        let editor = try XCTUnwrap(list.search.currentEditor())
+        XCTAssertFalse(list.deleteSearchText(), "Without search text, the command belongs to the selected notes")
+        editor.insertText("query text")
+        editor.selectedRange = NSRange(location: 6, length: 0)
+        XCTAssertTrue(list.deleteSearchText())
+        XCTAssertEqual(list.search.stringValue, "text")
+        XCTAssertTrue(list.deleteSearchText())
+        XCTAssertEqual(list.search.stringValue, "text")
     }
 
     func testRevealRestoresOnlyActiveNotesAndFallsBackToList() async throws {
@@ -1206,6 +1468,36 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(menu.item(at: 0)?.state, .on)
     }
 
+    /// Undo goes to the text view, or to the window when a header button has the focus.
+    func testUndoAndRedoWhileEditingIsLockedKeepTextAndHistory() async throws {
+        let prepared = try await makeWindowNotes()
+        let coordinator = WindowCoordinator(store: prepared.store)
+        defer { coordinator.perform(.hide) }
+        coordinator.open(prepared.notes[0], focus: false)
+        let controller = try XCTUnwrap(coordinator.windows[prepared.notes[0].id])
+        let window = try XCTUnwrap(controller.window), editor = controller.editor
+        let original = editor.textView.string
+        editor.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
+        editor.capture()
+
+        for textFocused in [true, false] {
+            if textFocused { editor.textView.focusForUser() } else { window.makeFirstResponder(nil) }
+            XCTAssertEqual(window.firstResponder === editor.textView, textFocused)
+            for (action, before, after) in [("undo:", "typed " + original, original), ("redo:", original, "typed " + original)] {
+                let item = NSMenuItem(title: "", action: Selector(action), keyEquivalent: "")
+                func send() { _ = (window.firstResponder ?? window).tryToPerform(item.action!, with: nil) }
+                let lock = editor.beginEditingLock()
+                XCTAssertFalse(window.validateUserInterfaceItem(item), "\(action) is enabled while editing is locked")
+                send()
+                XCTAssertEqual(editor.textView.string, before, "\(action) changed locked text")
+                editor.endEditingLock(lock)
+                XCTAssertTrue(window.validateUserInterfaceItem(item))
+                send()
+                XCTAssertEqual(editor.textView.string, after, "\(action) was lost while editing was locked")
+            }
+        }
+    }
+
     func testOpenReusesControllerPreservesOpenStateAndSeparatesWindowFrames() async throws {
         let prepared = try await makeWindowNotes()
         let coordinator = WindowCoordinator(store: prepared.store)
@@ -1243,9 +1535,10 @@ final class WindowTests: XCTestCase {
         let selection = NSRange(location: 1, length: 2)
         first.editor.textView.setSelectedRange(selection)
         let revision = first.editor.state.currentRevision
+        XCTAssertEqual(first.editor.textView.font?.pointSize, 18, "The documented default size")
         first.editor.adjustFontSize(by: 1)
-        XCTAssertEqual(first.editor.textView.font?.pointSize, 15)
-        XCTAssertEqual(second.editor.textView.font?.pointSize, 14)
+        XCTAssertEqual(first.editor.textView.font?.pointSize, 19)
+        XCTAssertEqual(second.editor.textView.font?.pointSize, 18)
         XCTAssertEqual(first.editor.textView.selectedRange(), selection)
         XCTAssertEqual(first.editor.state.currentRevision, revision)
         XCTAssertEqual(first.editor.textView.string, "original")
@@ -1258,10 +1551,10 @@ final class WindowTests: XCTestCase {
         defer { restored.perform(.hide) }
         restored.metadata = loaded.value
         restored.open(prepared.notes[0], focus: false)
-        XCTAssertEqual(restored.windows[prepared.notes[0].id]?.editor.textView.font?.pointSize, 15)
+        XCTAssertEqual(restored.windows[prepared.notes[0].id]?.editor.textView.font?.pointSize, 19)
 
         coordinator.settings.fontSize = 20
-        XCTAssertEqual(first.editor.textView.font?.pointSize, 15)
+        XCTAssertEqual(first.editor.textView.font?.pointSize, 19)
         XCTAssertEqual(second.editor.textView.font?.pointSize, 20)
         first.editor.setFontSize(nil)
         XCTAssertEqual(first.editor.textView.font?.pointSize, 20)
@@ -1279,14 +1572,17 @@ final class WindowTests: XCTestCase {
         let editor = NoteEditorController(note: prepared.notes[0], store: prepared.store)
         let controller = NoteWindowController(editor: editor)
         let window = try XCTUnwrap(controller.window)
-        for (key, modifiers, expected) in [("=", NSEvent.ModifierFlags.command, 15.0),
-                                            ("+", [.command, .shift], 16.0),
-                                            ("-", .command, 15.0), ("0", .command, 14.0)] {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
-                context: nil, characters: key, charactersIgnoringModifiers: key,
-                isARepeat: false, keyCode: 0))
-            XCTAssertTrue(window.performKeyEquivalent(with: event))
+        let base = AppSettings().fontSize
+        // The application menu controller routes the keys, so rebinding a command releases them.
+        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNoteTone: .some(nil)) },
+            changeFontSize: { step in
+                if step == 0 { editor.setFontSize(nil) } else { editor.adjustFontSize(by: Double(step)) }
+            })
+        for (key, code, modifiers, expected) in [("=", UInt16(24), NSEvent.ModifierFlags.command, base + 1),
+                                                 ("+", 24, [.command, .shift], base + 2),
+                                                 ("-", 27, .command, base + 1), ("0", 29, .command, base)] {
+            let event = try keyDown(key, code: code, modifiers: modifiers, window: window.windowNumber)
+            XCTAssertTrue(menu.handle(event))
             XCTAssertEqual(editor.textView.font?.pointSize, CGFloat(expected))
         }
     }
@@ -1659,6 +1955,7 @@ final class TestListDelegate: NoteListDelegate {
     var onMoveTo: (NoteSnapshot) -> Void = { _ in }
     var onSaveCopy: (NoteSnapshot) -> Void = { _ in }
     var onHasPreservedText: (NoteID) -> Bool = { _ in false }
+    var onHasEditor: (NoteID) -> Bool = { _ in false }
     var onNoteIssue: (NoteID) -> String? = { _ in nil }
     var onOpenPreservedText: (NoteSnapshot) -> Void = { _ in }
     var onShowInFinder: (NoteSnapshot) -> Void = { _ in }
@@ -1683,6 +1980,7 @@ final class TestListDelegate: NoteListDelegate {
     func moveTo(_ note: NoteSnapshot) { onMoveTo(note) }
     func saveCopy(_ note: NoteSnapshot) { onSaveCopy(note) }
     func hasPreservedText(_ id: NoteID) -> Bool { onHasPreservedText(id) }
+    func hasEditor(_ id: NoteID) -> Bool { onHasEditor(id) }
     func noteIssue(_ id: NoteID) -> String? { onNoteIssue(id) }
     func openPreservedText(_ note: NoteSnapshot) { onOpenPreservedText(note) }
     func showInFinder(_ note: NoteSnapshot) { onShowInFinder(note) }

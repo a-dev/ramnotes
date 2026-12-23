@@ -6,7 +6,7 @@ import os
 private extension LocationOperation {
     var domainState: LocationOperationState {
         LocationOperationState(noteID: noteID, sourceID: source.id, sourceResource: source.resource,
-            sourceParentResource: source.parentResource, expectedFileRevision: expectedFileRevision,
+            expectedFileRevision: expectedFileRevision,
             destinationParentResource: destinationParentResource, destinationName: destinationName,
             stage: stage, destinationResource: destinationResource)
     }
@@ -48,8 +48,8 @@ extension NoteStore {
             guard Self.sameDirectory(url.deletingLastPathComponent(), folder),
                   let sourceFormat = NoteFileExtension(urlPathExtension: url.pathExtension), sourceFormat != format,
                   note.fileRevision != nil,
-                  let location = identities.identity(note.id), location.resource != nil,
-                  location.parentResource == activeFolderIdentity else { continue }
+                  let location = identities.identity(note.id), location.parentResource == activeFolderIdentity,
+                  (try? LocationFiles.evidence(url)) == location.resource ?? LocationFiles.missingFileID else { continue }
             candidates.append(.init(id: note.id, name: url.lastPathComponent,
                 locationRevision: location.revision))
         }
@@ -76,7 +76,7 @@ extension NoteStore {
             do {
                 try Task.checkCancellation()
                 guard let location = identities.identity(candidate.id),
-                      location.path == folder.appendingPathComponent(candidate.name).path,
+                      StorageFiles.sameFile(URL(fileURLWithPath: location.path), folder.appendingPathComponent(candidate.name)),
                       location.revision == candidate.locationRevision,
                       location.parentResource == prepared.folderResource,
                       records[candidate.id]?.availability == .available,
@@ -124,9 +124,10 @@ extension NoteStore {
     }
 
     /// Runs as one storage transaction. First the caller ends composition, flushes the
-    /// editor under its own lock, and then passes the edit revision.
+    /// editor under its own lock, and then passes the edit revision. A note without an editor passes nil:
+    /// its unsaved edits are only here, and the flush below saves them.
     func moveNote(_ id: NoteID, to destination: URL, collectionToken token: CollectionToken,
-                  locationRevision: LocationRevision, editRevision: EditRevision) -> NoteMoveResult {
+                  locationRevision: LocationRevision, editRevision: EditRevision?) -> NoteMoveResult {
         let fallback = identities.identity(id) ?? NoteLocationRecord(id: id, resource: nil, path: destination.path)
         var intent: LocationOperation?
         var filesystemWorkStarted = false
@@ -136,10 +137,13 @@ extension NoteStore {
             try requireNoLocationOperation(id)
             try Task.checkCancellation()
             try flush(id)
-            guard (session.completions[id]?.revision ?? EditRevision(rawValue: 0)) == editRevision,
+            let flushed = session.completions[id]?.revision ?? EditRevision(rawValue: 0)
+            guard editRevision == nil || editRevision == flushed,
                   let note = records[id], note.availability == .available,
                   let source = identities.identity(id), source.revision == locationRevision else { throw NoteOperationError.conflict }
-            guard NoteFilename(destination.lastPathComponent) != nil else { throw NoteOperationError.invalidFilename }
+            guard NoteFilename.permits(destination.lastPathComponent, renaming: URL(fileURLWithPath: source.path).lastPathComponent) else {
+                throw NoteOperationError.invalidFilename
+            }
             // Default-folder batches retain folder grants; a Save panel grants only its selected file.
             let parent: FolderLease
             let destinationAccess: NoteAccessDescriptor
@@ -156,21 +160,27 @@ extension NoteStore {
             let parentURL = target.deletingLastPathComponent()
             let origin = URL(fileURLWithPath: source.path)
             try verifyLocationSource(source, revision: note.fileRevision)
-            let sameResource = (try? StorageFiles.fileResourceID(target)) == source.resource
-            if sameResource && origin.lastPathComponent == target.lastPathComponent && origin.deletingLastPathComponent().resolvingSymlinksInPath() == target.deletingLastPathComponent().resolvingSymlinksInPath() {
+            let sameResource = LocationFiles.isSameFile(origin, target)
+            if sameResource && origin.lastPathComponent == target.lastPathComponent && Self.sameDirectory(origin.deletingLastPathComponent(), parentURL) {
                 return NoteMoveResult(noteID: id, location: source.applicationLocation, outcome: .unchanged)
             }
             if StorageFiles.exists(target), !sameResource { throw NoteOperationError.destinationOccupied }
             // The same file under another folder entry is a hard link, not a rename.
-            if sameResource, origin.deletingLastPathComponent().resolvingSymlinksInPath() != target.deletingLastPathComponent().resolvingSymlinksInPath() {
+            if sameResource, !Self.sameDirectory(origin.deletingLastPathComponent(), parentURL) {
                 throw NoteOperationError.destinationOccupied
             }
+            let parentResource = try StorageFiles.resourceID(parentURL)
+            // The path of a missing file still belongs to its note. The catalog cannot hold two notes there.
+            guard !isLocationTaken(target, parentResource: parentResource, except: id) else { throw NoteOperationError.destinationOccupied }
             // File-only moves copy first so the source survives until a destination
             // bookmark is durable, including a crash immediately after creation.
-            let crossVolume = try destinationAccess.scope == .file || StorageFiles.volume(origin) != StorageFiles.volume(parentURL)
-            var operation = LocationOperation(id: UUID(), noteID: id, source: source,
-                destination: destinationAccess, expectedEditRevision: editRevision, stage: .prepared,
-                expectedFileRevision: note.fileRevision, destinationParentResource: try StorageFiles.resourceID(parentURL),
+            // A copy cannot change the letter case of a name, so that is always a rename.
+            let crossVolume = try !sameResource && (destinationAccess.scope == .file || StorageFiles.volume(origin) != StorageFiles.volume(parentURL))
+            var evidence = source
+            evidence.resource = source.resource ?? LocationFiles.missingFileID
+            var operation = LocationOperation(id: UUID(), noteID: id, source: evidence,
+                destination: destinationAccess, expectedEditRevision: flushed, stage: .prepared,
+                expectedFileRevision: note.fileRevision, destinationParentResource: parentResource,
                 crossVolume: crossVolume, destinationName: target.lastPathComponent)
             try persistLocationOperation(operation)
             intent = operation
@@ -191,18 +201,35 @@ extension NoteStore {
                         return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(.cancelled))
                     }
                 }
-                if NoteFailureMapping.operationError(error) == .destinationOccupied,
+                // The name is taken, or the volume refused it. Nothing was created or moved.
+                if failure == .destinationOccupied || failure == .invalidFilename,
                    identities.catalog.operations[intent.id]?.stage == .prepared,
                    (try? verifyLocationSource(intent.source, revision: intent.expectedFileRevision)) != nil {
                     if (try? intent.transition { try $0.abandonPrepared() }) != nil,
                        (try? persistLocationOperation(intent)) != nil {
-                        return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(.destinationOccupied))
+                        return NoteMoveResult(noteID: id, location: intent.source.applicationLocation, outcome: .failed(failure))
                     }
                 }
                 // The source may have moved already. Report an interruption, not an untouched source.
                 return NoteMoveResult(noteID: id, location: (identities.identity(id) ?? fallback).applicationLocation, outcome: .interrupted(intent.id), error: failure)
             }
             return NoteMoveResult(noteID: id, location: fallback.applicationLocation, outcome: .failed(failure))
+        }
+    }
+
+    /// True when another note is registered at this path, or an unfinished move of another note ends there.
+    func isLocationTaken(_ target: URL, parentResource: String, except id: NoteID) -> Bool {
+        let folder = target.deletingLastPathComponent(), name = target.lastPathComponent
+        let caseSensitive = (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
+        func matches(_ other: String) -> Bool {
+            caseSensitive ? other == name : other.compare(name, options: .caseInsensitive) == .orderedSame
+        }
+        return identities.mapping.contains {
+            let url = URL(fileURLWithPath: $0.path)
+            return $0.id != id && matches(url.lastPathComponent)
+                && ($0.parentResource == parentResource || url.deletingLastPathComponent().path == folder.path)
+        } || unfinishedLocationOperations().contains {
+            $0.noteID != id && $0.destinationParentResource == parentResource && $0.destinationName.map(matches) == true
         }
     }
 
@@ -218,32 +245,71 @@ extension NoteStore {
 
     private func persistLocationOperation(_ operation: LocationOperation, location: NoteLocationRecord? = nil) throws {
         try checkpointDiskCatalog { catalog in
-            if let location { catalog.notes[location.id] = location }
+            if let location {
+                try vacate(location, in: &catalog)
+                catalog.notes[location.id] = location
+            }
             catalog.operations[operation.id] = operation
         }
     }
 
+    /// The file at this path is the moved note's own, so another registration there is out of date. It must
+    /// not stop the commit: the source is already gone. A second registration of the same file, or a missing
+    /// default-folder note, leaves the list, and reconcile moves its unsaved text to a recovery note.
+    /// A custom-path note stays listed as unavailable without its parent identity, so the user can locate or remove it.
+    private func vacate(_ location: NoteLocationRecord, in catalog: inout CollectionCatalog) throws {
+        let unfinished = Set(unfinishedLocationOperations().map(\.noteID))
+        let defaultFolder = folder ?? catalog.defaultFolder?.url ?? folderAccess.defaultURL
+        let inDefault = Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), defaultFolder)
+        let target = URL(fileURLWithPath: location.path)
+        // Another spelling of the path can lead to the same file.
+        func holds(_ other: NoteLocationRecord) -> Bool {
+            let url = URL(fileURLWithPath: other.path)
+            return other.parentResource == location.parentResource && (other.path == location.path
+                || url.lastPathComponent.compare(target.lastPathComponent, options: .caseInsensitive) == .orderedSame
+                && LocationFiles.isSameFile(url, target))
+        }
+        var dropped: Set<NoteID> = []
+        for (id, other) in catalog.notes where id != location.id && holds(other) {
+            if !unfinished.contains(id), inDefault || (other.resource != nil && other.resource == location.resource) { dropped.insert(id) }
+            else { catalog.notes[id]?.parentResource = nil }
+        }
+        guard !dropped.isEmpty else { return }
+        // Replay cannot place the journal of an unregistered custom-path note. Keep it as detached text.
+        for id in dropped where !inDefault && pending[id] == nil {
+            if let journal = recovery.active(id) { try detachJournal(journal) }
+        }
+        catalog = catalog.forgetting(dropped, keepingNoticesOf: dropped)
+        externalEvent(collectionToken: collectionToken)
+    }
+
     func verifyLocationSource(_ source: NoteLocationRecord, revision: FileRevision?) throws {
-        try LocationFiles.verifySource(source, revision: revision)
+        try LocationFiles.verifySource(source, revision: revision, at: URL(fileURLWithPath: source.path))
     }
 
     /// Keeps both access scopes open from the copy through the presenter update.
-    private func performLocationOperation(_ operation: inout LocationOperation, parent: FolderLease) throws {
+    /// `retrying`: the user asked for this attempt, which accepts evidence that a resume cannot.
+    private func performLocationOperation(_ operation: inout LocationOperation, parent: FolderLease, retrying: Bool = false) throws {
         try operation.validateForExecution()
         let (stage, opID, noteID) = (String(describing: operation.stage), operation.id.uuidString, operation.noteID.rawValue)
         Log.move.notice("move stage=\(stage, privacy: .public) op=\(opID, privacy: .public) note=\(noteID, privacy: .public)")
         let parentURL = operation.destination.scope == .file ? parent.url.deletingLastPathComponent() : parent.url
         guard let name = operation.destinationName,
               try StorageFiles.resourceID(parentURL) == operation.destinationParentResource else { throw NoteOperationError.unavailable }
-        guard NoteFilename(name) != nil else { throw NoteOperationError.invalidFilename }
+        guard operation.stage != .prepared || NoteFilename.canCreate(name) else { throw NoteOperationError.invalidFilename }
         let source = URL(fileURLWithPath: operation.source.path)
         let target = parentURL.appendingPathComponent(name)
+        // FAT and ExFAT have no exclusive rename. Copy exclusively instead, also for an operation saved as a rename.
+        if operation.stage == .prepared, !operation.crossVolume, !StorageFiles.isMissing(source),
+           !LocationFiles.isCaseRename(source, target), try !StorageFiles.volumeSupportsExclusiveRename(parentURL) {
+            operation.crossVolume = true
+        }
         if operation.stage == .prepared || operation.stage == .destinationVerified {
             try LocationFiles.coordinate(source: source, target: target,
                 presenter: fileObservers[operation.noteID] ?? observer) { from, to, coordinator in
                 guard try StorageFiles.resourceID(to.deletingLastPathComponent()) == operation.destinationParentResource else { throw NoteOperationError.unavailable }
                 if operation.stage == .prepared {
-                    let resource = try LocationFiles.createDestination(operation, from: from, to: to,
+                    let resource = try LocationFiles.createDestination(operation, from: from, to: to, adoptingCopy: retrying,
                         coordinator: coordinator, fault: fault)
                     if operation.destination.scope == .file {
                         let file = try folderAccess.acquireFile(to)
@@ -254,11 +320,11 @@ extension NoteStore {
                     try fault(.moveVerified)
                 }
                 if operation.stage == .destinationVerified {
-                    try LocationFiles.removeSource(operation, from: from, to: to,
+                    try LocationFiles.removeSource(operation, from: from, to: to, retrying: retrying,
                         coordinator: coordinator,
                         syncParentDirectory: operation.source.access != nil ||
-                            source.deletingLastPathComponent() == folderAccess.defaultURL ||
-                            source.deletingLastPathComponent() == lease?.url,
+                            Self.sameDirectory(source.deletingLastPathComponent(), folderAccess.defaultURL) ||
+                            lease.map { Self.sameDirectory(source.deletingLastPathComponent(), $0.url) } == true,
                         fault: fault)
                     try operation.transition { try $0.advance(to: .sourceRemoved) }
                     try persistLocationOperation(operation)
@@ -266,42 +332,51 @@ extension NoteStore {
                 }
             }
         }
-        try LocationFiles.verifyDestination(operation, at: target)
+        try LocationFiles.verifyDestination(operation, at: target, retrying: retrying)
         let file = try folderAccess.acquireFile(target)
         var location = operation.source
         location.path = target.path
-        location.resource = operation.destinationResource
+        location.resource = try StorageFiles.fileResourceID(target)
         location.parentResource = operation.destinationParentResource
-        location.access = operation.destination.scope == .file ? nil : try folderAccess.descriptor(for: parent)
+        // The file grant is enough. A folder grant marks a legacy registration that still needs migration.
+        location.access = nil
         location.fileAccess = try folderAccess.descriptor(for: file, scope: .file)
         location.availability = .available
         location.revision = operation.source.revision.advanced()
-        if operation.stage == .sourceRemoved {
-            try fault(.moveCatalog)
-            try operation.transition { try $0.advance(to: .catalogCommitted) }
-            try persistLocationOperation(operation, location: location)
-        }
+        try fault(.moveCatalog)
+        try operation.transition { try $0.advance(to: .catalogCommitted) }
+        try persistLocationOperation(operation, location: location)
+        try completeCommittedMove(&operation, leases: [parent, file])
+    }
+
+    /// The catalog already holds the new location, so the file is an ordinary note file. An outside edit, a
+    /// deletion, or a lost disk cannot stop this last step.
+    private func completeCommittedMove(_ operation: inout LocationOperation, leases: [FolderLease] = []) throws {
+        guard let location = identities.identity(operation.noteID) else { throw NoteOperationError.unavailable }
+        let target = URL(fileURLWithPath: location.path)
         // The user can keep typing after an interrupted move unlocks the UI.
         // Move the journal and the latest pending edit to the new location.
+        // Write a deferred journal first, because `persistJournal` below replaces it.
+        flushDeferredJournal(location.id)
         if let prior = recovery.load().records.first(where: { $0.noteID == location.id && !$0.trackingRemoved }) {
-            let rebound = RecoveryRecord(id: prior.id, noteID: prior.noteID, collectionToken: collectionToken,
-                originalURL: target, folderIdentity: location.parentResource, originalResourceIdentity: location.resource,
-                baseRevision: prior.baseRevision, editRevision: prior.editRevision, text: prior.text,
-                createdAt: prior.createdAt, reason: prior.reason, promotedNoteID: prior.promotedNoteID)
+            let rebound = prior.moved(to: target, folderIdentity: location.parentResource, resourceIdentity: location.resource)
             try persistJournal(rebound)
-            session.journalRecords[location.id] = rebound
+            // An unreplayed draft from an earlier session is not the history of new edits.
+            if session.journalRecords[location.id]?.id == prior.id { session.journalRecords[location.id] = rebound }
         }
         if let edit = pending[location.id] {
             pending[location.id] = EditSnapshot(id: edit.id, collectionToken: collectionToken, revision: edit.revision,
                 baseRevision: edit.baseRevision, text: edit.text, locationRevision: location.revision)
         }
-        accessLeases[location.id] = [parent, file]
+        if !leases.isEmpty { accessLeases[location.id] = leases }
         if folder != nil {
             var note = snapshot(id: location.id, url: target, collectionToken: collectionToken)
             note.editRevision = session.completions[location.id]?.revision ?? operation.expectedEditRevision
+            // The move can change the date, for example on FAT. The same bytes are not an outside edit.
+            if note.fileRevision?.fingerprint == operation.expectedFileRevision?.fingerprint { note.fileObservation = .ownWrite }
             records[location.id] = note
             session.knownLocations[location.id] = target
-            bodyCache[source.path] = nil
+            bodyCache[operation.source.path] = nil
             startObserving()
             emit(.changed(note))
         }
@@ -317,17 +392,7 @@ extension NoteStore {
         var diagnostics: [LocalizedStringResource] = []
         for var operation in unfinishedLocationOperations() {
             do {
-                var retained = accessLeases[operation.noteID] ?? []
-                if operation.stage == .prepared || operation.stage == .destinationVerified,
-                   let access = operation.source.access {
-                    let (sourceLease, _) = try folderAccess.restore(access)
-                    retained.append(sourceLease)
-                }
-                if let access = operation.source.fileAccess, let restored = try? folderAccess.restore(access) { retained.append(restored.0) }
-                let (parent, _) = try folderAccess.restore(operation.destination)
-                retained.append(parent)
-                accessLeases[operation.noteID] = retained
-                try performLocationOperation(&operation, parent: parent)
+                try resume(&operation, retrying: false)
             } catch {
                 let id = operation.id.uuidString, reason = error.localizedDescription
                 Log.move.error("resume failed op=\(id, privacy: .public) note=\(operation.noteID.rawValue, privacy: .public) stage=\(String(describing: operation.stage), privacy: .public) error=\(reason, privacy: .private)")
@@ -337,15 +402,127 @@ extension NoteStore {
         return diagnostics
     }
 
+    private func resume(_ operation: inout LocationOperation, retrying: Bool) throws {
+        if operation.stage == .catalogCommitted { return try completeCommittedMove(&operation) }
+        let parent = try restoreAccess(for: &operation, retrying: retrying)
+        try performLocationOperation(&operation, parent: parent, retrying: retrying)
+    }
+
+    /// Restores the grants of both files and returns the destination grant. After a restart, nothing else
+    /// restores the source of an unfinished move.
+    private func restoreAccess(for operation: inout LocationOperation, retrying: Bool) throws -> FolderLease {
+        var retained = accessLeases[operation.noteID] ?? []
+        // Each retry gets new grants. They replace the grants of the last retry.
+        func retain(_ lease: FolderLease) {
+            retained.removeAll { $0.url.path == lease.url.path }
+            retained.append(lease)
+            accessLeases[operation.noteID] = retained
+        }
+        if operation.stage == .prepared || operation.stage == .destinationVerified {
+            var failure: Error?
+            for access in [operation.source.access, operation.source.fileAccess].compactMap({ $0 }) {
+                do { retain(try folderAccess.restore(access).0) }
+                catch { failure = failure ?? error }
+            }
+            // The bookmark of a file that this move already removed cannot resolve, and that is no failure.
+            let source = URL(fileURLWithPath: operation.source.path)
+            if let failure, !LocationFiles.isReadable(source), !LocationFiles.isSourceMissing(operation.source, at: source) { throw failure }
+        }
+        let parent: FolderLease
+        do { (parent, operation.destination) = try folderAccess.restore(operation.destination) }
+        catch {
+            // The bookmark of a deleted copy cannot resolve. The Save panel granted the same path again.
+            guard retrying, operation.destination.scope == .file,
+                  let selected = try? folderAccess.acquireDestinationFile(operation.destination.url) else { throw error }
+            parent = selected
+        }
+        retain(parent)
+        return parent
+    }
+
+    /// A copy without its checkpoint, or a source that must stay, waits here for the user.
     func retryLocationOperation(_ operationID: UUID) throws -> NoteMoveResult {
-        guard var operation = identities.catalog.operations[operationID], operation.stage != .complete else { throw NoteOperationError.unavailable }
-        let (parent, _) = try folderAccess.restore(operation.destination)
+        try resumeLocationOperation(operationID, retrying: true)
+    }
+
+    func resumeLocationOperation(_ operationID: UUID, retrying: Bool) throws -> NoteMoveResult {
+        guard var operation = identities.catalog.operations[operationID] else { throw NoteOperationError.unavailable }
+        if operation.stage == .complete {
+            // A reconcile can finish the move while the user chooses Retry. An abandoned move has no destination.
+            guard operation.destinationResource != nil, let current = identities.identity(operation.noteID) else { throw NoteOperationError.unavailable }
+            return NoteMoveResult(noteID: operation.noteID, location: current.applicationLocation, outcome: .moved)
+        }
         do {
-            try performLocationOperation(&operation, parent: parent)
+            try resume(&operation, retrying: retrying)
             return NoteMoveResult(noteID: operation.noteID, location: (identities.identity(operation.noteID)!).applicationLocation, outcome: .moved)
         } catch {
             Log.move.error("retry failed op=\(operationID.uuidString, privacy: .public) note=\(operation.noteID.rawValue, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
-            return NoteMoveResult(noteID: operation.noteID, location: (identities.identity(operation.noteID) ?? operation.source).applicationLocation, outcome: .interrupted(operationID), error: NoteFailureMapping.operationError(error))
+            let failure = NoteFailureMapping.operationError(error)
+            let location = (identities.identity(operation.noteID) ?? operation.source).applicationLocation
+            let destination = operation.destination.url
+            let folder = operation.destination.scope == .file ? destination.deletingLastPathComponent() : destination
+            if retrying, failure == .conflict || failure == .destinationOccupied || failure == .invalidFilename || StorageFiles.isFolderMissing(folder),
+               releaseSource(operationID) {
+                return NoteMoveResult(noteID: operation.noteID, location: location, outcome: .failed(failure))
+            }
+            return NoteMoveResult(noteID: operation.noteID, location: location, outcome: .interrupted(operationID), error: failure)
         }
+    }
+
+    /// True when the file at the registered path is the note's own. A finished move of another note can take
+    /// the path of a missing note, which then has no parent identity. A file grant can also come without one.
+    func holdsOwnFile(_ location: NoteLocationRecord) -> Bool {
+        let url = URL(fileURLWithPath: location.path)
+        guard (try? StorageFiles.supported(url)) == true else { return false }
+        return location.parentResource != nil || location.resource != nil
+            && (try? StorageFiles.fileResourceID(url)) == location.resource
+            && !identities.mapping.contains { $0.id != location.id && $0.path == location.path }
+    }
+
+    /// Finishes or ends the unfinished move of a note that the user removes, because the operation is the
+    /// only record of where the file went. Throws while Retry can still settle the move. A move with a lost
+    /// disk or folder can never settle, so it is forgotten with the note, and every file stays.
+    func settleMoveBeforeRemoval(_ id: NoteID) throws {
+        guard let operation = unfinishedLocationOperations().first(where: { $0.noteID == id }) else { return }
+        func isOriginalInPlace() -> Bool { identities.identity(id).map(holdsOwnFile) == true }
+        // With the original in place, finishing the move would delete it. That needs an explicit Retry.
+        guard !isOriginalInPlace() else { throw NoteOperationError.locationOperationPending }
+        _ = try? resumeLocationOperation(operation.id, retrying: true)
+        // The attempt can mount an ejected disk, so look for the file again.
+        if let left = identities.catalog.operations[operation.id], left.stage != .complete {
+            guard !isOriginalInPlace(), !canSettle(left) else { throw NoteOperationError.locationOperationPending }
+        } else if isOriginalInPlace() { throw NoteOperationError.originalNotMissing }
+    }
+
+    private func canSettle(_ operation: LocationOperation) -> Bool {
+        guard (try? operation.validateForExecution()) != nil, let name = operation.destinationName else { return false }
+        let folder: URL
+        if operation.destination.scope == .file { folder = operation.destination.url.deletingLastPathComponent() }
+        else if let restored = try? folderAccess.restore(operation.destination) { folder = restored.0.url }
+        else { return false }
+        let needsSource = operation.stage == .prepared || operation.stage == .destinationVerified
+        return (try? StorageFiles.resourceID(folder)) == operation.destinationParentResource
+            && (try? StorageFiles.supported(folder.appendingPathComponent(name))) == true
+            && (!needsSource || LocationFiles.isSourceMissing(operation.source, at: URL(fileURLWithPath: operation.source.path)))
+    }
+
+    /// Ends a move that can never finish, so the note does not stay locked. The note keeps its source, or
+    /// becomes a missing note if the source is gone.
+    /// A file at the destination stays: it can hold an outside edit, or belong to somebody else.
+    private func releaseSource(_ operationID: UUID) -> Bool {
+        guard var operation = identities.catalog.operations[operationID],
+              operation.stage == .prepared || operation.stage == .destinationVerified else { return false }
+        let source = URL(fileURLWithPath: operation.source.path)
+        // A replaced file at the path of a copied source is an ordinary outside edit. After a rename,
+        // only the file ID proves that the original did not move.
+        let kept = (try? StorageFiles.supported(source)) == true
+            && LocationFiles.isInRecordedFolder(operation.source, at: source)
+            && (operation.crossVolume || (try? LocationFiles.evidence(source)) == operation.source.resource ?? LocationFiles.missingFileID)
+        guard kept || LocationFiles.isSourceMissing(operation.source, at: source),
+              (try? operation.transition { try $0.stage == .prepared ? $0.abandonPrepared() : $0.abandonCopy() }) != nil,
+              (try? persistLocationOperation(operation)) != nil else { return false }
+        if let edit = pending[operation.noteID] { schedule(edit, delay: timing.saveDebounce) }
+        externalEvent(collectionToken: collectionToken)
+        return true
     }
 }

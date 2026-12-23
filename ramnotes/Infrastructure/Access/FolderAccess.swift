@@ -57,25 +57,45 @@ private final class WeakLease: @unchecked Sendable {
     init(_ value: FolderLease) { self.value = value }
 }
 
+/// Finds a live lease for a URL that carries no security scope of its own.
+struct LeaseRegistry: Sendable {
+    private var leases: [String: [WeakLease]] = [:]
+    private var sweepLimit = 32
+    var pathCount: Int { leases.count }
+
+    func live(at path: String) -> FolderLease? { leases[path]?.lazy.compactMap(\.value).last }
+
+    mutating func add(_ lease: FolderLease) {
+        // Sweep only after the table doubles, so a pass over many notes stays linear.
+        if leases.count >= sweepLimit {
+            leases = leases.filter { $0.value.contains { $0.value != nil } }
+            sweepLimit = max(32, leases.count * 2)
+        }
+        leases[lease.url.path, default: []].removeAll { $0.value == nil }
+        leases[lease.url.path, default: []].append(WeakLease(lease))
+    }
+}
+
 final class FolderAccess: Sendable {
-    private let leases = Mutex<[String: WeakLease]>([:])
+    private let leases = Mutex(LeaseRegistry())
     let support: URL
     let hooks: FolderAccessHooks
     var defaultURL: URL { support.appendingPathComponent("Notes", isDirectory: true) }
-    var selectionURL: URL { support.appendingPathComponent("collection.json") }
+    let catalog: CatalogFile
 
-    init(support: URL, hooks: FolderAccessHooks = FolderAccessHooks()) { self.support = support; self.hooks = hooks }
+    init(support: URL, hooks: FolderAccessHooks = FolderAccessHooks()) {
+        self.support = support
+        self.hooks = hooks
+        catalog = CatalogFile(url: support.appendingPathComponent("collection.json"))
+    }
 
     func acquire(_ url: URL) throws -> FolderLease {
         let canonical = url.standardizedFileURL
-        let recoveryPath = support.appendingPathComponent("Recovery").resolvingSymlinksInPath().path
-        let selectedPath = canonical.resolvingSymlinksInPath().path
-        guard selectedPath != recoveryPath,
-              !recoveryPath.hasPrefix(selectedPath.hasSuffix("/") ? selectedPath : selectedPath + "/"),
-              !selectedPath.hasPrefix(recoveryPath + "/") else {
+        guard !isInsideRecovery(canonical),
+              !Self.foldedComponents(recoveryURL).starts(with: Self.foldedComponents(canonical)) else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("The recovery journal directory cannot be the notes folder", comment: "Error when the user picks the recovery journal folder as the notes folder"))
         }
-        let lease = try sharedLease(canonical)
+        let lease = try startLease(canonical)
         let values = try canonical.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey])
         guard values.isDirectory == true, values.isSymbolicLink != true, values.isPackage != true else { throw NoteOperationError.unavailable }
         // Open the directory to check access. The scanner lists its contents.
@@ -84,24 +104,61 @@ final class FolderAccess: Sendable {
         return lease
     }
 
-    private func sharedLease(_ url: URL) throws -> FolderLease {
-        try leases.withLock { (entries: inout [String: WeakLease]) throws -> FolderLease in
-            if let existing = entries[url.path]?.value { return existing }
-            let container = defaultURL.standardizedFileURL.path + "/"
-            let local = url == defaultURL.standardizedFileURL || url.path.hasPrefix(container)
-            guard local || hooks.start(url) else { throw NoteOperationError.permissionDenied }
-            let release: @Sendable (URL) -> Void
-            if local { release = { _ in } } else { release = hooks.stop }
-            let lease = FolderLease(url: url, stop: release)
-            entries[url.path] = WeakLease(lease)
-            return lease
-        }
+    private var recoveryURL: URL { support.appendingPathComponent("Recovery") }
+
+    /// App volumes usually ignore case, so `recovery` names the same directory as `Recovery`.
+    private static func foldedComponents(_ url: URL) -> [String] {
+        url.resolvingSymlinksInPath().pathComponents.map { $0.lowercased() }
     }
 
+    private func isInsideRecovery(_ url: URL) -> Bool {
+        let recovery = Self.foldedComponents(recoveryURL)
+        // The parent also counts, because a new file has no path to resolve yet.
+        return [url, url.deletingLastPathComponent()].contains { Self.foldedComponents($0).starts(with: recovery) }
+    }
+
+    private func isDefaultURL(_ url: URL) -> Bool { StorageFiles.sameDirectory(url, defaultURL) }
+
+    /// The app container needs no security scope.
+    private func isLocal(_ url: URL) -> Bool {
+        isDefaultURL(url) || StorageFiles.comparisonPath(url).hasPrefix(StorageFiles.comparisonPath(defaultURL) + "/")
+    }
+
+    /// The scope belongs to this URL value, not to its path. Each grant starts its own scope, so a new
+    /// Open panel or bookmark grant never depends on an older lease that may no longer work.
+    /// A URL derived from a granted folder has no scope. It shares a live lease at the same path.
+    private func startLease(_ url: URL, sharing: Bool = true) throws -> FolderLease {
+        let local = isLocal(url)
+        guard local || hooks.start(url) else {
+            guard sharing, let existing = liveLease(at: url) else { throw NoteOperationError.permissionDenied }
+            return existing
+        }
+        let release: @Sendable (URL) -> Void
+        if local { release = { _ in } } else { release = hooks.stop }
+        let lease = FolderLease(url: url, stop: release)
+        leases.withLock { $0.add(lease) }
+        return lease
+    }
+
+    private func liveLease(at url: URL) -> FolderLease? { leases.withLock { $0.live(at: url.path) } }
+
     func descriptor(for lease: FolderLease, scope: NoteAccessDescriptor.Scope = .folder) throws -> NoteAccessDescriptor {
-        let local = lease.url == defaultURL.standardizedFileURL || lease.url.path.hasPrefix(defaultURL.standardizedFileURL.path + "/")
+        let local = isLocal(lease.url)
         return NoteAccessDescriptor(url: lease.url, bookmark: local && scope != .file ? nil : try hooks.bookmark(lease.url),
                                     scope: local && scope != .file ? .appContainer : scope)
+    }
+
+    /// One bookmark per URL in the same order, or nil where macOS refuses. A first launch needs one for each
+    /// note, so a few threads share the work. Blocks until all are done.
+    func bookmarks(for urls: [URL]) -> [Data?] {
+        let results = Mutex([Data?](repeating: nil, count: urls.count)), workers = min(4, urls.count)
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+            for index in stride(from: worker, to: urls.count, by: workers) {
+                let bookmark = try? hooks.bookmark(urls[index])
+                results.withLock { $0[index] = bookmark }
+            }
+        }
+        return results.withLock { $0 }
     }
 
     /// Resolves the bookmark, starts access, then renews a stale bookmark. The caller saves the result.
@@ -117,7 +174,7 @@ final class FolderAccess: Sendable {
         }
         let url = (resolved?.url ?? descriptor.url).standardizedFileURL
         let lease: FolderLease
-        do { lease = try sharedLease(url) }
+        do { lease = try startLease(url) }
         catch {
             Log.access.error("access start failed path=\(url.path, privacy: .private) error=\(error.localizedDescription, privacy: .private)")
             throw NoteOperationError.accessFailure(NoteFailureMapping.accessFailure(error, bookmark: true))
@@ -131,25 +188,23 @@ final class FolderAccess: Sendable {
     /// Retains the URL grant returned by NSSavePanel, including for a not-yet-created file.
     func acquireDestinationFile(_ url: URL) throws -> FolderLease {
         let canonical = url.standardizedFileURL
-        let recovery = support.appendingPathComponent("Recovery").resolvingSymlinksInPath().path
         guard canonical.isFileURL, NoteFileExtension(urlPathExtension: canonical.pathExtension) != nil,
-              !canonical.resolvingSymlinksInPath().path.hasPrefix(recovery + "/") else {
+              !isInsideRecovery(canonical) else {
             throw NoteOperationError.invalidFilename
         }
-        return try sharedLease(canonical)
+        return try startLease(canonical)
     }
 
     func acquireFile(_ url: URL) throws -> FolderLease {
         let lease: FolderLease
-        do { lease = try sharedLease(url.standardizedFileURL) }
+        do { lease = try startLease(url.standardizedFileURL, sharing: false) }
         catch NoteOperationError.permissionDenied {
             // A dropped URL can have a sandbox grant without a security scope. Resolve its bookmark to obtain the scope.
-            guard let scoped = try? hooks.resolve(hooks.bookmark(url)).url else { throw NoteOperationError.permissionDenied }
-            lease = try sharedLease(scoped.standardizedFileURL)
+            let scoped = (try? hooks.resolve(hooks.bookmark(url)).url) ?? url
+            lease = try startLease(scoped.standardizedFileURL)
         }
         let canonical = lease.url
-        let recovery = support.appendingPathComponent("Recovery").resolvingSymlinksInPath().path
-        guard !canonical.resolvingSymlinksInPath().path.hasPrefix(recovery + "/"),
+        guard !isInsideRecovery(canonical),
               try StorageFiles.supported(canonical) else { throw NoteOperationError.unavailable }
         // Scope remains active through validation, bookmark creation, and all later file work.
         _ = try hooks.bookmark(canonical)
@@ -157,7 +212,7 @@ final class FolderAccess: Sendable {
     }
 
     func restore() throws -> FolderLease {
-        try restore(from: CatalogPersistence.load(at: selectionURL)).lease
+        try restore(from: self.catalog.load()).lease
     }
 
     /// Resolves the default folder from an already-loaded catalog. `current` is true when the
@@ -169,22 +224,17 @@ final class FolderAccess: Sendable {
         }
         let resolved = try hooks.resolve(bookmark)
         let lease = try acquire(resolved.url)
-        return (lease, !resolved.stale && stored.url == lease.url && lease.url != defaultURL.standardizedFileURL)
-    }
-
-    func commit(_ lease: FolderLease) throws {
-        var catalog = try CatalogPersistence.load(at: selectionURL)
-        try commit(lease, into: &catalog)
+        return (lease, !resolved.stale && stored.url.path == lease.url.path && !isDefaultURL(lease.url))
     }
 
     /// Saves the descriptor into `catalog`, which the caller loaded during this actor turn.
     func commit(_ lease: FolderLease, into catalog: inout CollectionCatalog) throws {
-        let bookmark = lease.url == defaultURL.standardizedFileURL ? nil : try hooks.bookmark(lease.url)
+        let bookmark = isDefaultURL(lease.url) ? nil : try hooks.bookmark(lease.url)
         let descriptor = NoteAccessDescriptor(url: lease.url, bookmark: bookmark,
             scope: bookmark == nil ? .appContainer : .folder)
         guard catalog.defaultFolder != descriptor else { return }
         catalog.defaultFolder = descriptor
-        try CatalogPersistence.save(catalog, at: selectionURL)
+        try self.catalog.save(catalog)
     }
 
     @MainActor static func chooseFolder(startInDocuments: Bool = false) -> URL? {

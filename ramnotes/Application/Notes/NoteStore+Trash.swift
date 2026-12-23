@@ -20,8 +20,7 @@ extension NoteStore: NoteTrashing {
         let fileLease: FolderLease
         if let fileAccess = location.fileAccess {
             fileLease = try folderAccess.restore(fileAccess).0
-        } else if Self.sameDirectory(parent, defaultFolder()),
-                  let defaultLease = lease, Self.sameDirectory(parent, defaultLease.url) {
+        } else if let defaultLease = lease, Self.sameDirectory(parent, defaultLease.url) {
             // Older default-folder catalog entries can rely on the already retained folder
             // grant. Do not acquire a new parent grant as a fallback.
             fileLease = defaultLease
@@ -47,8 +46,9 @@ extension NoteStore: NoteTrashing {
         // entry as well so a later activation cannot rediscover the trashed custom note.
         var updated = identities
         updated.remove(id)
-        do { try writeIdentities(updated) }
+        do { try writeIdentities(updated, removedByUser: [id]) }
         catch {
+            unwrittenRemovals.insert(id)
             installCatalog(updated.catalog)
             deferIdentityWrite(updated)
             emit(.failed(id, NoteFailureMapping.operationError(error)))
@@ -66,7 +66,7 @@ extension NoteStore: NoteTrashing {
               try StorageFiles.locationRevision(source) == revision else {
             throw NoteOperationError.conflict
         }
-        guard try StorageFiles.linkCount(source) == 1 else {
+        guard try StorageFiles.linkCount(source) ?? 1 <= 1 else {
             throw NoteOperationError.conflict
         }
     }

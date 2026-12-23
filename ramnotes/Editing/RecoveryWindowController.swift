@@ -7,8 +7,11 @@ final class RecoveryWindowController: NSWindowController {
     let textView = PlainTextView()
     let status = NSTextField(wrappingLabelWithString: "")
     let exportButton = NSButton(title: String(localized: "Export", comment: "Button that exports recovered text to a new file"), target: nil, action: nil)
+    let discardButton = NSButton(title: String(localized: "Discard…", comment: "Button that deletes preserved text after a confirmation"), target: nil, action: nil)
+    /// Deletes the shown text for good. The owner closes the window.
+    var discard: ((RetainedEditSummary) async throws -> Void)? { didSet { updateDiscardButton() } }
 
-    private let record: RetainedEditSummary
+    private var record: RetainedEditSummary
     private let exporter: (any RecoveryTextExporting)?
     let announcements = AccessibilityAnnouncements()
     private var exportMessage: String?
@@ -28,8 +31,9 @@ final class RecoveryWindowController: NSWindowController {
             defer: false
         )
         super.init(window: window)
-        window.title = String(localized: "Recovery — \(record.originalURL.lastPathComponent)", comment: "Title of the recovery viewer window. The value is the original file name")
+        window.title = Self.title(for: record)
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.minSize = NSSize(width: 375, height: 260)
 
         textView.isRichText = false
@@ -63,12 +67,18 @@ final class RecoveryWindowController: NSWindowController {
         exportButton.setAccessibilityLabel(String(localized: "Export", comment: "Button that exports recovered text to a new file"))
         exportButton.bezelColor = .controlAccentColor
         exportButton.keyEquivalent = "\r"
+        discardButton.target = self
+        discardButton.action = #selector(confirmDiscard)
+        discardButton.hasDestructiveAction = true
+        updateDiscardButton()
         status.setAccessibilityLabel(String(localized: "Recovery status", comment: "Accessibility label of the recovery viewer status text"))
         status.stringValue = statusText()
 
-        // Text fills the window. The footer holds Export on the leading side and, 12 pt
-        // below it, the explanation.
-        let footer = NSStackView(views: [exportButton, status])
+        // Text fills the window. The footer holds the buttons on the leading side and, 12 pt
+        // below them, the explanation.
+        let actions = NSStackView(views: [exportButton, discardButton])
+        actions.spacing = 8
+        let footer = NSStackView(views: [actions, status])
         footer.orientation = .vertical
         footer.alignment = .leading
         footer.spacing = 12
@@ -90,6 +100,63 @@ final class RecoveryWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private static func title(for record: RetainedEditSummary) -> String {
+        String(localized: "Recovery — \(PathIsolation.isolate(record.originalURL.lastPathComponent))", comment: "Title of the recovery viewer window. The value is the original file name")
+    }
+
+    /// Replaces the text with a newer version of the same recovery record.
+    func show(_ newer: RetainedEditSummary) {
+        let textChanged = !newer.text.hasSameBytes(as: record.text)
+        guard textChanged || newer != record else { return }
+        record = newer
+        window?.title = Self.title(for: newer)
+        if textChanged {
+            // The last export result describes the earlier text.
+            exportMessage = nil
+            textView.string = newer.text
+            applyTypography()
+        }
+        status.stringValue = statusText()
+        updateDiscardButton()
+    }
+
+    /// The note of a live draft saves or discards it.
+    private func updateDiscardButton() { discardButton.isHidden = discard == nil || record.custody == .live }
+
+    /// Asks before unsaved text is deleted. Used for one record and for Remove from List.
+    /// `message` names the command that keeps the text, and each caller offers a different one.
+    static func discardAlert(message: String, confirm: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Discard preserved text?", comment: "Title of the confirmation before preserved text is deleted")
+        alert.informativeText = message
+        alert.addButton(withTitle: String(localized: "Cancel", comment: "Button that dismisses a dialog without acting"))
+        alert.addButton(withTitle: confirm).hasDestructiveAction = true
+        return alert
+    }
+
+    @objc private func confirmDiscard() {
+        guard let window, window.attachedSheet == nil else { return }
+        // Ask about the text that the window shows now.
+        let shown = record
+        Self.discardAlert(
+            message: String(localized: "Text that was never saved to a file will be lost. To keep it, use Export first.", comment: "Message of the confirmation before Discard deletes preserved text. Export must match the translated button"),
+            confirm: String(localized: "Discard", comment: "Destructive button that confirms deleting preserved text")
+        ).beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            Task { await self?.discardText(shown) }
+        }
+    }
+
+    func discardText(_ shown: RetainedEditSummary) async {
+        do { try await discard?(shown) }
+        catch {
+            exportMessage = error.localizedDescription
+            status.stringValue = statusText()
+            announcements.update(exportMessage, for: "export")
+        }
+    }
 
     func apply(_ settings: AppSettings) {
         let normalized = EditorTypography.normalized(settings)

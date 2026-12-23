@@ -10,12 +10,20 @@ struct CollectionSession {
     var ownBases: [NoteID: Set<String>] = [:]
     struct Completion {
         let revision: EditRevision
+        /// The text of the edit. The file can hold it with other line endings.
+        let text: String
         let result: SaveResult
     }
     private(set) var completions: [NoteID: Completion] = [:]
 
-    mutating func complete(_ id: NoteID, revision: EditRevision, result: SaveResult) {
-        completions[id] = Completion(revision: revision, result: result)
+    mutating func complete(_ edit: EditSnapshot, result: SaveResult) {
+        completions[edit.id] = Completion(revision: edit.revision, text: edit.text, result: result)
+    }
+    /// Our bytes for `edit` are in the file. A later edit from the same base is then our own
+    /// advance, even if the save failed after the write.
+    mutating func recordWrite(_ edit: EditSnapshot, fileRevision: FileRevision) {
+        lastWritten[edit.id] = fileRevision
+        if let base = edit.baseRevision { ownBases[edit.id, default: []].insert(base.fingerprint) }
     }
     var retryCounts: [NoteID: Int] = [:]
     var journalRecords: [NoteID: RecoveryRecord] = [:]
@@ -44,6 +52,16 @@ struct CollectionSession {
         knownLocations[id] = nil
         conflictRecoveries[id] = nil
         conflictRecoveries = conflictRecoveries.filter { $0.value.recoveryNoteID != id }
+    }
+
+    /// The note now has a different file. What this session wrote to the old file proves nothing about it.
+    mutating func rebind(_ id: NoteID) {
+        saveTasks.removeValue(forKey: id)?.cancel()
+        lastWritten[id] = nil
+        ownBases[id] = nil
+        retryCounts[id] = nil
+        journalRecords[id] = nil
+        conflictRecoveries[id] = nil
     }
 
     func cancelSaves() { for task in Array(saveTasks.values) + Array(journalTasks.values) { task.cancel() } }

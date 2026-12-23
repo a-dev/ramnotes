@@ -48,7 +48,18 @@ struct ReconcileDiff {
     /// - Parameter missingFiles: Notes with a pending edit and no scanned record whose old file is missing.
     init(previous: [NoteID: NoteSnapshot], scanned: [NoteSnapshot], edits: EditState,
          session: CollectionSession, missingFiles: Set<NoteID>, token: CollectionToken) {
-        let current = scanned.map { note in
+        // One ID is one note. If a scan repeats it, keep the entry that has a readable file.
+        var positions: [NoteID: Int] = [:]
+        var unique: [NoteSnapshot] = []
+        for note in scanned {
+            if let position = positions[note.id] {
+                if unique[position].availability != .available, note.availability == .available { unique[position] = note }
+            } else {
+                positions[note.id] = unique.count
+                unique.append(note)
+            }
+        }
+        let current = unique.map { note in
             var note = note
             note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
             if note.availability == .available {
@@ -61,7 +72,8 @@ struct ReconcileDiff {
         for (id, old) in previous {
             let disk = found[id]
             if let disk, disk.availability == .trashed {
-                if let edit = edits.pending[id] { effects.append(.retainTrashed(edit, old: old, disk: disk)) }
+                // A composition still owns its text. The editor retains it, or `finishWriting` returns here.
+                if let edit = edits.pending[id], !session.writing.contains(id) { effects.append(.retainTrashed(edit, old: old, disk: disk)) }
                 else { effects.append(.publish(disk)) }
             } else if session.writing.contains(id) {
                 if let disk, Self.moved(disk, from: old) {

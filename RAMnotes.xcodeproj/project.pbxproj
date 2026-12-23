@@ -89,7 +89,7 @@
 		8D2AB5F33098D18500120C56 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000004 /* Assets.xcassets */; };
 		8D2AB5F43098D18500120C56 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AF0100000000000000000006 /* PrivacyInfo.xcprivacy */; };
 		8D2AB5F53098D18500120C56 /* ramnotes/App/ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = AFD600000000000000000002 /* ramnotes/App/ThirdPartyNotices.txt */; };
-		8D2AB5F63098D18500120C56 /* ramnotesLoginHelper.app in Embed Login Helper */ = {isa = PBXBuildFile; fileRef = BB2200000000000000000003 /* ramnotesLoginHelper.app */; };
+		8D2AB5F63098D18500120C56 /* ramnotesLoginHelper.app in Embed Login Helper */ = {isa = PBXBuildFile; fileRef = BB2200000000000000000003 /* ramnotesLoginHelper.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		8D2AB5F63098D18500120C5F /* ramnotes/App/Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AFD700000000000000000002 /* ramnotes/App/Localizable.xcstrings */; };
 		8D2AB5F73098D18500120C57 /* ramnotes/App/InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AFD800000000000000000002 /* ramnotes/App/InfoPlist.xcstrings */; };
 		970666B5B7E341E38AAF1DDD /* ramnotes/Application/Search/SearchQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBE03C0AF6CC42A6B98C54A3 /* ramnotes/Application/Search/SearchQuery.swift */; };
@@ -164,6 +164,7 @@
 		AC487FFB15D916EB147E560F /* ramnotes/Settings/AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC40CE151ACA29A43F09A177 /* ramnotes/Settings/AppSettings.swift */; };
 		AC4897C589B54008A5AC7749 /* ramnotes/Settings/AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC40CE151ACA29A43F09A177 /* ramnotes/Settings/AppSettings.swift */; };
 		AC48C0CAC4C97C8552A40D85 /* ramnotes/Presentation/Editing/PlainTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC47347266B2828994B58677 /* ramnotes/Presentation/Editing/PlainTextView.swift */; };
+		AC50000000000000000A5701 /* ramnotes/Presentation/Editing/PastedLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC50000000000000000A5703 /* ramnotes/Presentation/Editing/PastedLinks.swift */; };
 		AC4909CF95E378D1EC195C7F /* ramnotes/Presentation/Recovery/RecoveryActionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC41F4AB45F9053C28383935 /* ramnotes/Presentation/Recovery/RecoveryActionsView.swift */; };
 		AC4979166FA27AE208457FA2 /* ramnotes/Presentation/Controls/WindowHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC4E7027B0DB390700030488 /* ramnotes/Presentation/Controls/WindowHeader.swift */; };
 		AC49DF7B8350F04614F91D5C /* ramnotes/Presentation/NoteList/NoteListRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC47AD20D93C9AC70242FACA /* ramnotes/Presentation/NoteList/NoteListRow.swift */; };
@@ -182,6 +183,7 @@
 		AC4ECDE7DC10582C7CE95005 /* ramnotes/Presentation/Appearance/EditorTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC4E7BF25A706FEB81BDE20A /* ramnotes/Presentation/Appearance/EditorTypography.swift */; };
 		AC4ED2440EEFBE2B73423F1B /* ramnotes/Invocation/ShortcutChord.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC4724A7B2EB2467C5706231 /* ramnotes/Invocation/ShortcutChord.swift */; };
 		AC4F0848C985CA16C13F3D64 /* ramnotes/Presentation/Editing/PlainTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC47347266B2828994B58677 /* ramnotes/Presentation/Editing/PlainTextView.swift */; };
+		AC50000000000000000A5702 /* ramnotes/Presentation/Editing/PastedLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC50000000000000000A5703 /* ramnotes/Presentation/Editing/PastedLinks.swift */; };
 		AC4F546E643B8D6968232C01 /* ramnotes/Presentation/NoteList/NoteListHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC4242805C50328E354423D9 /* ramnotes/Presentation/NoteList/NoteListHeader.swift */; };
 		AC4FAC69CF9BA5AB88DF6170 /* ramnotes/Presentation/Controls/WindowHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC4E7027B0DB390700030488 /* ramnotes/Presentation/Controls/WindowHeader.swift */; };
 		AD1000000000000000000001 /* ramnotes/App/FolderState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1000000000000000000002 /* ramnotes/App/FolderState.swift */; };
@@ -380,6 +382,7 @@
 		AC46F93FAF20699504E33A74 /* ramnotes/Presentation/Appearance/InterfaceTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Appearance/InterfaceTypography.swift; sourceTree = SOURCE_ROOT; };
 		AC4724A7B2EB2467C5706231 /* ramnotes/Invocation/ShortcutChord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Invocation/ShortcutChord.swift; sourceTree = SOURCE_ROOT; };
 		AC47347266B2828994B58677 /* ramnotes/Presentation/Editing/PlainTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Editing/PlainTextView.swift; sourceTree = SOURCE_ROOT; };
+		AC50000000000000000A5703 /* ramnotes/Presentation/Editing/PastedLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Editing/PastedLinks.swift; sourceTree = SOURCE_ROOT; };
 		AC47544581BB26D0F9B8B522 /* ramnotes/Presentation/Formatting/PathIsolation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Formatting/PathIsolation.swift; sourceTree = SOURCE_ROOT; };
 		AC47AA366B479C23C658A6B2 /* ramnotes/Presentation/Controls/SharedControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Controls/SharedControls.swift; sourceTree = SOURCE_ROOT; };
 		AC47AD20D93C9AC70242FACA /* ramnotes/Presentation/NoteList/NoteListRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/NoteList/NoteListRow.swift; sourceTree = SOURCE_ROOT; };
@@ -595,6 +598,7 @@
 				H00000000000000000000201 /* ramnotes/Presentation/Editing/NoteEditorController.swift */,
 				AC4333C50CFF134074B39FE6 /* ramnotes/Presentation/Appearance/NoteTonePalette.swift */,
 				AC47347266B2828994B58677 /* ramnotes/Presentation/Editing/PlainTextView.swift */,
+				AC50000000000000000A5703 /* ramnotes/Presentation/Editing/PastedLinks.swift */,
 				AFDD00000000000000000204 /* ramnotes/Editing/NoteOperationError+Presentation.swift */,
 				AFDD00000000000000000203 /* ramnotes/Infrastructure/Persistence/CatalogPersistence.swift */,
 				AFDD04000000000000000201 /* ramnotes/Infrastructure/Files/LocationFiles.swift */,
@@ -1074,6 +1078,7 @@
 				8D2AB5E53098D18500120C56 /* ramnotes/Presentation/Editing/NoteEditorController.swift in Sources */,
 				AC48468C23CEADD3434B74FF /* ramnotes/Presentation/Appearance/NoteTonePalette.swift in Sources */,
 				AC48C0CAC4C97C8552A40D85 /* ramnotes/Presentation/Editing/PlainTextView.swift in Sources */,
+				AC50000000000000000A5701 /* ramnotes/Presentation/Editing/PastedLinks.swift in Sources */,
 				8D2AB5E63098D18500120C56 /* ramnotes/Presentation/Windows/NoteWindowController.swift in Sources */,
 				AC4296ABD79A9D3031884FEB /* ramnotes/Presentation/Recovery/RecoveryActionsView.swift in Sources */,
 				AC409DD17A7384A69C15C9C9 /* ramnotes/Presentation/Controls/SharedControls.swift in Sources */,
@@ -1251,6 +1256,7 @@
 				H00000000000000000000101 /* ramnotes/Presentation/Editing/NoteEditorController.swift in Sources */,
 				AC4131583D21035113B7D4F1 /* ramnotes/Presentation/Appearance/NoteTonePalette.swift in Sources */,
 				AC4F0848C985CA16C13F3D64 /* ramnotes/Presentation/Editing/PlainTextView.swift in Sources */,
+				AC50000000000000000A5702 /* ramnotes/Presentation/Editing/PastedLinks.swift in Sources */,
 				CD6F5146D7DC63E1A12B9772 /* ramnotes/Presentation/Windows/NoteWindowController.swift in Sources */,
 				AC4909CF95E378D1EC195C7F /* ramnotes/Presentation/Recovery/RecoveryActionsView.swift in Sources */,
 				AC4A927D02F0303B6C02B53A /* ramnotes/Presentation/Controls/SharedControls.swift in Sources */,
@@ -1484,7 +1490,7 @@
 				CURRENT_PROJECT_VERSION = 4;
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/ramnotesLoginHelper.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/RAMnotesLoginHelper.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -1673,7 +1679,7 @@
 				CURRENT_PROJECT_VERSION = 4;
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/ramnotesLoginHelper.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/RAMnotesLoginHelper.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -1705,7 +1711,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/ramnotesLoginHelper.entitlements;
+				CODE_SIGN_ENTITLEMENTS = ramnotesLoginHelper/RAMnotesLoginHelper.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;

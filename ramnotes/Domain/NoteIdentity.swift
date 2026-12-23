@@ -20,8 +20,25 @@ public struct FileRevision: Hashable, Codable, Sendable {
     public let modifiedAt: Date
 }
 
+public enum RevisionLimit {
+    /// The largest revision a saved file may hold. A real session never counts from here to `UInt64.max`.
+    public static let maximum = UInt64.max / 2
+
+    fileprivate enum CodingKeys: String, CodingKey { case rawValue }
+
+    fileprivate static func decodeRawValue(from decoder: Decoder) throws -> UInt64 {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let value = try fields.decode(UInt64.self, forKey: .rawValue)
+        guard value <= maximum else {
+            throw DecodingError.dataCorruptedError(forKey: .rawValue, in: fields, debugDescription: "Revision is out of range.")
+        }
+        return value
+    }
+}
+
 public struct EditRevision: Hashable, Comparable, Codable, Sendable {
     public init(rawValue: UInt64) { self.rawValue = rawValue }
+    public init(from decoder: Decoder) throws { rawValue = try RevisionLimit.decodeRawValue(from: decoder) }
 
     public let rawValue: UInt64
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
@@ -29,6 +46,7 @@ public struct EditRevision: Hashable, Comparable, Codable, Sendable {
 
 public struct LocationRevision: Hashable, Codable, Sendable {
     public init(rawValue: UInt64 = 0) { self.rawValue = rawValue }
+    public init(from decoder: Decoder) throws { rawValue = try RevisionLimit.decodeRawValue(from: decoder) }
 
     public private(set) var rawValue: UInt64 = 0
 

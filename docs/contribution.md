@@ -91,6 +91,7 @@ bash scripts/check-phase.sh [BASE]
 ```
 
 The script checks whitespace since `BASE`, which defaults to `HEAD`. It checks Xcode source membership, layer boundaries, and relative documentation links.
+The boundary checks fail when `Domain` or `Application` imports AppKit, SwiftUI, or Cocoa, and when `Presentation` names `NoteStore`, `CatalogPersistence`, `RecoveryStore`, `FolderAccess`, or `RecoveryRecord`.
 
 
 ### Domain tests
@@ -154,11 +155,15 @@ Both About screenshots appear as attachments in the result bundle.
 python3 scripts/measure-ddd-acceptance.py --baseline COMMIT --current HEAD --runs 5
 ```
 
-Replace `COMMIT` with the revision to compare. Use `--current WORKTREE` to include uncommitted changes.
+Replace `COMMIT` with the revision to compare. `--baseline` is required. Use `--current WORKTREE` to include uncommitted changes.
+One probe builds against both revisions, so the baseline must have the same store and search APIs as the probe.
 The script compiles optimized, unsigned components and runs each revision in alternating fresh processes on one generated corpus.
 Each run measures discovery, 30 verified saves, and 30 searches. The report has raw timings and source hashes.
 Run it after builds and tests finish. The results do not prove Release latency, idle CPU, or memory.
 Measure the signed app separately before release.
+
+To sample one workload of a compiled probe with macOS `sample`, run `scripts/profile-ddd-acceptance.py`.
+Its `--binary` argument takes `bin/current/probe` from the comparison output. `--help` lists the other arguments.
 
 ### Compare window and editor components
 
@@ -193,7 +198,7 @@ Add a translator comment to every string that is ambiguous, short, or has a plac
 Build each sentence from one format string. Never concatenate translated fragments.
 Never use display text as an identifier. Use `setAccessibilityIdentifier` for UI tests.
 Use `Date.FormatStyle` and `.formatted(...)` for dates and numbers. Never hard-code date patterns or separators.
-Wrap file paths and filenames inside sentences with `PathIsolation.isolate(_:)`.
+Wrap file paths and filenames inside sentences with `PathIsolation.isolate(_:)`. It also removes direction controls and turns control characters and line separators into spaces, so use it for tooltips and window titles too.
 
 Add the key to the catalog with a translation for each of the seven other languages, state `translated`. A command-line build does not write new keys into the catalog, so use Xcode or add them by hand.
 
@@ -209,7 +214,7 @@ When one sentence has two counts, use a substitution for each.
 bash scripts/check-localizations.sh
 ```
 
-The script checks both catalogs. It fails on a missing translation, a state other than `translated`, different placeholders from English, missing plural categories, and a changed `RAMnotes`.
+The script checks both catalogs. It fails on a missing translation, a state other than `translated`, different placeholders from English (a different type for any argument position), missing plural categories, and a changed `RAMnotes`.
 CI runs it in `.github/workflows/ci.yml`. Pass catalog paths to check other files.
 
 ### Pseudolanguage checks
@@ -227,7 +232,7 @@ Pass `--test-session UUID` so the run does not touch personal notes.
 
 ### Switch the app language in Debug builds
 
-Debug builds show **Settings > General > Developer > Language**. Choose a language to set the app's `AppleLanguages` override and relaunch RAMnotes in it. Choose **System** to remove the override. The new instance waits until the old one exits (`--debug-relaunch-after`), so notes are flushed before they load again. The picker does nothing in a `--test-session` run. Release, AppStore, and Mac App Store builds do not contain it.
+Debug builds show **Settings > General > Developer > Language**. Choose a language to set the app's `AppleLanguages` override and relaunch RAMnotes in it. Choose **System** to remove the override. The new instance waits until the old one exits (`--debug-relaunch-after`), so notes are flushed before they load again. If the old one still runs after 15 seconds, the new one exits. The picker does nothing in a `--test-session` run. Release, AppStore, and Mac App Store builds do not contain it.
 
 ### Tests and screenshots
 

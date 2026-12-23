@@ -19,9 +19,17 @@ extension NoteStore {
         else { throw NoteOperationError.notOriginalFile }
         guard try StorageFiles.supported(target) else { throw NoteOperationError.conflict }
         let body = try StorageFiles.read(target, readBody: readBody)
+        let parentResource = try? StorageFiles.resourceID(target.deletingLastPathComponent())
+        // Storing this note must not evict the note registered there. Without a parent identity, a missing
+        // note gave up its path to a finished move.
+        guard !identities.mapping.contains(where: {
+            $0.id != id && ($0.parentResource != nil || parentResource == nil || $0.resource == resource)
+                && StorageFiles.sameFile(URL(fileURLWithPath: $0.path), target)
+        }) else { throw NoteOperationError.conflict }
         location.access = nil
         location.fileAccess = try folderAccess.descriptor(for: file, scope: .file)
         location.path = target.path
+        location.parentResource = parentResource
         location.availability = .available
         location.revision.advance()
         guard try StorageFiles.fileResourceID(target) == resource else { throw NoteOperationError.conflict }
@@ -45,6 +53,8 @@ extension NoteStore {
         startObserving()
         emit(.changed(note))
         if let retained = pending[id] {
+            // `save` writes this record first. With the old folder, a later launch would not replay it.
+            session.journalRecords[id] = journal(for: retained, url: target, verifiedRelocation: true)
             // Normal saving compares the retained base with disk and promotes conflicts.
             let result = save(retained)
             if case let .failed(error) = result { throw error }
@@ -57,7 +67,8 @@ extension NoteStore {
         try validate(token)
         try requireNoLocationOperation(id)
         guard var location = identities.identity(id), location.revision.matches(locationRevision) else { throw NoteOperationError.staleLocation }
-        guard !session.writing.contains(id), records[id]?.availability != .available || StorageFiles.isMissing(URL(fileURLWithPath: location.path)) else { throw NoteOperationError.conflict }
+        let old = URL(fileURLWithPath: location.path)
+        guard !session.writing.contains(id), records[id]?.availability != .available || StorageFiles.isMissing(old) else { throw NoteOperationError.conflict }
         guard let authorized = grant as? AuthorizedFile else { throw NoteOperationError.permissionDenied }
         let file = authorized.lease
         let url = file.url
@@ -66,7 +77,7 @@ extension NoteStore {
         if NoteFileIdentityPolicy.permitsRenewal(tracked: location.resource, selected: resource) {
             return try renewFileAccess(id, file: grant, collectionToken: token, locationRevision: locationRevision)
         }
-        guard !identities.mapping.contains(where: { $0.id != id && ($0.path == url.path || (resource != nil && $0.resource == resource)) }) else {
+        guard !identities.mapping.contains(where: { $0.id != id && (StorageFiles.sameFile(URL(fileURLWithPath: $0.path), url) || (resource != nil && $0.resource == resource)) }) else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("This file is already linked to another note. Choose a different file.", comment: "Error when relinking a note to a file that another note already uses"))
         }
         let body = try StorageFiles.read(url)
@@ -77,27 +88,31 @@ extension NoteStore {
         location.fileAccess = try folderAccess.descriptor(for: file, scope: .file)
         location.availability = .available
         location.revision.advance()
+        let retained = pending[id] ?? preservedBuffers[id]
+        let slot = recovery.active(id)
+        let detached = retained.map { journal(for: $0, url: old) } ?? slot
+        // Commits together with the new binding, so a journal left behind is never replayed onto this file.
+        location.detachedJournal = slot?.id ?? detached?.id
         var updated = identities
         _ = updated.remember(location)
-        // Retain the old binding's text without authorizing replay onto the selected resource.
-        if let edit = pending[id] ?? preservedBuffers[id] {
-            var retained = journal(for: edit, url: URL(fileURLWithPath: identities.identity(id)!.path))
-            retained.trackingRemoved = true
-            try persistJournal(retained)
-            try recovery.retain(retained)
+        // Copy the old binding's text first. Until the catalog commits, its journal and pending edit stay in use.
+        if let detached { try recovery.copyDetached(detached) }
+        do {
+            guard try StorageFiles.fileResourceID(url) == resource else { throw NoteOperationError.conflict }
+            try writeIdentities(updated)
+        } catch {
+            if let detached { recovery.dropCopy(ofActive: detached) }
+            throw error
         }
-        for var retained in recovery.load().records where retained.noteID == id && !retained.trackingRemoved {
-            retained.trackingRemoved = true
-            try persistJournal(retained)
-            try recovery.retain(retained)
+        session.rebind(id)
+        clearStatus(id)
+        if let detached {
+            do { try detachJournal(detached) }
+            catch { emit(.failed(id, NoteFailureMapping.operationError(error))) }
+            // The text now belongs to the recovery record. Its revision stays used, so an open editor, which
+            // continues above it, and the store agree on the latest revision.
+            if let retained { edits.completeRecovered(retained, summary: RetainedEditSummary(detached), session: &session) }
         }
-        guard try StorageFiles.fileResourceID(url) == resource else { throw NoteOperationError.conflict }
-        try writeIdentities(updated)
-        if let prior = session.journalRecords[id] ?? recovery.load().records.first(where: { $0.noteID == id }) {
-            try? removeJournal(id, through: prior.editRevision)
-        }
-        session.journalRecords[id] = nil
-        session.saveTasks[id]?.cancel()
         accessFailures[id] = nil
         accessLeases[id] = [file]
         let note = NoteSnapshot(id: id, collectionToken: token, fileURL: url, fileRevision: body.revision, text: body.text,
@@ -105,9 +120,6 @@ extension NoteStore {
             createdAt: StorageFiles.creationDate(url))
         records[id] = note
         session.knownLocations[id] = url
-        if let edit = pending.removeValue(forKey: id) {
-            preservedBuffers[id] = edit
-        }
         startObserving()
         emit(.rebound(note))
         return note

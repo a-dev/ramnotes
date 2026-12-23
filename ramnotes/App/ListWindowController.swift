@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class ListWindowController {
     let discovery = NoteListController()
+    let refresh = ListRefreshSchedule()
     let diagnostic = NSTextField(wrappingLabelWithString: String(localized: "Loading notes…", comment: "Note list footer status while notes load"))
     let missingFolderLabel = NSTextField(wrappingLabelWithString: String(localized: "Default folder is missing. Choose one in Settings.", comment: "Note list footer warning when the default notes folder no longer exists"))
     var defaultFolderMissing = false { didSet { updateFooterVisibility() } }
@@ -27,6 +28,7 @@ final class ListWindowController {
     init() {
         discovery.isPresented = { [weak self] in self?.isVisible == true }
         discovery.notesChanged = { [weak self] in self?.noteStateChanged() }
+        discovery.willAct = { [weak self] in self?.refresh.flush() }
     }
 
     /// Availability seen at the last footer update. A change ends the shown action result.
@@ -127,6 +129,7 @@ final class ListWindowController {
                                  backing: .buffered, defer: false)
         window.escape = { [weak self] in self?.escape() }
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.title = String(localized: "Note list", comment: "Title of the note list window and its visible heading")
         window.setAccessibilityIdentifier("Note list")
         window.titleVisibility = .hidden
@@ -247,6 +250,49 @@ final class ListWindowController {
 
     private func placement(_ frame: CGRect?, defaultSize: NSSize, minimumSize: NSSize) -> CGRect {
         WindowPlacement.restore(frame: frame, defaultSize: defaultSize, minimumSize: minimumSize)
+    }
+}
+
+/// Coalesces note list refreshes. At most one is pending, and nothing runs without a request.
+@MainActor
+final class ListRefreshSchedule {
+    var interval: Duration = .milliseconds(250)
+    var perform: () -> Void = {}
+    private var nextTurn = false
+    private var delayed: Task<Void, Never>?
+
+    /// For a change the user asked for: refreshes on the next main-queue turn.
+    func soon() {
+        delayed?.cancel()
+        delayed = nil
+        guard !nextTurn else { return }
+        nextTurn = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, nextTurn else { return }
+            now()
+        }
+    }
+
+    /// For typing and storage events: refreshes once per interval, also while they keep coming.
+    /// A later request never postpones the pending refresh.
+    func later() {
+        guard delayed == nil, !nextTurn else { return }
+        delayed = Task { [weak self, interval] in
+            do { try await Task.sleep(for: interval) } catch { return }
+            self?.now()
+        }
+    }
+
+    /// Runs a pending refresh before the user acts on the list.
+    func flush() {
+        if nextTurn || delayed != nil { now() }
+    }
+
+    func now() {
+        delayed?.cancel()
+        delayed = nil
+        nextTurn = false
+        perform()
     }
 }
 

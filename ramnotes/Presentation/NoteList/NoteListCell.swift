@@ -20,6 +20,8 @@ final class NoteListCell: NSTableCellView {
     private var footer: NSStackView!
     private let actionsButton = NoteListActionsButton(title: String(localized: "Actions…", comment: "Button in a note row that has a problem. Opens the same menu as right-clicking the row"), target: nil, action: nil)
     private var showActions: ((NSView) -> Void)?
+    /// Asked on demand: the selection and the app state change the actions without a redraw.
+    var accessibilityActions: (() -> [NSAccessibilityCustomAction])?
     private let locationButton = LocationButton("") {}
     private var scale: CGFloat = 1
     private var previewHeightConstraint: NSLayoutConstraint!
@@ -154,16 +156,22 @@ final class NoteListCell: NSTableCellView {
         alignLocationWithTitle()
     }
 
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { accessibilityActions?() }
+
     @objc private func showActionsMenu() { showActions?(actionsButton) }
 
     /// When the date is hidden, align the folder icon with the card's leading content edge.
+    /// The stack view treats its left inset as the leading inset.
     /// Subtract the button's padding.
     private func alignLocationWithTitle() {
         var shift: CGFloat = 0
         if date.isHidden, let cell = locationButton.cell, locationButton.bounds.width > 0 {
             let image = cell.imageRect(forBounds: locationButton.bounds.insetBy(dx: 8, dy: 2))
             // The button's alignment rect leads the footer content, so this does not depend on the current shift.
-            shift = -(image.minX - locationButton.bounds.minX - locationButton.alignmentRectInsets.left)
+            let insets = locationButton.alignmentRectInsets
+            shift = locationButton.userInterfaceLayoutDirection == .rightToLeft
+                ? -(locationButton.bounds.maxX - image.maxX - insets.right)
+                : -(image.minX - locationButton.bounds.minX - insets.left)
         }
         guard shift.isFinite, abs(footer.edgeInsets.left - shift) > 0.5 else { return }
         footer.edgeInsets.left = shift
@@ -184,7 +192,7 @@ final class NoteListCell: NSTableCellView {
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
-        locationButton.attributedTitle = NSAttributedString(string: customLocation ? locationTitle : "", attributes: [
+        locationButton.attributedTitle = NSAttributedString(string: customLocation ? PathIsolation.isolate(locationTitle) : "", attributes: [
             .font: NSFont.systemFont(ofSize: 11 * scale),
             .foregroundColor: unavailable ? NoteTonePalette.readable(.systemRed, on: .controlBackgroundColor) : NoteTonePalette.readable(.secondaryLabelColor, on: .controlBackgroundColor),
             .paragraphStyle: paragraph
@@ -196,7 +204,7 @@ final class NoteListCell: NSTableCellView {
         locationButton.needsDisplay = true
         locationButton.configureTint(customLocation: customLocation, unavailable: unavailable)
         locationButton.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        locationButton.toolTip = path
+        locationButton.toolTip = PathIsolation.isolate(path)
         locationButton.setAccessibilityLabel(String(localized: "Change note location: \(PathIsolation.isolate(path))", comment: "Accessibility label of the location button in a note row. The value is a file path"))
         locationButton.onAction = locationAction
         let title = trashed ? failureTitle : unavailable ? failureTitle + (excerpt == NoteSnapshot.emptyPreview || issueText != nil ? "" : "\n" + excerpt) : excerpt
@@ -396,7 +404,8 @@ private final class LocationButtonCell: NSButtonCell {
                             in controlView: NSView) -> NSRect {
         let gap: CGFloat = imagePosition == .imageLeading ? 4 : 0
         let height = title.size().height
-        let centeredFrame = NSRect(x: frame.minX + gap,
+        // The gap is on the icon's side, which is the right side in right-to-left layouts.
+        let centeredFrame = NSRect(x: frame.minX + (controlView.userInterfaceLayoutDirection == .rightToLeft ? -gap : gap),
                                    y: controlView.bounds.midY - height / 2,
                                    width: frame.width, height: height) // cellSize already reserves the gap
         // Use draw(in:) for middle truncation. The default draws a truncated tail.

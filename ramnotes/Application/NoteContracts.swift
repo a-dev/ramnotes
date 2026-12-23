@@ -8,6 +8,9 @@ struct StoreTiming: Sendable {
     /// journals every edit. Saves, flushes, Quit, and folder changes write a deferred
     /// journal at once, so a crash loses at most this much typing.
     var journalDebounce: Duration = .zero
+    /// The longest time that a new file ID or bookmark of a saved note stays only in memory.
+    /// Launch finds the note by its path when the catalog has the old ones.
+    var catalogDelay: Duration = .seconds(15)
 
     /// The app's timing: journal at most every 250 ms per note.
     static let app = StoreTiming(journalDebounce: .milliseconds(250))
@@ -45,6 +48,11 @@ struct EditSnapshot: Sendable {
     let baseRevision: FileRevision?
     let text: String
     var locationRevision = LocationRevision()
+
+    /// This text continues `note`: same binding, and later than what the store saved or moved to recovery.
+    func continues(_ note: NoteSnapshot) -> Bool {
+        locationRevision == note.locationRevision && revision > note.editRevision
+    }
 }
 
 enum NoteOperationError: Error, Equatable, Sendable {
@@ -53,6 +61,8 @@ enum NoteOperationError: Error, Equatable, Sendable {
     case permissionDenied
     case unavailable
     case unsupportedEncoding
+    /// The file, or the text to save, is over the note size limit.
+    case fileTooLarge
     /// Display text resolves in the presentation locale. Infrastructure supplies a resource, never a formatted string.
     case inputOutput(LocalizedStringResource)
     /// A move to `destination` is still pending; finish it before choosing another location.

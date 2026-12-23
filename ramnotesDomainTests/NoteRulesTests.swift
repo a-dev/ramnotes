@@ -2,6 +2,32 @@ import XCTest
 import ramnotesDomain
 
 final class NoteRulesTests: XCTestCase {
+    func testDecodingRejectsImplausibleRevisions() {
+        for value in [RevisionLimit.maximum + 1, UInt64.max] {
+            let data = Data("{\"rawValue\":\(value)}".utf8)
+            XCTAssertThrowsError(try JSONDecoder().decode(EditRevision.self, from: data)) { assertDataCorrupted($0) }
+            XCTAssertThrowsError(try JSONDecoder().decode(LocationRevision.self, from: data)) { assertDataCorrupted($0) }
+        }
+    }
+
+    func testRevisionsAtTheMaximumKeepTheirEncoding() throws {
+        for value in [0, RevisionLimit.maximum] {
+            let data = Data("{\"rawValue\":\(value)}".utf8)
+            let edit = try JSONDecoder().decode(EditRevision.self, from: data)
+            let location = try JSONDecoder().decode(LocationRevision.self, from: data)
+            XCTAssertEqual(edit.rawValue, value)
+            XCTAssertEqual(location.rawValue, value)
+            XCTAssertEqual(try JSONEncoder().encode(edit), data)
+            XCTAssertEqual(try JSONEncoder().encode(location), data)
+        }
+    }
+
+    private func assertDataCorrupted(_ error: Error, file: StaticString = #filePath, line: UInt = #line) {
+        guard case DecodingError.dataCorrupted = error else {
+            return XCTFail("Unexpected error: \(error)", file: file, line: line)
+        }
+    }
+
     func testAccessRenewalRequiresVerifiedFileIdentity() {
         XCTAssertTrue(NoteFileIdentityPolicy.permitsRenewal(tracked: "volume:file", selected: "volume:file"))
         XCTAssertFalse(NoteFileIdentityPolicy.permitsRenewal(tracked: "volume:file", selected: "other:file"))
@@ -66,6 +92,39 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertEqual(NoteFilename("README.MD")?.fileExtension, .markdown)
     }
 
+    func testTypedNameRejectsSeparatorsInsideCharactersControlsAndLongNames() {
+        for name in ["a/\u{301}b.md", "a:\u{301}b.md", "a\nb.md", "a\tb.md", "a\u{7f}b.md", "a\u{85}b.md", "._note.md",
+                     String(repeating: "é", count: 126) + ".txt"] {
+            XCTAssertNil(NoteFilename(name), name)
+        }
+        XCTAssertNotNil(NoteFilename(String(repeating: "é", count: 126) + ".md"))
+        XCTAssertNotNil(NoteFilename(String(repeating: "e\u{301}", count: 126) + ".md"), "URLs return decomposed names")
+        XCTAssertNotNil(NoteFilename("👩‍💻 e\u{301}.md"))
+    }
+
+    func testExistingNameAcceptsWhatDiscoveryFinds() {
+        for name in ["a:b.md", "  .md", "a\nb.txt", String(repeating: "a", count: 300) + ".md"] {
+            XCTAssertEqual(NoteFilename(existing: name)?.rawValue, name)
+        }
+        for name in [".md", "note", "a/b.md", "a/\u{301}b.md", "a\0.md"] { XCTAssertNil(NoteFilename(existing: name), name) }
+        XCTAssertTrue(NoteFilename.permits("a:b.txt", renaming: "a:b.md"))
+        XCTAssertFalse(NoteFilename.permits("a:b.md", renaming: "a.md"))
+        let japanese = String(repeating: "本", count: 100)
+        XCTAssertNotNil(NoteFilename(japanese + ".md"), "The limit counts characters, not bytes")
+        XCTAssertTrue(NoteFilename.permits(japanese + ".txt", renaming: japanese + ".md"))
+        XCTAssertFalse(NoteFilename.permits(String(repeating: "a", count: 300) + ".md", renaming: "a:b.md"))
+        XCTAssertFalse(NoteFilename.permits("._a.md", renaming: "a:b.md"))
+    }
+
+    func testNumberedNamesKeepTheExtensionAndFitTheLimit() {
+        var short = NumberedNoteFilenames(original: "Note.TXT")
+        XCTAssertEqual([short.next(), short.next(), short.next()], ["Note.TXT", "Note (2).TXT", "Note (3).TXT"])
+        var long = NumberedNoteFilenames(original: String(repeating: "👩‍💻", count: 50) + ".md")
+        // One character has 5 UTF-16 units, so 49 of them fit.
+        XCTAssertEqual([long.next(), long.next()],
+            [String(repeating: "👩‍💻", count: 50) + ".md", String(repeating: "👩‍💻", count: 49) + " (2).md"])
+    }
+
     func testLocationAdvancementRejectsStaleRequest() {
         let old = LocationRevision()
         var current = old
@@ -100,23 +159,23 @@ final class NoteRulesTests: XCTestCase {
         let requested = LocationRevision()
         var different = requested
         different.advance()
-        let rows: [(label: String, current: LocationRevision?, known: Bool, recovered: Bool, expected: Bool)] = [
-            ("nil, unknown, not recovered", nil, false, false, false),
-            ("nil, unknown, recovered", nil, false, true, false),
-            ("nil, known, not recovered", nil, true, false, false),
-            ("nil, known, recovered", nil, true, true, true),
-            ("match, unknown, not recovered", requested, false, false, true),
-            ("match, unknown, recovered", requested, false, true, true),
-            ("match, known, not recovered", requested, true, false, true),
-            ("match, known, recovered", requested, true, true, true),
-            ("mismatch, unknown, not recovered", different, false, false, false),
-            ("mismatch, unknown, recovered", different, false, true, false),
-            ("mismatch, known, not recovered", different, true, false, false),
-            ("mismatch, known, recovered", different, true, true, false),
+        let rows: [(label: String, current: LocationRevision?, known: Bool, retained: Bool, expected: Bool)] = [
+            ("nil, unknown, not retained", nil, false, false, false),
+            ("nil, unknown, retained", nil, false, true, false),
+            ("nil, known, not retained", nil, true, false, false),
+            ("nil, known, retained", nil, true, true, true),
+            ("match, unknown, not retained", requested, false, false, true),
+            ("match, unknown, retained", requested, false, true, true),
+            ("match, known, not retained", requested, true, false, true),
+            ("match, known, retained", requested, true, true, true),
+            ("mismatch, unknown, not retained", different, false, false, false),
+            ("mismatch, unknown, retained", different, false, true, false),
+            ("mismatch, known, not retained", different, true, false, false),
+            ("mismatch, known, retained", different, true, true, false),
         ]
         for row in rows {
             XCTAssertEqual(RetainedEditPolicy.acceptsLocation(current: row.current, requested: requested,
-                hasKnownLocation: row.known, recovered: row.recovered), row.expected, row.label)
+                hasKnownLocation: row.known, retained: row.retained), row.expected, row.label)
         }
     }
 
@@ -145,15 +204,16 @@ final class NoteRulesTests: XCTestCase {
         let id = NoteID()
         func state(stage: LocationOperationStage = .prepared, resource: String? = nil,
                    sourceID: NoteID? = nil, sourceResource: String? = "source",
-                   sourceParent: String? = "parent", revision: FileRevision? = FileRevision(fingerprint: "f", modifiedAt: .distantPast),
+                   revision: FileRevision? = FileRevision(fingerprint: "f", modifiedAt: .distantPast),
                    destinationParent: String? = "destination", name: String? = "Moved.txt") -> LocationOperationState {
             LocationOperationState(noteID: id, sourceID: sourceID ?? id, sourceResource: sourceResource,
-                sourceParentResource: sourceParent, expectedFileRevision: revision,
+                expectedFileRevision: revision,
                 destinationParentResource: destinationParent, destinationName: name, stage: stage, destinationResource: resource)
         }
-        for incomplete in [state(sourceID: NoteID()), state(sourceResource: nil), state(sourceParent: nil),
+        for incomplete in [state(sourceID: NoteID()), state(sourceResource: nil),
                            state(revision: nil), state(destinationParent: nil), state(name: nil),
-                           state(name: "bad"), state(stage: .destinationVerified)] {
+                           state(name: "bad"), state(stage: .destinationVerified),
+                           state(stage: .destinationVerified, resource: "")] {
             XCTAssertThrowsError(try incomplete.validateForExecution()) { XCTAssertEqual($0 as? LocationOperationState.Failure, .missingEvidence) }
         }
         var operation = state()
@@ -172,6 +232,49 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertEqual(abandoned.stage, .complete)
         var touched = state(resource: "resource")
         XCTAssertThrowsError(try touched.abandonPrepared())
+        XCTAssertThrowsError(try touched.abandonCopy())
+        var copied = state(stage: .destinationVerified, resource: "resource")
+        try copied.abandonCopy()
+        XCTAssertEqual(copied.stage, .complete)
+        XCTAssertNil(copied.destinationResource, "An abandoned move is not proof of a finished one")
+        var removed = state(stage: .sourceRemoved, resource: "resource")
+        XCTAssertThrowsError(try removed.abandonCopy())
     }
 
+    func testCatalogRetentionRulesForOperationsAndBatches() {
+        let incomplete: [LocationOperationStage] = [.prepared, .destinationVerified, .sourceRemoved, .catalogCommitted]
+        for stage in incomplete {
+            XCTAssertFalse(CatalogRetention.canDropOperation(stage: stage, referencedByRetainedBatch: false), "\(stage)")
+            XCTAssertFalse(CatalogRetention.canDropOperation(stage: stage, referencedByRetainedBatch: true), "\(stage)")
+        }
+        XCTAssertFalse(CatalogRetention.canDropOperation(stage: .complete, referencedByRetainedBatch: true))
+        XCTAssertTrue(CatalogRetention.canDropOperation(stage: .complete, referencedByRetainedBatch: false))
+
+        XCTAssertFalse(CatalogRetention.canDropBatch(settled: false, allEntriesMoved: false))
+        XCTAssertFalse(CatalogRetention.canDropBatch(settled: false, allEntriesMoved: true))
+        XCTAssertFalse(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: false))
+        XCTAssertTrue(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: true))
+    }
+
+    func testSaveStateNeverStartsBehindItsSavedRevision() {
+        var state = NoteSaveState(savedRevision: EditRevision(rawValue: 3), currentRevision: EditRevision(rawValue: 1))
+        XCTAssertEqual(state.currentRevision, EditRevision(rawValue: 3))
+        XCTAssertFalse(state.hasUnsavedEdits)
+        XCTAssertEqual(state.edited(), EditRevision(rawValue: 4))
+    }
+
+    func testSaveStateBoundaryGuardsAndTrashedRemovalPolicy() {
+        var state = NoteSaveState(savedRevision: EditRevision(rawValue: 2), currentRevision: EditRevision(rawValue: 4))
+        // Future and already-saved revisions must not corrupt savedRevision.
+        state.completedSave(revision: EditRevision(rawValue: 5))
+        XCTAssertEqual(state.savedRevision, EditRevision(rawValue: 2))
+        state.completedSave(revision: EditRevision(rawValue: 1))
+        XCTAssertEqual(state.savedRevision, EditRevision(rawValue: 2))
+        state.completedSave(revision: EditRevision(rawValue: 4))
+        XCTAssertEqual(state.savedRevision, EditRevision(rawValue: 4))
+        XCTAssertFalse(state.hasUnsavedEdits)
+
+        XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .trashed, confirmedMissing: false))
+        XCTAssertTrue(NoteTrackingRemovalPolicy.permitsRemoval(availability: .trashed, confirmedMissing: true))
+    }
 }

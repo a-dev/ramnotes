@@ -25,11 +25,13 @@ final class EditorSettingsPage: NSObject, NSTextFieldDelegate {
     private var listedFamily: String
     private var acceptedFontSize: Double
     private(set) var view: NSView!
+    private let locale: Locale
 
     var typographyChanged: ((EditorTypographyEdit) -> Void)?
     var appearanceChanged: ((AppearancePreference) -> Void)?
 
-    init(settings: AppSettings, layout: SettingsPageLayout) {
+    init(settings: AppSettings, layout: SettingsPageLayout, locale: Locale = .autoupdatingCurrent) {
+        self.locale = locale
         listedFamily = settings.fontFamily
         acceptedFontSize = settings.fontSize
         super.init()
@@ -71,6 +73,8 @@ final class EditorSettingsPage: NSObject, NSTextFieldDelegate {
                 layout.row(String(localized: "Line spacing", comment: "Settings label and accessibility label for the line height field"), numericControl(height, stepper: heightStepper, label: String(localized: "Line spacing", comment: "Settings label and accessibility label for the line height field"), layout: layout)),
                 error]),
             layout.section(String(localized: "Color Theme", comment: "Settings section title"), [layout.row(String(localized: "Appearance", comment: "Settings category and page title"), theme)])])
+        // The steppers have their ranges only now; before this they clamp to the default maximum.
+        syncSteppers(lineHeight: settings.lineHeight)
     }
 
     /// Displays accepted settings. Call with normalized typography.
@@ -82,12 +86,15 @@ final class EditorSettingsPage: NSObject, NSTextFieldDelegate {
         syncFontFamilyTitle()
         weight.setRawItems(EditorTypography.weights(for: settings.fontFamily)) { EditorTypography.weightTitle($0, family: settings.fontFamily) }
         weight.selectRawValue(settings.fontWeight)
-        size.stringValue = Self.format(settings.fontSize)
-        height.stringValue = Self.format(settings.lineHeight)
+        size.stringValue = format(settings.fontSize)
+        height.stringValue = format(settings.lineHeight)
         syncSteppers(lineHeight: settings.lineHeight)
+        hideError()
     }
 
-    private static func format(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0)).grouping(.never)) }
+    private func format(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...6)).grouping(.never).locale(locale))
+    }
 
     private func numericControl(_ field: NSTextField, stepper: NSStepper, label: String, layout: SettingsPageLayout) -> NSView {
         // Numbers align to the trailing edge, which is the left edge in right-to-left layouts.
@@ -98,7 +105,6 @@ final class EditorSettingsPage: NSObject, NSTextFieldDelegate {
         stepper.maxValue = field === size ? 192 : 384
         stepper.increment = 1
         stepper.valueWraps = false
-        stepper.doubleValue = field.doubleValue
         stepper.target = self
         stepper.action = #selector(stepTypography(_:))
         stepper.setAccessibilityLabel(label)
@@ -119,10 +125,10 @@ final class EditorSettingsPage: NSObject, NSTextFieldDelegate {
         let value = sender.doubleValue
         sender.window?.makeFirstResponder(sender)
         if sender === sizeStepper {
-            size.stringValue = Self.format(value)
-            if let spacing = TypographyNumber.parse(height.stringValue), spacing < value { height.stringValue = Self.format(value) }
+            size.stringValue = format(value)
+            if let spacing = TypographyNumber.parse(height.stringValue, locale: locale), spacing < value { height.stringValue = format(value) }
         } else {
-            height.stringValue = Self.format(value)
+            height.stringValue = format(value)
         }
         update()
     }
@@ -142,22 +148,32 @@ final class EditorSettingsPage: NSObject, NSTextFieldDelegate {
     @objc private func changeTheme() { appearanceChanged?(AppearancePreference.allValues[theme.indexOfSelectedItem]) }
     @objc private func update() {
         syncFontFamilyTitle()
-        guard let fontSize = TypographyNumber.parse(size.stringValue), fontSize.isFinite, (8...192).contains(fontSize),
-              let lineHeight = TypographyNumber.parse(height.stringValue), lineHeight.isFinite, (fontSize...384).contains(lineHeight) else {
-            error.stringValue = String(localized: "Font size must be 8–192 points. Line spacing must be at least the font size and at most 384 points.", comment: "Validation error under the typography fields")
-            error.isHidden = false
-            return
-        }
+        // Before validation, so an invalid number cannot leave the weights of the previous family.
         let selectedFamily = family.selectedRawValue ?? "System"
         if selectedFamily != listedFamily {
             weight.setRawItems(EditorTypography.weights(for: selectedFamily)) { EditorTypography.weightTitle($0, family: selectedFamily) }
             listedFamily = selectedFamily
         }
+        guard let fontSize = TypographyNumber.parse(size.stringValue, locale: locale), fontSize.isFinite, (8...192).contains(fontSize),
+              let lineHeight = TypographyNumber.parse(height.stringValue, locale: locale), lineHeight.isFinite, (fontSize...384).contains(lineHeight) else {
+            error.stringValue = String(localized: "Font size must be 8–192 points. Line spacing must be at least the font size and at most 384 points.", comment: "Validation error under the typography fields")
+            error.isHidden = false
+            return
+        }
         acceptedFontSize = fontSize
         syncSteppers(lineHeight: lineHeight)
+        hideError()
+        typographyChanged?(EditorTypographyEdit(fontFamily: selectedFamily, fontWeight: weight.selectedRawValue ?? "Regular", fontSize: fontSize, lineHeight: lineHeight))
+    }
+    private func hideError() {
         error.stringValue = ""
         error.isHidden = true
-        typographyChanged?(EditorTypographyEdit(fontFamily: selectedFamily, fontWeight: weight.selectedRawValue ?? "Regular", fontSize: fontSize, lineHeight: lineHeight))
+    }
+    /// A stepper steps from the typed number, also before editing ends.
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField,
+              let value = TypographyNumber.parse(field.stringValue, locale: locale) else { return }
+        (field === size ? sizeStepper : heightStepper).doubleValue = value
     }
     func controlTextDidEndEditing(_ obj: Notification) { update() }
 }

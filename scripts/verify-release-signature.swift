@@ -1,4 +1,4 @@
-// Verify exact archive bytes against the public key embedded in the app.
+// Verify exact archive or feed bytes against the public key embedded in the app.
 import CryptoKit
 import Foundation
 
@@ -11,7 +11,7 @@ guard args.count == 4,
 let key = try Curve25519.Signing.PublicKey(rawRepresentation: publicBytes)
 let bytes = try Data(contentsOf: URL(fileURLWithPath: args[2]), options: .mappedIfSafe)
 guard key.isValidSignature(signature, for: bytes) else {
-    fputs("EdDSA signature does not match archive/public key\n", stderr)
+    fputs("EdDSA signature does not match the file and public key\n", stderr)
     exit(1)
 }
-print("EdDSA archive signature verified against configured public key")
+print("EdDSA signature verified against configured public key")

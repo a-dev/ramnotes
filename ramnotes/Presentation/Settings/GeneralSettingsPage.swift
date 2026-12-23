@@ -96,7 +96,7 @@ final class GeneralSettingsPage {
 
     /// A warning row laid out like `checkbox`: the icon is centered on the check box, the text
     /// starts where the checkbox title starts, and the icon is centered on the first text line.
-    private static func warning(alignedWith checkbox: NSButton) -> NSView {
+    static func warning(alignedWith checkbox: NSButton) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: String(localized: "Warning", comment: "Accessibility description of the yellow warning icon in Settings"))!)
         icon.contentTintColor = .systemYellow
         let text = NSTextField(wrappingLabelWithString: String(localized: "To show RAMnotes, use the global shortcut or open the app again.", comment: "Settings warning shown when both the Dock and menu bar icons are off. Keep the product name RAMnotes unchanged."))
@@ -109,11 +109,15 @@ final class GeneralSettingsPage {
         }
         // Cell rects are in the checkbox's frame; the stack lines rows up by alignment rect.
         let bounds = NSRect(origin: .zero, size: checkbox.cell?.cellSize ?? checkbox.fittingSize)
-        let inset = checkbox.alignmentRectInsets.left
+        // Cell rects are physical, but the constraints measure from the leading edge.
+        let rightToLeft = checkbox.userInterfaceLayoutDirection == .rightToLeft
+        let inset = rightToLeft ? checkbox.alignmentRectInsets.right : checkbox.alignmentRectInsets.left
         let box = checkbox.cell?.imageRect(forBounds: bounds) ?? .zero
-        let titleX = checkbox.cell?.titleRect(forBounds: bounds).minX ?? box.maxX + 6
+        let title = checkbox.cell?.titleRect(forBounds: bounds)
+        let boxX = rightToLeft ? bounds.width - box.midX : box.midX
+        let titleX = title.map { rightToLeft ? bounds.width - $0.maxX : $0.minX } ?? box.width + 6
         NSLayoutConstraint.activate([
-            icon.centerXAnchor.constraint(equalTo: row.leadingAnchor, constant: box.midX - inset),
+            icon.centerXAnchor.constraint(equalTo: row.leadingAnchor, constant: boxX - inset),
             icon.centerYAnchor.constraint(equalTo: text.firstBaselineAnchor, constant: -font.capHeight / 2),
             text.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: titleX - inset),
             text.trailingAnchor.constraint(equalTo: row.trailingAnchor),

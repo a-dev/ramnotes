@@ -6,7 +6,7 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     let id: UUID
     let noteID: NoteID
     let collectionToken: CollectionToken
-    let originalURL: URL
+    private(set) var originalURL: URL
     var folderIdentity: String? = nil
     var originalResourceIdentity: String? = nil
     let baseRevision: FileRevision?
@@ -20,6 +20,15 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     var promotionParentResource: String? = nil
     var promotionResource: String? = nil
     var promotedNoteID: NoteID?
+
+    /// The same text for the new location of its note. A reserved promotion stays, so a retry reuses its file.
+    func moved(to url: URL, folderIdentity: String?, resourceIdentity: String?) -> RecoveryRecord {
+        var copy = self
+        copy.originalURL = url
+        copy.folderIdentity = folderIdentity
+        copy.originalResourceIdentity = resourceIdentity
+        return copy
+    }
 }
 
 struct NoteAccessDescriptor: Codable, Equatable, Sendable {
@@ -38,6 +47,8 @@ struct NoteLocationRecord: Codable, Equatable, Sendable {
     var fileAccess: NoteAccessDescriptor? = nil
     var availability: NoteAvailability = .available
     var revision = LocationRevision()
+    /// The journal that held text of the previous binding when this file was linked. Replay must not save it here.
+    var detachedJournal: UUID? = nil
 }
 
 struct LocationOperation: Codable, Equatable, Sendable {
@@ -94,7 +105,9 @@ struct CollectionCatalog: Codable, Equatable, Sendable {
     /// The one place that knows every catalog field holding a NoteID. Forgetting a note
     /// drops its registration, unfinished move, default-folder batch entry, and recovery
     /// links. Add any new NoteID-keyed field here.
-    func forgetting(_ ids: Set<NoteID>) -> CollectionCatalog {
+    /// A link whose source is in `keepingNoticesOf` stays while its recovery note stays: it
+    /// explains where the text of a vanished file went.
+    func forgetting(_ ids: Set<NoteID>, keepingNoticesOf vanished: Set<NoteID> = []) -> CollectionCatalog {
         guard !ids.isEmpty else { return self }
         var copy = self
         for id in ids { copy.notes[id] = nil }
@@ -104,8 +117,9 @@ struct CollectionCatalog: Codable, Equatable, Sendable {
             batch.entries.removeAll { ids.contains($0.source.id) }
             return batch.entries.isEmpty ? nil : batch
         }
+        let removed = ids.subtracting(vanished)
         copy.recoveryLinks = recoveryLinks.filter { _, link in
-            !ids.contains(link.recoveryNoteID) && !(link.sourceNoteID.map(ids.contains) ?? false)
+            !ids.contains(link.recoveryNoteID) && !(link.sourceNoteID.map(removed.contains) ?? false)
         }
         return copy
     }

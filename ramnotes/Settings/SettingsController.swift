@@ -102,6 +102,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate, NSTableVie
         window.titlebarSeparatorStyle = .none
         window.delegate = self
         window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.contentMinSize = NSSize(width: Self.sidebarWidth + 1 + Self.detailWidth, height: 540)
         // A scroll view does not follow keyboard focus, so Tab could land on a hidden control.
         focusObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in

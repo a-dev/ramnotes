@@ -50,7 +50,7 @@ final class SettingsTests: XCTestCase {
         coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
         host.candidateNames = []
         try selectFormat(.text, in: coordinator)
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { host.finishedDiscoveries == 1 }
         XCTAssertEqual(prompts, 0)
         XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
         host.candidateNames = ["a.txt"]
@@ -79,6 +79,38 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
     }
 
+    func testConversionPromptsDoNotAttachToAClosedSettingsWindow() async throws {
+        let host = FormatSettingsHost()
+        host.candidateNames = ["a.md"]
+        host.suspendFirstDiscovery = true
+        let coordinator = SettingsCoordinator()
+        coordinator.host = host
+        coordinator.show()
+        let window = try XCTUnwrap(coordinator.fileFormatPopUp?.window)
+        var parents: [NSWindow?] = []
+        coordinator.presentFormatAlert = { _, parent in parents.append(parent); return .alertFirstButtonReturn }
+        host.conversionError = .conflict
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { host.firstDiscoveryWaiting }
+        window.close()
+        host.finishFirstDiscovery()
+        try await waitUntil { parents.count == 2 }
+        XCTAssertTrue(parents.allSatisfy { $0 == nil }, "The prompt and the failure alert need a visible parent")
+    }
+
+    func testSettingsAndRecoveryWindowsMoveToTheActiveSpace() async throws {
+        let prepared = try await makeRecoveryNote()
+        let record = RetainedEditSummary(RecoveryRecord(id: UUID(), noteID: prepared.note.id, collectionToken: prepared.collectionToken,
+            originalURL: prepared.note.fileURL, baseRevision: nil, editRevision: EditRevision(rawValue: 1),
+            text: "text", createdAt: Date(), reason: .saveFailure))
+        let list = ListWindowController()
+        list.showFailure("message") {}
+        defer { list.hide() }
+        for window in [SettingsController(settings: AppSettings()).window, RecoveryWindowController(record: record).window, list.window] {
+            XCTAssertEqual(window?.collectionBehavior.contains(.moveToActiveSpace), true)
+        }
+    }
+
     func testUnavailableFolderSkipsPromptWithoutError() async throws {
         let app = AppCoordinator()
         let prepared = try await app.prepareFormatConversion(to: .markdown)
@@ -92,11 +124,12 @@ final class SettingsTests: XCTestCase {
         defer { coordinator.fileFormatPopUp?.window?.close() }
         var prompts = 0
         coordinator.presentFormatAlert = { _, _ in prompts += 1; return .alertSecondButtonReturn }
-        try selectFormat(.markdown, in: coordinator)
-        try await Task.sleep(for: .milliseconds(100))
+        // Markdown is the default, so only a change to Text starts the discovery.
+        try selectFormat(.text, in: coordinator)
+        try await waitUntil { host.finishedDiscoveries == 1 }
         XCTAssertEqual(prompts, 0)
         XCTAssertNil(coordinator.fileFormatPopUp?.window?.attachedSheet)
-        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .markdown)
+        XCTAssertEqual(coordinator.settings.defaultNewFileFormat, .text)
     }
 
     func testSupersededDiscoveryDoesNotPrompt() async throws {
@@ -114,7 +147,7 @@ final class SettingsTests: XCTestCase {
         try selectFormat(.markdown, in: coordinator)
         try await waitUntil { prompts == 1 }
         host.finishFirstDiscovery()
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { host.finishedDiscoveries == 2 }
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(host.convertCount, 0)
     }
@@ -139,6 +172,167 @@ final class SettingsTests: XCTestCase {
         ]
         for (input, expected) in cases {
             XCTAssertEqual(NoteLocationPresentation.path(URL(fileURLWithPath: input), home: home), expected)
+        }
+    }
+
+    private func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants(of: $0) } }
+
+    /// The Appearance page with its fields and steppers: font size first, then line spacing.
+    private func typographyPage(_ settings: AppSettings = AppSettings(), locale: String = "en_US") throws
+        -> (page: EditorSettingsPage, fields: [NSTextField], steppers: [NSStepper], popups: [NSPopUpButton]) {
+        let page = EditorSettingsPage(settings: settings, layout: SettingsPageLayout(), locale: Locale(identifier: locale))
+        let views = descendants(of: try XCTUnwrap((page.view as? NSScrollView)?.documentView))
+        return (page, views.compactMap { $0 as? NSTextField }.filter(\.isEditable),
+                views.compactMap { $0 as? NSStepper }, views.compactMap { $0 as? NSPopUpButton })
+    }
+
+    private func click(_ stepper: NSStepper, by step: Double) {
+        stepper.doubleValue += step
+        _ = stepper.sendAction(stepper.action, to: stepper.target)
+    }
+
+    private func type(_ text: String, in field: NSTextField) {
+        field.stringValue = text
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+
+    func testSteppersKeepTheirValueWithArabicDigits() throws {
+        let typography = try typographyPage(locale: "ar_EG")
+        XCTAssertEqual(typography.fields.map(\.stringValue), ["١٨", "٢٧"])
+        XCTAssertEqual(typography.steppers.map(\.doubleValue), [18, 27])
+        var edit: EditorTypographyEdit?
+        typography.page.typographyChanged = { edit = $0 }
+        click(typography.steppers[0], by: 1)
+        XCTAssertEqual(edit?.fontSize, 19)
+        XCTAssertEqual(edit?.lineHeight, 27)
+    }
+
+    func testStoredFractionIsDisplayedAndSavedUnrounded() throws {
+        var settings = AppSettings()
+        settings.fontSize = 18.5
+        settings.lineHeight = 27.25
+        for (locale, shown) in [("en_US", ["18.5", "27.25"]), ("de_DE", ["18,5", "27,25"])] {
+            let typography = try typographyPage(settings, locale: locale)
+            XCTAssertEqual(typography.fields.map(\.stringValue), shown)
+            XCTAssertEqual(typography.steppers.map(\.doubleValue), [18.5, 27.25])
+            var edit: EditorTypographyEdit?
+            typography.page.typographyChanged = { edit = $0 }
+            typography.page.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+            XCTAssertEqual(edit?.fontSize, 18.5)
+            XCTAssertEqual(edit?.lineHeight, 27.25)
+        }
+    }
+
+    func testStepperStepsFromTheTypedValue() throws {
+        var settings = AppSettings()
+        settings.lineHeight = 100
+        let typography = try typographyPage(settings)
+        XCTAssertEqual(typography.steppers.map(\.doubleValue), [18, 100])
+        var edit: EditorTypographyEdit?
+        typography.page.typographyChanged = { edit = $0 }
+        type("30", in: typography.fields[0])
+        click(typography.steppers[0], by: 1)
+        XCTAssertEqual(edit?.fontSize, 31)
+        type("120", in: typography.fields[1])
+        click(typography.steppers[1], by: -1)
+        XCTAssertEqual(edit?.lineHeight, 119)
+    }
+
+    func testInvalidSizeKeepsWeightListWithFamilyAndShowClearsError() throws {
+        let family = try XCTUnwrap(NSFontManager.shared.availableFontFamilies.first {
+            EditorTypography.weights(for: $0) != EditorTypography.weights(for: "System")
+        })
+        let typography = try typographyPage()
+        let popup = try XCTUnwrap(typography.popups.first { $0.rawItem("System") != nil })
+        let weight = try XCTUnwrap(typography.popups.first { $0.rawItem("System") == nil && $0.rawItem("Regular") != nil })
+        typography.fields[0].stringValue = "1"
+        popup.selectRawValue(family)
+        _ = popup.sendAction(popup.action, to: popup.target)
+        XCTAssertFalse(typography.page.error.isHidden)
+        XCTAssertEqual(weight.itemArray.map { $0.representedObject as? String }, EditorTypography.weights(for: family))
+        typography.page.show(AppSettings())
+        XCTAssertTrue(typography.page.error.isHidden)
+        XCTAssertEqual(typography.fields[0].stringValue, "18")
+    }
+
+    func testHiddenIconsWarningMirrorsInRightToLeft() throws {
+        let checkbox = NSButton(checkboxWithTitle: "Show icon in menu bar", target: nil, action: nil)
+        checkbox.userInterfaceLayoutDirection = .rightToLeft
+        let warning = GeneralSettingsPage.warning(alignedWith: checkbox)
+        warning.isHidden = false
+        warning.userInterfaceLayoutDirection = .rightToLeft
+        warning.frame = NSRect(x: 0, y: 0, width: 400, height: 60)
+        warning.layoutSubtreeIfNeeded()
+        let cell = try XCTUnwrap(checkbox.cell)
+        let bounds = NSRect(origin: .zero, size: cell.cellSize)
+        let icon = try XCTUnwrap(warning.subviews.first { $0 is NSImageView })
+        let text = try XCTUnwrap(warning.subviews.first { $0 is NSTextField })
+        // Both rows start at the same trailing edge, so compare distances from the right.
+        XCTAssertEqual(400 - icon.frame.midX, bounds.width - cell.imageRect(forBounds: bounds).midX, accuracy: 1)
+        XCTAssertEqual(400 - text.frame.maxX, bounds.width - cell.titleRect(forBounds: bounds).maxX, accuracy: 3)
+        XCTAssertLessThanOrEqual(text.frame.maxX, icon.frame.minX + 1)
+    }
+
+    func testSettingsRowsShownLaterTakeTheSectionWidth() throws {
+        let controller = SettingsController(settings: AppSettings())
+        defer { controller.close() }
+        controller.showWindow(nil)
+        controller.showMissingDefaultFolder(true)
+        try XCTUnwrap(controller.window?.contentView).layoutSubtreeIfNeeded()
+        let status = controller.missingFolderStatus
+        XCTAssertEqual(status.frame.width, try XCTUnwrap(status.superview).bounds.width - 32, accuracy: 5)
+    }
+
+    func testRecoveryActionsMirrorInRightToLeft() {
+        let actions = RecoveryActionsView()
+        actions.userInterfaceLayoutDirection = .rightToLeft
+        let first = NSButton(title: "First", target: nil, action: nil)
+        let second = NSButton(title: "Second", target: nil, action: nil)
+        let last = NSButton(title: "Discard", target: nil, action: nil)
+        for button in [first, second, last] { actions.addSubview(button) }
+        actions.trailing = last
+        actions.frame = NSRect(x: 0, y: 0, width: 400, height: 40)
+        actions.layoutSubtreeIfNeeded()
+        XCTAssertEqual(first.frame.maxX, 400, accuracy: 0.5)
+        XCTAssertLessThan(second.frame.maxX, first.frame.minX)
+        XCTAssertEqual(last.frame.minX, 0, accuracy: 0.5)
+    }
+
+    func testShowingDismissLaysOutTheRecoveryButtonsAgain() throws {
+        let banner = RecoveryBannerView()
+        banner.actionsVisible = true
+        banner.frame = NSRect(x: 0, y: 0, width: 420, height: 200)
+        banner.layoutSubtreeIfNeeded()
+        banner.dismissVisible = true
+        banner.layoutSubtreeIfNeeded()
+        let dismiss = try XCTUnwrap(descendants(of: banner).compactMap { $0 as? NSButton }.first { $0.title == "Dismiss" })
+        let export = try XCTUnwrap(banner.actionButtons["Export"])
+        XCTAssertGreaterThan(dismiss.frame.width, 0)
+        XCTAssertFalse(dismiss.frame.intersects(export.frame))
+    }
+
+    func testPathIsolationReplacesControlsAndLineSeparatorsWithSpaces() {
+        XCTAssertEqual(PathIsolation.isolate("a\nSaved safely.txt"), "\u{2068}a Saved safely.txt\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("a\r\n\tb\u{85}c"), "\u{2068}a   b c\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("a\u{2028}b\u{2029}c"), "\u{2068}a b c\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("a\u{202E}txt.md"), "\u{2068}atxt.md\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("👩\u{200D}💻 notes.txt"), "\u{2068}👩\u{200D}💻 notes.txt\u{2069}")
+    }
+
+    func testPathIsolationDropsDirectionControlsFromNames() {
+        XCTAssertEqual(PathIsolation.isolate("a\u{2069}b\u{202E}txt.\u{2066}md\u{202C}"), "\u{2068}abtxt.md\u{2069}")
+        XCTAssertEqual(PathIsolation.isolate("ملف\u{200F}.txt"), "\u{2068}ملف\u{200F}.txt\u{2069}")
+    }
+
+    func testSymlinkedDefaultFolderStillCountsAsDefault() throws {
+        let fixture = try TestFixture()
+        let real = fixture.root.appendingPathComponent("real", isDirectory: true)
+        let link = fixture.root.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        for _ in 0..<2 {
+            XCTAssertTrue(NoteLocationPresentation.isDefault(real.appendingPathComponent("a.txt"), folder: link))
+            XCTAssertFalse(NoteLocationPresentation.isDefault(fixture.root.appendingPathComponent("a.txt"), folder: link))
         }
     }
 
@@ -272,6 +466,137 @@ final class SettingsTests: XCTestCase {
         app.installMenu()
         let menu = try XCTUnwrap(app.menu).makeStatusMenu()
         XCTAssertEqual(menu.items.map(\.title), ["New Note", "Show Notes", "Show Note List", "", "Settings…", "About RAMnotes", "", "Quit RAMnotes"])
+    }
+
+    func testMenuKeepsAppCommandsEnabledAndShortcutHintsAfterValidation() throws {
+        let oldMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = oldMenu }
+        var settings = AppSettings()
+        settings.setChord(ShortcutChord(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(cmdKey)), for: .moveToTrash)
+        // A sheet or a shortcut recording stops note commands, but not the app's own commands.
+        var state = AppMenuState(commandsAllowed: false, appCommandsAllowed: true, canAddNotes: true)
+        let menu = makeMenuController(state: { state }, settings: { settings })
+        menu.install()
+        defer { menu.stop() }
+        func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        let all = items(try XCTUnwrap(NSApp.mainMenu)) + menu.makeStatusMenu().items
+        for title in ["Settings…", "Quit RAMnotes", "About RAMnotes", "Show Notes", "Show Note List", "New Note"] {
+            let matches = all.filter { $0.title == title }
+            XCTAssertFalse(matches.isEmpty, title)
+            for item in matches { XCTAssertTrue(menu.validateMenuItem(item), title) }
+        }
+        let addFiles = try XCTUnwrap(all.first { $0.title == "Add Existing Files…" })
+        XCTAssertFalse(menu.validateMenuItem(addFiles))
+        state.appCommandsAllowed = false
+        XCTAssertFalse(menu.validateMenuItem(try XCTUnwrap(all.first { $0.title == "Quit RAMnotes" })))
+
+        let trash = try XCTUnwrap(all.first { $0.title.hasPrefix("Move to Trash…") })
+        XCTAssertEqual(trash.title, "Move to Trash… (⌘↑)")
+        _ = menu.validateMenuItem(trash)
+        XCTAssertEqual(trash.title, "Move to Trash… (⌘↑)")
+        state.selectedListNotes = 3
+        _ = menu.validateMenuItem(trash)
+        XCTAssertTrue(trash.title.hasSuffix("(⌘↑)"), trash.title)
+    }
+
+    func testKeyMonitorRoutesReboundFontShortcutsAndCommandsByCharacter() throws {
+        var settings = AppSettings()
+        var steps: [Int] = []
+        var commandsShown = 0
+        let menu = makeMenuController(state: { AppMenuState(commandsAllowed: true, activeNoteTone: .some(nil)) },
+            settings: { settings }, showCommands: { commandsShown += 1 }, changeFontSize: { steps.append($0) })
+
+        // German layout: the default physical key types an accent, and Plus is on the Next Note key.
+        // The test Mac may use a US layout, so set the German default for Next Note.
+        settings.setChord(ShortcutChord.nextNote { code, _ in code == 30 ? "+" : "ü" }, for: .nextNote)
+        XCTAssertTrue(menu.handle(try keyDown("´", code: 24, modifiers: .command)))
+        XCTAssertTrue(menu.handle(try keyDown("+", code: 30, modifiers: .command)))
+        XCTAssertEqual(steps, [1, 1])
+
+        // Swedish types Plus on the US minus key, and French types minus on the US equal key.
+        steps = []
+        XCTAssertTrue(menu.handle(try keyDown("+", code: 27, modifiers: .command)))
+        XCTAssertTrue(menu.handle(try keyDown("-", code: 24, modifiers: .command)))
+        XCTAssertTrue(menu.handle(try keyDown("à", code: 29, modifiers: .command)))
+        XCTAssertEqual(steps, [1, -1, 0])
+        XCTAssertEqual(AppMenuController.menuKey(for: .decreaseFont, typed: "+", settings: settings), "-")
+        XCTAssertEqual(AppMenuController.menuKey(for: .increaseFont, typed: "-", settings: settings), "+")
+        XCTAssertEqual(AppMenuController.menuKey(for: .increaseFont, typed: "=", settings: settings), "=")
+
+        // Commands follows the "?" character. On Dvorak, the US "/" key types Z, which belongs to Redo.
+        XCTAssertFalse(menu.handle(try keyDown("Z", code: 44, modifiers: [.command, .shift])))
+        XCTAssertTrue(menu.handle(try keyDown("?", code: 27, modifiers: [.command, .shift])))
+        XCTAssertEqual(commandsShown, 1)
+
+        steps = []
+        for (index, command) in [AppShortcut.increaseFont, .decreaseFont, .resetFont].enumerated() {
+            let code = [kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow][index]
+            settings.setChord(ShortcutChord(keyCode: UInt32(code), modifiers: UInt32(cmdKey)), for: command)
+            XCTAssertTrue(menu.handle(try keyDown("", code: UInt16(code), modifiers: .command)))
+        }
+        XCTAssertEqual(steps, [1, -1, 0])
+        for (key, code) in [("=", UInt16(24)), ("+", 69), ("-", 27), ("0", 29)] {
+            XCTAssertFalse(menu.handle(try keyDown(key, code: code, modifiers: .command)), "\(key) is free after rebinding")
+        }
+    }
+
+    func testRecordingStaysActiveWhenFocusMovesBetweenRecorders() throws {
+        let coordinator = SettingsCoordinator()
+        coordinator.show()
+        let window = try XCTUnwrap(coordinator.fileFormatPopUp?.window)
+        let controller = try XCTUnwrap(window.windowController as? SettingsController)
+        defer { controller.close() }
+        func views<T: NSView>(_ v: NSView, _ t: T.Type) -> [T] { ((v as? T).map { [$0] } ?? []) + v.subviews.flatMap { views($0, t) } }
+        let table = try XCTUnwrap(views(try XCTUnwrap(window.contentView), NSTableView.self).first)
+
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        controller.recorder.performClick(nil)
+        controller.listGlobalRecorder.performClick(nil)
+        XCTAssertTrue(coordinator.recordingShortcut)
+        XCTAssertNotNil(coordinator.shortcut.recordPressed)
+        controller.listGlobalRecorder.cancel()
+        XCTAssertFalse(coordinator.recordingShortcut)
+        XCTAssertNil(coordinator.shortcut.recordPressed)
+
+        table.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+        controller.nextNoteRecorder.performClick(nil)
+        XCTAssertNotNil(coordinator.shortcut.recordPressed, "A global shortcut pressed now is recorded")
+        XCTAssertNotNil(coordinator.listShortcut.recordPressed)
+        controller.previousNoteRecorder.performClick(nil)
+        XCTAssertTrue(coordinator.recordingShortcut)
+        XCTAssertNotNil(coordinator.shortcut.recordPressed)
+        controller.previousNoteRecorder.cancel()
+    }
+
+    func testRecorderThatCannotTakeFocusDoesNotStartRecording() throws {
+        final class Stubborn: NSView {
+            override var acceptsFirstResponder: Bool { true }
+            override func resignFirstResponder() -> Bool { false }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let stubborn = Stubborn()
+        let recorder = ShortcutRecorder()
+        window.contentView?.addSubview(stubborn)
+        window.contentView?.addSubview(recorder)
+        window.orderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(stubborn))
+        var states: [Bool] = []
+        recorder.recordingChanged = { states.append($0) }
+        recorder.performClick(nil)
+        XCTAssertEqual(states, [])
+        recorder.cancel()
+    }
+
+    func testPendingLoginApprovalCanBeTurnedOff() {
+        let controller = SettingsController(settings: AppSettings())
+        defer { controller.close() }
+        var requested: [Bool] = []
+        controller.loginChanged = { requested.append($0) }
+        controller.login.state = .mixed
+        controller.login.performClick(nil)
+        XCTAssertEqual(requested, [false])
     }
 
     func testAutoHideDelayPopUpListsEveryChoiceSavesAndReopensWithSavedState() throws {
@@ -663,6 +988,46 @@ final class NoteLocationControllerTests: XCTestCase {
             XCTAssertEqual(actions, [title])
         }
     }
+    func testLocationPanelSwitchesToTheRequestedNote() async throws {
+        let fixture = try TestFixture()
+        let store = try NoteStore(support: fixture.root, clock: fixture.clock)
+        let folder = await store.defaultFolder()
+        for name in ["First.txt", "Second.txt"] { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
+        let token = CollectionToken()
+        let notes = try await store.discover(in: folder, collectionToken: token)
+        for note in notes { try FileManager.default.removeItem(at: note.fileURL) }
+        let host = LocationActionsHost(store: store, folder: FolderSelection(url: folder, collectionToken: token, notes: notes, recoveryDiagnostics: []))
+        let actions = NoteFileActions(discovery: NoteListController())
+        actions.host = host
+        var dismissed: [String] = []
+        actions.showLocation(notes[0]) { dismissed.append("first") }
+        try await waitUntil { actions.locationController != nil }
+        let first = try XCTUnwrap(actions.locationController)
+
+        first.window?.orderOut(nil)
+        actions.showLocation(notes[0])
+        try await waitUntil { first.window?.isVisible == true }
+        XCTAssertTrue(actions.locationController === first, "The same note keeps its panel")
+
+        actions.showLocation(notes[1]) { dismissed.append("second") }
+        try await waitUntil { actions.locationController !== first }
+        let second = try XCTUnwrap(actions.locationController)
+        XCTAssertEqual(first.window?.isVisible, false)
+        XCTAssertEqual(second.basename.stringValue, notes[1].fileURL.deletingPathExtension().lastPathComponent)
+        XCTAssertEqual(dismissed, [])
+        second.close()
+        XCTAssertEqual(dismissed, ["second"])
+        XCTAssertNil(actions.locationController)
+
+        actions.showLocation(notes[0]) { dismissed.append("first") }
+        try await waitUntil { actions.locationController != nil }
+        actions.locationController?.window?.orderOut(nil)
+        actions.showLocation(notes[0])
+        try await waitUntil { actions.locationController?.window?.isVisible == true }
+        actions.locationController?.close()
+        XCTAssertEqual(dismissed, ["second", "first"], "A second request from the list keeps the note window's callback")
+    }
+
     func testAccessRepairLabelAndMissingFileRemovalExplanation() throws {
         func buttons(_ controller: NoteLocationController) throws -> [NSButton] {
             func collect(_ view: NSView) -> [NSButton] {
@@ -886,8 +1251,97 @@ final class DisplayNameTests: XCTestCase {
             XCTAssertEqual(TypographyNumber.parse("144", locale: locale), 144, identifier)
         }
         XCTAssertEqual(TypographyNumber.parse("١٤٤", locale: Locale(identifier: "ar")), 144)
+        XCTAssertEqual(TypographyNumber.parse("  18,5  ", locale: Locale(identifier: "de_DE")), 18.5)
+        XCTAssertEqual(TypographyNumber.parse("18,5", locale: Locale(identifier: "fr_FR")), 18.5)
+        XCTAssertEqual(TypographyNumber.parse("١٨٫٥", locale: Locale(identifier: "ar")), 18.5)
+        XCTAssertNil(TypographyNumber.parse("", locale: Locale(identifier: "en_US")))
         XCTAssertNil(TypographyNumber.parse("abc", locale: Locale(identifier: "ar")))
+        // Each separator works in every locale. A partly read value must not pass as a smaller number.
+        for identifier in ["en_US", "de_DE", "es_ES", "pt_BR", "ar", "ar_EG"] {
+            let locale = Locale(identifier: identifier)
+            for text in ["18.5", "18,5", "١٨٫٥"] {
+                XCTAssertEqual(TypographyNumber.parse(text, locale: locale), 18.5, "\(text) in \(identifier)")
+            }
+            for text in ["18.5abc", "18 5", "1.8.5", "1e2", "18pt"] {
+                XCTAssertNil(TypographyNumber.parse(text, locale: locale), "\(text) in \(identifier)")
+            }
+        }
+        // Grouped thousands are outside every field's range, so they must not become small fractions.
+        XCTAssertNil(TypographyNumber.parse("10,000", locale: Locale(identifier: "en_US")))
+        XCTAssertNil(TypographyNumber.parse("10.000", locale: Locale(identifier: "de_DE")))
     }
+
+    func testOperationErrorsFormatAllRemainingTypedCases() {
+        let cases: [NoteOperationError] = [
+            .accessFailure(NoteAccessFailure(reason: .staleBookmark, domain: "test", code: 1, message: "Bookmark stale")),
+            .destinationOccupied, .invalidFilename, .locationOperationPending, .conflict,
+            .notOriginalFile, .originalNotMissing, .permissionDenied, .unavailable,
+            .unsupportedEncoding, .fileTooLarge, .moveInterrupted(underlying: "Disk full"),
+            .locationChangeInterrupted(underlying: nil),
+            .locationChangeInterrupted(underlying: "Read-only"),
+            .cancelled, .staleLocation, .staleCollection,
+        ]
+        for error in cases {
+            XCTAssertFalse(error.localizedDescription.isEmpty, "\(error)")
+        }
+        XCTAssertTrue(NoteOperationError.moveInterrupted(underlying: "Disk full").localizedDescription.contains("Disk full"))
+        XCTAssertTrue(NoteOperationError.locationChangeInterrupted(underlying: "Read-only").localizedDescription.contains("Read-only"))
+    }
+
+    func testShortcutRecorderRejectsModifierlessKeyCancelsOnEscapeAndAcceptsChord() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let recorder = ShortcutRecorder()
+        // Recording anchors a popover to the button, which needs a window as in Settings.
+        window.contentView?.addSubview(recorder)
+        window.orderFront(nil)
+        var states: [Bool] = []
+        var recorded: [ShortcutChord] = []
+        recorder.recordingChanged = { states.append($0) }
+        recorder.recorded = { recorded.append($0) }
+
+        recorder.performClick(nil)
+        XCTAssertEqual(states, [true])
+
+        // A plain letter without modifiers must keep recording and reject the chord.
+        let plainKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        recorder.keyDown(with: plainKey)
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertEqual(states, [true])
+
+        // Escape cancels recording without delivering a chord.
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        recorder.keyDown(with: escape)
+        XCTAssertTrue(recorded.isEmpty)
+        XCTAssertEqual(states, [true, false])
+
+        // Starting again and pressing a valid modified chord completes recording.
+        recorder.performClick(nil)
+        let valid = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "K", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        recorder.keyDown(with: valid)
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertEqual(recorded.first?.keyCode, 40)
+        XCTAssertEqual(states, [true, false, true, false])
+    }
+}
+
+@MainActor
+func makeMenuController(state: @escaping () -> AppMenuState, settings: @escaping () -> AppSettings = { AppSettings() },
+                        showCommands: @escaping () -> Void = {}, changeFontSize: @escaping (Int) -> Void = { _ in }) -> AppMenuController {
+    AppMenuController(commands: AppMenuCommands(showSettings: {}, quit: {}, searchNotes: {}, newNote: {}, showNotesFolder: {},
+        addExistingFiles: {}, trashActiveNote: {}, deleteSearchText: { false }, toggleList: {}, nextNote: {}, previousNote: {},
+        toggleNotes: {}, revealNotes: {}, showList: {}, showCommands: showCommands, changeFontSize: changeFontSize, changeTint: { _ in }),
+        state: state, settings: settings, updateTarget: nil)
+}
+
+@MainActor
+func keyDown(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags, window: Int = 0) throws -> NSEvent {
+    try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
 }
 
 private extension String {
@@ -899,13 +1353,31 @@ private extension String {
 }
 
 @MainActor
+private final class LocationActionsHost: NoteFileActionsHost {
+    let store: NoteStore?
+    let folder: FolderSelection?
+    let folderState = FolderState()
+    var windows: WindowCoordinator? { nil }
+    var defaultNewFileFormat: NoteFileExtension { .text }
+    var locationWorkflow: LocationWorkflow? { nil }
+    var noteListWindow: NSWindow? { nil }
+    var fileActionsBlocked: Bool { false }
+    init(store: NoteStore, folder: FolderSelection) { self.store = store; self.folder = folder }
+    func refreshList() {}
+    func refreshListNow() {}
+    func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) {}
+}
+
+@MainActor
 private final class FormatSettingsHost: SettingsHost {
     var candidateNames: [String] = []
     var suspendFirstDiscovery = false
     var firstDiscoveryWaiting = false
     private var firstDiscovery: CheckedContinuation<Void, Never>?
     var convertCount = 0
+    var conversionError: NoteOperationError?
     var skipDiscovery = false
+    var finishedDiscoveries = 0
     var defaultFolderBusy: Bool { false }
     var folderStatus: String { "Folder" }
     var defaultFolderMissing: Bool { false }
@@ -919,6 +1391,9 @@ private final class FormatSettingsHost: SettingsHost {
             firstDiscoveryWaiting = true
             await withCheckedContinuation { firstDiscovery = $0 }
         }
+        // Both sides run on the main actor, so a test that sees this count also sees what
+        // the caller did with the result.
+        defer { finishedDiscoveries += 1 }
         if skipDiscovery { return nil }
         return PreparedFormatConversion(format: format, folder: URL(fileURLWithPath: "/tmp"),
             folderResource: "folder", defaultDecision: UUID(), collectionToken: CollectionToken(),
@@ -929,6 +1404,7 @@ private final class FormatSettingsHost: SettingsHost {
     func finishFirstDiscovery() { firstDiscovery?.resume(); firstDiscovery = nil }
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
         convertCount += 1
+        if let conversionError { throw conversionError }
         return FormatConversionResult(entries: [])
     }
 }

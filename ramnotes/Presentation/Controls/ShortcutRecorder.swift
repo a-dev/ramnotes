@@ -18,7 +18,10 @@ final class ShortcutRecorder: NSButton, NSPopoverDelegate {
             .announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
     private var recording = false
-    private var monitor: Any?
+    nonisolated(unsafe) private var monitor: Any?
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
     init() {
         super.init(frame: .zero)
         title = ShortcutChord.default.title
@@ -92,12 +95,13 @@ final class ShortcutRecorder: NSButton, NSPopoverDelegate {
     override var acceptsFirstResponder: Bool { true }
     @objc private func beginRecording() {
         cancel()
+        // Taking focus ends another recorder, so it must happen before this one reports that it records.
+        guard window?.makeFirstResponder(self) == true else { return }
         recording = true
         refreshTitle()
         modifierPreview.stringValue = " "
         prompt.stringValue = String(localized: "Add a key", comment: "Prompt in the shortcut recording popover after modifier keys were pressed")
         recordingChanged?(true)
-        window?.makeFirstResponder(self)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self, self.recording, self.window?.isKeyWindow == true else { return false }

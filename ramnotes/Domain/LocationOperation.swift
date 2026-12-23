@@ -22,20 +22,18 @@ public struct LocationOperationState: Equatable, Sendable {
     public let noteID: NoteID
     public let sourceID: NoteID
     public let sourceResource: String?
-    public let sourceParentResource: String?
     public let expectedFileRevision: FileRevision?
     public let destinationParentResource: String?
     public let destinationName: String?
     public private(set) var stage: LocationOperationStage
     public private(set) var destinationResource: String?
 
-    public init(noteID: NoteID, sourceID: NoteID, sourceResource: String?, sourceParentResource: String?,
+    public init(noteID: NoteID, sourceID: NoteID, sourceResource: String?,
                 expectedFileRevision: FileRevision?, destinationParentResource: String?, destinationName: String?,
                 stage: LocationOperationStage, destinationResource: String?) {
         self.noteID = noteID
         self.sourceID = sourceID
         self.sourceResource = sourceResource
-        self.sourceParentResource = sourceParentResource
         self.expectedFileRevision = expectedFileRevision
         self.destinationParentResource = destinationParentResource
         self.destinationName = destinationName
@@ -44,10 +42,10 @@ public struct LocationOperationState: Equatable, Sendable {
     }
 
     public func validateForExecution() throws {
-        guard noteID == sourceID, sourceResource != nil, sourceParentResource != nil,
+        guard noteID == sourceID, sourceResource != nil,
               expectedFileRevision != nil, destinationParentResource != nil,
-              let destinationName, NoteFilename(destinationName) != nil,
-              stage == .prepared || destinationResource != nil else { throw Failure.missingEvidence }
+              let destinationName, NoteFilename(existing: destinationName) != nil,
+              stage == .prepared || destinationResource?.isEmpty == false else { throw Failure.missingEvidence }
     }
 
     public mutating func verifyDestination(_ resource: String) throws {
@@ -66,6 +64,14 @@ public struct LocationOperationState: Equatable, Sendable {
     /// The application must verify the original before abandoning a prepared intent.
     public mutating func abandonPrepared() throws {
         guard stage == .prepared, destinationResource == nil else { throw Failure.invalidTransition }
+        stage = .complete
+    }
+
+    /// The verified copy can no longer be proven. The move ends, and every remaining file stays. The
+    /// application must check that this move did not remove the source, or that no copy is left to bind.
+    public mutating func abandonCopy() throws {
+        guard stage == .destinationVerified else { throw Failure.invalidTransition }
+        destinationResource = nil
         stage = .complete
     }
 }

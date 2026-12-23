@@ -58,6 +58,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         fileActions.host = self
         recovery.saveCopy = { [weak self] note, _ in self?.fileActions.saveCopy(note) }
         list.recovery = recovery
+        list.refresh.perform = { [weak self] in self?.performRefresh() }
         recovery.allowFolderAccess = { [weak self] in self?.fileActions.allowFolderAccess($0) }
         recovery.showLocation = { [weak self] note, onDismiss in self?.fileActions.showLocation(note, onDismiss: onDismiss) }
         settingsCoordinator.host = self
@@ -104,11 +105,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification,
-                     NSApplication.didHideNotification, NSApplication.didUnhideNotification,
-                     NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification,
-                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
-                     NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification] {
+        for name in AutoHideCondition.changeNotifications {
             NotificationCenter.default.addObserver(self, selector: #selector(appWindowStateChanged), name: name, object: nil)
         }
         #if DEBUG
@@ -127,6 +124,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         observeResumeTriggers()
     }
     private var resumeObservers: [NSObjectProtocol] = []
+    private var pauseObservers: [NSObjectProtocol] = []
     /// Activation and volume mounts can make a lost folder or an interrupted default-folder move workable again.
     private func observeResumeTriggers() {
         let resume: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.resumeInterruptedWork() } }
@@ -136,6 +134,17 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { self?.resumeAfterMount() }
             }
         ]
+        let pause: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.writeDeferredState() } }
+        pauseObservers = [
+            NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: pause),
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: pause)
+        ]
+    }
+    /// Catalog and window metadata writes that wait for more changes. Hiding the notes, leaving the app, and sleep end the wait.
+    private func writeDeferredState() {
+        metadataDelivery?.writeNow()
+        guard let store else { return }
+        Task { await store.writeIdentitiesIfDirty() }
     }
     /// A mounted volume can also hold custom-path notes. Reconnect so they become available
     /// and their retained edits are saved, even when the default folder never went away.
@@ -152,25 +161,36 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         if folder == nil || lifecycle.state == .failed { reconnectFolder() }
         else if retryBatchID != nil { resumeDefaultMove() }
     }
+    /// A request that waits for storage keeps the list if any of its callers asked for it.
+    private var revealIncludesList = false
     private func revealNotesWhenReady(withList: Bool = false) {
         if setupDeferred {
             setupDeferred = false
             launchOrigin.manualReopen()
             Task {
                 await startStorage()
+                // The user cancelled the first folder setup, so the app quits.
+                guard !readyToQuit else { return }
                 revealNotesWhenReady(withList: withList)
             }
             return
         }
+        revealIncludesList = revealIncludesList || withList
         lifecycle.reveal = { [weak self] in
             guard let self else { return }
-            guard let windows = self.windows else { self.showList(nil); return }
-            Task { [weak self] in
-                await windows.revealVerified()
-                if withList { self?.showList(nil) }
-            }
+            let withList = revealIncludesList
+            revealIncludesList = false
+            revealNotes(withList: withList)
         }
         lifecycle.requestReveal()
+    }
+    private func revealNotes(withList: Bool) {
+        guard let windows else { showList(nil); return }
+        Task { [weak self] in
+            let completed = await windows.revealVerified()
+            // Hide, or a note the user chose meanwhile, also cancels the list.
+            if withList, completed { self?.showList(nil) }
+        }
     }
     private var setupDeferred = false
 
@@ -277,7 +297,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             windows = coordinator
             coordinator.settings = settings
             coordinator.listVisible = { [weak self] in self?.list.isVisible == true }
-            coordinator.hideList = { [weak self] in self?.list.hide() }
+            coordinator.hideList = { [weak self] in
+                self?.list.hide()
+                self?.revealIncludesList = false
+                self?.lifecycle.cancelPendingReveal()
+                self?.writeDeferredState()
+            }
             coordinator.createNote = { [weak self] in self?.newNote(nil) }
             coordinator.showList = { [weak self] in self?.showList(nil) }
             coordinator.showSettings = { [weak self] in self?.showSettings(nil) }
@@ -289,6 +314,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             coordinator.openStateChanged = { [weak self] in self?.discovery.refreshTones() }
             coordinator.changed = { [weak self] in self?.persistMetadata() }
+            coordinator.notesChanged = { [weak self] in
+                self?.refreshList()
+                self?.refreshRetainedText()
+            }
             let selection: FolderSelection
             if let initialSelection {
                 selection = initialSelection
@@ -303,15 +332,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             loadingToken = UUID()
             discovery.indexing = false
+            // Loaded before `folder` is set, so no note event is compared with empty window state and saved over the file.
+            let loadedCollection = await metadata.loadCollection()
+            coordinator.metadata = loadedCollection.value
             folder = selection
             retryBatchID = await store.retryableDefaultFolderBatch()?.id
             folderID = await store.activeFolderIdentity
             folderState.replace(with: Dictionary(uniqueKeysWithValues: selection.notes.map { ($0.id, $0) }))
-            let loadedCollection = await metadata.loadCollection()
             try await store.reconcile(collectionToken: selection.collectionToken)
-            coordinator.metadata = loadedCollection.value
             adopt(await store.collectionReadSnapshot(), .initialRestoration)
-            diagnostic.stringValue = (selection.recoveryDiagnostics + [loadedCollection.diagnostic?.localizedDescription].compactMap { $0 }).joined(separator: "\n")
+            diagnostic.stringValue = (selection.recoveryDiagnostics + [loadedCollection.diagnostic?.localizedDescription, loaded.diagnostic?.localizedDescription].compactMap { $0 }).joined(separator: "\n")
 #if DEBUG
             if RecoveryLayoutFixture.requested {
                 recoveryLayoutFixtureSupport = try await RecoveryLayoutFixture.seed(
@@ -319,7 +349,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                     folderState: folderState, recovery: recovery, windows: coordinator)
             }
 #endif
-            if let message = loaded.diagnostic?.localizedDescription { diagnostic.stringValue = message }
             refreshList()
             if retryBatchID != nil { Task { @MainActor in self.resumeDefaultMove() } }
             return true
@@ -338,13 +367,25 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
     /// A recovery notice surfaces the note list once storage is ready and the app is on screen.
     private var revealsListForNotice: Bool {
-        storageReady && (windows?.anyGroupVisible == true || (launchOrigin.finished && !launchOrigin.hidden))
+        !setupDeferred && lifecycle.canPresentList && (windows?.anyGroupVisible == true || (launchOrigin.finished && !launchOrigin.hidden))
     }
     func persistMetadata() {
         guard let value = windows?.metadata else { return }
         metadataDelivery?.submit(.collection(value))
     }
     @objc private func displaysChanged() { windows?.displaysChanged() }
+    private func refreshRetainedText() {
+        guard let store else { return }
+        Task { [weak self] in
+            let edits = await store.retainedRecovery().edits
+            guard let self, self.store === store else { return }
+            recovery.retainedEdits = edits
+        }
+    }
+    /// The note may have saved, detached, or moved to recovery the journal that the list still holds.
+    private func refreshRetainedText(of id: NoteID) {
+        if recovery.retainedEdits.contains(where: { $0.noteID == id && $0.custody != .detached }) { refreshRetainedText() }
+    }
     private func receive(_ event: NoteEvent) {
         switch event {
         case let .saveStatus(id, token, status):
@@ -353,38 +394,48 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         case let .saved(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
-            windows?.acceptFileObservation(note)
+            windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.adoptSaved(note)
-            refreshList()
+            refreshRetainedText(of: note.id)
+            list.refresh.later()
         case let .rebound(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
-            windows?.acceptFileObservation(note)
+            windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.applyRebinding(note)
-            refreshList()
+            refreshRetainedText()
+            list.refresh.later()
         case let .discovered(note), let .changed(note):
             guard note.collectionToken == folder?.collectionToken else { return }
             folderState.apply(event)
             defaultFolderCheckStale = true
-            windows?.acceptFileObservation(note)
+            windows?.acceptFileObservations([note])
             windows?.windows[note.id]?.editor.applyExternal(note)
-            refreshList()
+            refreshRetainedText(of: note.id)
+            list.refresh.later()
         case let .removed(id, token):
             guard token == folder?.collectionToken else { return }
             folderState.apply(event)
             defaultFolderCheckStale = true
             windows?.noteRemoved(id)
-            refreshList()
+            refreshRetainedText()
+            list.refresh.later()
         case .notice:
             // The store holds the notice before it emits. Re-read its list rather than keep a copy.
-            // A folder switch or a newer projection during the await makes this result stale.
-            let token = folder?.collectionToken, generation = recovery.projectionGeneration
+            // Before the first load ends, the note view is empty and every notice looks stale. The load projects them.
+            guard folder != nil, let store else { return }
+            refreshRetainedText()
             Task { [weak self] in
-                guard let self, let store = self.store else { return }
-                let notices = await store.recoveryNotices()
-                guard token == self.folder?.collectionToken, generation == self.recovery.projectionGeneration else { return }
-                self.recovery.project(notices)
-                if self.revealsListForNotice { self.showList(nil) }
+                while let self, self.store === store {
+                    let generation = recovery.projectionGeneration
+                    let notices = await store.recoveryNotices()
+                    // A reload projected its own, possibly earlier, read during the await.
+                    guard generation == recovery.projectionGeneration else { continue }
+                    guard self.store === store else { return }
+                    recovery.project(notices)
+                    if revealsListForNotice { showList(nil) }
+                    return
+                }
             }
         case let .failed(_, error): diagnostic.stringValue = String(localized: "Storage needs attention: \(error.localizedDescription)", comment: "Shown when the notes store reports a failure. The value is the system error")
         }
@@ -419,7 +470,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 #endif
                 NSApp.reply(toApplicationShouldTerminate: true)
             }
-            catch { terminating = false; let reason = error.localizedDescription.trimmingCharacters(in: .punctuationCharacters); diagnostic.stringValue = String(localized: "Quit blocked: \(reason). Try again, or export unsaved text.", comment: "Shown when quitting fails; value is the system error"); list.showFailure(diagnostic.stringValue) { self.performRefresh() }; NSApp.reply(toApplicationShouldTerminate: false) }
+            catch { terminating = false; let reason = error.localizedDescription.trimmingCharacters(in: .punctuationCharacters); diagnostic.stringValue = String(localized: "Quit blocked: \(reason). Try again, or export unsaved text.", comment: "Shown when quitting fails; value is the system error"); list.showFailure(diagnostic.stringValue) { self.list.refresh.now() }; NSApp.reply(toApplicationShouldTerminate: false) }
         }
         return .terminateLater
     }
@@ -437,6 +488,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             showNotesFolder: { [weak self] in self?.showNotesFolder() },
             addExistingFiles: { [weak self] in self?.addExistingFiles(nil) },
             trashActiveNote: { [weak self] in self?.trashActiveNote(nil) },
+            deleteSearchText: { [weak self] in
+                guard let self, NSApp.keyWindow === list.window else { return false }
+                return discovery.deleteSearchText()
+            },
             toggleList: { [weak self] in self?.toggleList() },
             nextNote: { [weak self] in self?.nextNote(nil) },
             previousNote: { [weak self] in self?.previousNote(nil) },
@@ -458,7 +513,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let listIsKey = NSApp.keyWindow === list.window
         return AppMenuState(
             commandsAllowed: commandsAllowed,
-            canAddNotes: commandsAllowed && !recoveryBlocked && store != nil && folder != nil,
+            appCommandsAllowed: NSApp.modalWindow == nil,
+            canAddNotes: NSApp.modalWindow == nil && !recoveryBlocked && store != nil && folder != nil,
             canTrash: canTrashActiveNote,
             selectedListNotes: listIsKey ? discovery.selectedNotes.count : 0,
             activeNoteTone: activeNote.map { .some($0.editor.backgroundTone) } ?? .none,
@@ -518,23 +574,19 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     private func showList(_ sender: Any?) {
         if setupDeferred || lifecycle.state == .idle || lifecycle.state == .loading {
-            revealNotesWhenReady()
+            revealNotesWhenReady(withList: true)
             return
         }
         let sourceNoteID = windows?.windows.first { $0.value.window === NSApp.keyWindow }?.key
-        list.present(focusing: sourceNoteID) { refreshList() }
+        // Now, not on the next turn: a hidden list skips typing, and the rows must be current when shown.
+        list.present(focusing: sourceNoteID) { list.refresh.now() }
     }
-    private var refreshScheduled = false
-    /// Runs at most once per main-queue turn. Otherwise each keystroke and each scan event
-    /// would re-index every snapshot.
-    func refreshList() {
-        guard !refreshScheduled else { return }
-        refreshScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            refreshScheduled = false
-            performRefresh()
-        }
+    /// For changes the user asked for. Typing and note events use `list.refresh.later()`,
+    /// because each refresh searches every note.
+    func refreshList() { list.refresh.soon() }
+    func noteTextChanged() {
+        // Showing the list refreshes it.
+        if list.isVisible { list.refresh.later() }
     }
     private func performRefresh() {
         var captures: [NoteID: NoteListEditCapture] = [:]
@@ -589,7 +641,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             windows.metadata = pruned
             metadataDelivery?.submit(.collection(pruned))
         }
-        if adoption == .initialRestoration { for note in notes.values { windows?.acceptFileObservation(note) } }
+        if adoption == .initialRestoration { windows?.acceptFileObservations(notes.values) }
         windows?.adoptRetainedEdits(snapshot.retainedEdits)
         recovery.project(snapshot.recoveryNotices)
         recovery.retainedEdits = snapshot.retainedRecovery
@@ -633,7 +685,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         retryBatchID = await store.retryableDefaultFolderBatch()?.id
         if let batch = result.batch {
             let renames = batch.entries.filter { $0.state == .moved && $0.sourceURL.lastPathComponent != $0.destination.lastPathComponent }
-            let failures = batch.entries.filter { $0.state != .moved }.map { String(localized: "\(NoteLocationPresentation.path($0.sourceURL)): \($0.message ?? String(localized: "Pending — continues automatically when RAMnotes is next active.", comment: "Reason shown for a note whose move has not finished yet"))", comment: "One line in the move result: a file path, then the reason it was not moved. Both values are inserted as is") }
+            let failures = batch.entries.filter { $0.state != .moved }.map { String(localized: "\(PathIsolation.isolate(NoteLocationPresentation.path($0.sourceURL))): \($0.message ?? String(localized: "Pending — continues automatically when RAMnotes is next active.", comment: "Reason shown for a note whose move has not finished yet"))", comment: "One line in the move result: a file path, then the reason it was not moved. Both values are inserted as is") }
             list.showActionResult(([String(localized: "Moved \(batch.entries.filter { $0.state == .moved }.count) of \(batch.entries.count) notes.", comment: "Result of moving notes to a new default folder. First count is notes moved, second is the total. Plural follows the total")] + renames.map { String(localized: "Renamed \(PathIsolation.isolate($0.sourceURL.lastPathComponent)) → \(PathIsolation.isolate($0.destination.lastPathComponent))", comment: "A file was renamed during a move to avoid a name clash. Both values are file names. The arrow separates old and new name") } + failures + [result.error?.localizedDescription].compactMap { $0 }).joined(separator: "\n"))
         }
         refreshList()
@@ -691,21 +743,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         Task { [weak self] in self?.windows?.updateAutoHideTimer() }
     }
 
-    private func toggleNotes(_ request: ToggleRequest = .toggle) {
-        guard storageReady else { revealNotesWhenReady(); return }
-        guard let windows else { showList(nil); return }
-        if request.hides(groupVisible: windows.anyGroupVisible) { windows.perform(.hide) }
-        else { Task { await windows.revealVerified() } }
+    private func toggleNotes(_ request: ToggleRequest = .toggle, withList: Bool = false) {
+        // Hiding only orders windows out and records their geometry, so it does not wait for a
+        // folder change or a format conversion. A reveal does.
+        if let windows, request.hides(groupVisible: windows.anyGroupVisible) { windows.perform(.hide) }
+        else if storageReady { revealNotes(withList: withList) }
+        else { revealNotesWhenReady(withList: withList) }
     }
-    private func toggleNotesWithList(_ request: ToggleRequest = .toggle) {
-        guard storageReady else { revealNotesWhenReady(withList: true); return }
-        if request.hides(groupVisible: windows?.anyGroupVisible == true) { windows?.perform(.hide); return }
-        Task { [weak self] in
-            guard let self else { return }
-            await windows?.revealVerified()
-            showList(nil)
-        }
-    }
+    private func toggleNotesWithList(_ request: ToggleRequest = .toggle) { toggleNotes(request, withList: true) }
     private func quit(_ sender: Any?) { NSApp.terminate(nil) }
 }
 
@@ -717,6 +762,8 @@ extension AppCoordinator: SettingsHost {
     func convertFormat(_ prepared: PreparedFormatConversion) async throws -> FormatConversionResult {
         guard let store else { throw NoteOperationError.staleCollection }
         guard !lifecycle.busy else { throw NoteOperationError.unavailable }
+        // Settings disables the folder controls when it refreshes during the conversion.
+        defer { updateSettingsStatus() }
         return try await lifecycle.withFlushedEditors(windows) { try await store.convertFormat(prepared) }
     }
     var defaultFolderBusy: Bool { lifecycle.busy }
@@ -733,7 +780,7 @@ extension AppCoordinator: SettingsHost {
     var folderStatus: String {
         let status: String
         if switchingFolder { status = String(localized: "Saving edits and switching folder…", comment: "Settings status while the default folder is being changed") }
-        else if let folder { status = String(localized: "Default notes folder: \(NoteLocationPresentation.path(folder.url))", comment: "Settings status. The value is the path of the default notes folder") }
+        else if let folder { status = String(localized: "Default notes folder: \(PathIsolation.isolate(NoteLocationPresentation.path(folder.url)))", comment: "Settings status. The value is the path of the default notes folder") }
         else { status = String(localized: "Default notes folder: Unavailable — choose a folder.", comment: "Settings status when the default notes folder cannot be reached") }
         return status + (diagnostic.stringValue.isEmpty ? "" : "\n" + diagnostic.stringValue)
     }
@@ -755,7 +802,7 @@ extension AppCoordinator: NoteFileActionsHost {
     var locationWorkflow: LocationWorkflow? { locations }
     var fileActionsBlocked: Bool { terminating || lifecycle.busy }
     var noteListWindow: NSWindow? { list.window }
-    func refreshListNow() { performRefresh() }
+    func refreshListNow() { list.refresh.now() }
     func adoptRetainedRecovery(_ edits: [RetainedEditSummary]) { recovery.retainedEdits = edits }
 }
 
@@ -776,6 +823,7 @@ extension AppCoordinator: NoteListDelegate {
     func moveTo(_ note: NoteSnapshot) { fileActions.moveNote(note) }
     func saveCopy(_ note: NoteSnapshot) { fileActions.saveCopy(note) }
     func hasPreservedText(_ id: NoteID) -> Bool { recovery.retainedEdit(for: id) != nil }
+    func hasEditor(_ id: NoteID) -> Bool { windows?.windows[id] != nil }
     func noteIssue(_ id: NoteID) -> String? { recovery.cardIssue(for: id) }
     func openPreservedText(_ note: NoteSnapshot) {
         guard let record = recovery.retainedEdit(for: note.id) else { return }
@@ -788,8 +836,11 @@ extension AppCoordinator: NoteListDelegate {
     }
     func trash(_ note: NoteSnapshot) {
         guard actionsAllowed(), notes[note.id]?.availability == .available else { return }
-        windows?.open(note)
-        (windows?.windows[note.id]?.window as? GroupWindow)?.deleteRequested?()
+        Task {
+            // The note or the app state can change during the wait.
+            guard await windows?.openCurrent(note) == true, actionsAllowed(), notes[note.id]?.availability == .available else { return }
+            (windows?.windows[note.id]?.window as? GroupWindow)?.deleteRequested?()
+        }
     }
     func trashBatch(_ notes: [NoteSnapshot]) {
         guard actionsAllowed(), let window = list.window, window.attachedSheet == nil else { return }
@@ -810,7 +861,7 @@ extension AppCoordinator: NoteListDelegate {
         guard !editor.textView.hasMarkedText(), !editor.textView.isWritingToolsActive else {
             throw NoteOperationError.inputOutput(LocalizedStringResource("Finish text composition before dragging.", comment: "Error when dragging a note while the user is still composing text with an input method"))
         }
-        return editor.textView.string
+        return editor.textView.nativeString
     }
     func exportDrag(_ note: NoteSnapshot, text: String?, to url: URL) async throws {
         guard actionsAllowed(), store != nil else { throw NoteOperationError.unavailable }

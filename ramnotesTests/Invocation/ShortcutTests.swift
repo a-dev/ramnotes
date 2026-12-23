@@ -45,6 +45,59 @@ final class ShortcutTests: XCTestCase {
         if let registered { UnregisterEventHotKey(registered) }
     }
 
+    func testReservedCommandsAndMenuKeysFollowTheKeyboardLayout() {
+        // Dvorak: the US "I" key types C, the US "C" key types J, and the US minus key types "[".
+        let dvorak: (UInt32, Bool) -> String? = { code, shift in
+            [34: "c", 8: "j", 13: ",", 43: "w", 44: "z", 27: shift ? "{" : "[", 33: shift ? "?" : "/"][code]
+        }
+        func reserved(_ code: Int, _ modifiers: Int = cmdKey) -> Bool {
+            ShortcutChord(keyCode: UInt32(code), modifiers: UInt32(modifiers)).isReservedAppCommand(translator: dvorak)
+        }
+        XCTAssertTrue(reserved(34), "Command-C for Copy")
+        XCTAssertFalse(reserved(8))
+        XCTAssertTrue(reserved(13), "Command-Comma for Settings")
+        XCTAssertTrue(reserved(44, cmdKey | shiftKey), "Redo")
+        XCTAssertTrue(reserved(33, cmdKey | shiftKey), "Commands")
+        let minusKey = ShortcutChord(keyCode: 27, modifiers: UInt32(cmdKey))
+        XCTAssertEqual(minusKey.menuKeyEquivalent(translator: { _ in "[" }), "[")
+        XCTAssertEqual(minusKey.menuKeyEquivalent(translator: { _ in nil }), "-")
+    }
+
+    func testNextNoteLeavesThePlusKeyToZoom() {
+        func nextNote(_ key30: String, _ key33: String, shifted: String) -> String {
+            ShortcutChord.nextNote { code, shift in code == 30 ? key30 : shift ? shifted : key33 }.storedValue
+        }
+        let usual = "30:\(cmdKey)", withShift = "33:\(cmdKey | shiftKey)"
+        XCTAssertEqual(nextNote("]", "[", shifted: "{"), usual, "US")
+        XCTAssertEqual(nextNote("+", "ü", shifted: "Ü"), withShift, "German")
+        XCTAssertEqual(nextNote("+", "`", shifted: "^"), usual, "Spanish ISO: Shift-Command-` cycles windows")
+        XCTAssertEqual(nextNote("=", "/", shifted: "?"), usual, "Dvorak: Shift-Command-? opens Commands")
+        XCTAssertEqual(ShortcutChord.nextNote { _, _ in nil }.storedValue, usual, "No layout")
+    }
+
+    func testPressAfterADroppedReleaseStillToggles() throws {
+        let service = ShortcutService(signature: 0x4E325452)
+        defer { service.stop() }
+        XCTAssertEqual(service.start(chord(keyCode: UInt32(kVK_ANSI_D))), noErr)
+        var count = 0
+        service.toggle = { count += 1 }
+        func press(at time: EventTime) throws {
+            var event: EventRef?
+            XCTAssertEqual(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), time, 0, &event), noErr)
+            let value = try XCTUnwrap(event)
+            defer { ReleaseEvent(value) }
+            var identifier = EventHotKeyID(signature: 0x4E325452, id: 1)
+            XCTAssertEqual(SetEventParameter(value, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &identifier), noErr)
+            _ = SendEventToEventTarget(value, GetApplicationEventTarget())
+        }
+        try press(at: 100)
+        // Repeats of a held key stay filtered, however long the key is held.
+        for time in [101.5, 103, 104.5] { try press(at: time) }
+        XCTAssertEqual(count, 1)
+        try press(at: 120)
+        XCTAssertEqual(count, 2)
+    }
+
     func testStandardMenuCommandsCannotBeAssignedToCustomActions() {
         let settings = AppSettings()
         for chord in [ShortcutChord(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(cmdKey)),

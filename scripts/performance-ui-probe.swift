@@ -77,11 +77,11 @@ struct UIPerformanceProbe {
             throw NSError(domain: "fixture validation failed: count=\(notes.count), bytes=\(discoveredBytes), firstUnavailable=\(String(describing: firstUnavailable?.availability))", code: 1)
         }
         let coordinator = WindowCoordinator(store: store)
-        coordinator.notes = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }))
 
         for count in [1, 10, 50] {
             coordinator.reset()
-            coordinator.notes = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+            coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }))
             let cohort = Array(notes.filter { $0.fileURL.lastPathComponent != "Stress 1MB.txt" }.prefix(count))
             for note in cohort {
                 coordinator.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true)
@@ -99,7 +99,7 @@ struct UIPerformanceProbe {
         let tenKB = notes.first { $0.fileURL.lastPathComponent == "Note 0000.txt" }!
         for note in [tenKB, stress] {
             coordinator.reset()
-            coordinator.notes = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+            coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }))
             coordinator.open(note)
             guard let editor = coordinator.windows[note.id]?.editor else { throw NSError(domain: "editor window unavailable", code: 1) }
             let startingLength = (editor.textView.string as NSString).length
@@ -122,7 +122,7 @@ struct UIPerformanceProbe {
         }
 
         coordinator.reset()
-        coordinator.notes = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+        coordinator.folderState.replace(with: Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }))
         let tenNotes = Array(notes.filter { $0.fileURL.lastPathComponent != "Stress 1MB.txt" }.prefix(10))
         for note in tenNotes {
             coordinator.metadata.notes[note.id] = NoteWindowMetadata(isOpen: true)

@@ -15,7 +15,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
     private let isCustomPath: Bool
     private let submit: (URL) async throws -> Void
     private let dismissed: () -> Void
-    private var busy = false
+    private(set) var busy = false
     private var finished = false
     private var controls: [NSControl] = []
 
@@ -73,7 +73,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
                 recovery.insertArrangedSubview(ActionButton(String(localized: "Restore File Access…", comment: "Button that asks the user to grant access to the notes folder again")) { [weak self] in self?.close(); allowAccess() }, at: 0)
             case .missingFile:
                 break
-            case .unavailableVolume, .cloudPlaceholder, .permission, .unsupportedEncoding, .unknown:
+            case .unavailableVolume, .cloudPlaceholder, .permission, .unsupportedEncoding, .fileTooLarge, .unknown:
                 break
             }
         }
@@ -118,7 +118,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
         if self.isCustomPath {
             folderLabel.stringValue = NoteLocationPresentation.path(file)
             folderLabel.setAccessibilityLabel(String(localized: "Current file path: \(PathIsolation.isolate(NoteLocationPresentation.path(file)))", comment: "Accessibility label of the file path in the Note location panel. The value is a file path"))
-            folderLabel.toolTip = NoteLocationPresentation.path(file)
+            folderLabel.toolTip = PathIsolation.isolate(NoteLocationPresentation.path(file))
         }
         fitContent()
         window.initialFirstResponder = available && !self.isCustomPath ? basename : cancel
@@ -127,7 +127,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
     private func updateFolder() {
         folderLabel.stringValue = NoteLocationPresentation.path(destinationFolder)
-        folderLabel.toolTip = NoteLocationPresentation.path(destinationFolder)
+        folderLabel.toolTip = PathIsolation.isolate(NoteLocationPresentation.path(destinationFolder))
         folderLabel.setAccessibilityLabel(String(localized: "Destination folder: \(PathIsolation.isolate(NoteLocationPresentation.path(destinationFolder)))", comment: "Accessibility label of the destination folder in the Note location panel. The value is a folder path"))
     }
     private func fitContent() {
@@ -144,7 +144,7 @@ final class NoteLocationController: NSWindowController, NSWindowDelegate {
         guard !busy, available else { return }
         let filename = Self.filename(draft: basename.stringValue, original: original)
         if !toDefault {
-            guard NoteFilename(filename) != nil else {
+            guard NoteFilename.permits(filename, renaming: original.lastPathComponent) else {
                 showMessage(NoteOperationError.invalidFilename.localizedDescription)
                 return
             }

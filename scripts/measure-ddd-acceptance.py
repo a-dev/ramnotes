@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import statistics
 import shutil
 import subprocess
@@ -16,7 +17,6 @@ import tarfile
 import tempfile
 
 REPO = Path(__file__).resolve().parent.parent
-BASELINE = "1701cde"
 TARGET = "arm64-apple-macos27.0"
 PROBE = REPO / "scripts/ddd-acceptance-probe.swift"
 
@@ -90,7 +90,8 @@ def compile_variant(root: Path, output: Path, variant: str, probe: Path) -> Path
         cmd = ["xcrun", "swiftc", "-O", "-swift-version", "6", "-target", TARGET,
                "-module-cache-path", str(output / "DomainModuleCache"), "-emit-library", "-static", "-emit-module",
                "-module-name", "ramnotesDomain", "-emit-module-path", str(domain / "ramnotesDomain.swiftmodule"),
-               str(root / "ramnotes/Domain/NoteValues.swift"), "-o", str(domain / "libramnotesDomain.a")]
+               *(str(source) for source in sorted((root / "ramnotes/Domain").glob("*.swift"))),
+               "-o", str(domain / "libramnotesDomain.a")]
         result = run(cmd, cwd=root, check=False)
         (output / "domain-build.log").write_text(result.stderr)
         if result.returncode:
@@ -101,13 +102,15 @@ def compile_variant(root: Path, output: Path, variant: str, probe: Path) -> Path
     generated.mkdir()
     for source in sources:
         relative = source.relative_to(root / "ramnotes")
-        if modular_domain and relative.as_posix() == "Domain/NoteValues.swift":
+        if modular_domain and relative.parts[0] == "Domain":
             continue
         text = source.read_text()
         if relative.as_posix() == "App/main.swift":
             startup = "let application = NSApplication.shared"
             if startup in text:
                 text = text[:text.index(startup)]
+                # The compiler rejects top-level statements in a library, even in an inactive #if block.
+                text = re.sub(r"(?ms)^#if DEBUG\n(?:(?!^#endif).)*^#endif\n\Z", "", text)
         destination = generated / relative.as_posix().replace("/", "_")
         destination.write_text(text)
         paths.append(str(destination))
@@ -137,7 +140,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=5, help="fresh-process runs per variant; minimum 5")
     parser.add_argument("--current", default="HEAD", help="commit/ref to archive, or WORKTREE for the current ramnotes Swift sources (default: HEAD)")
-    parser.add_argument("--baseline", default=BASELINE, help="comparison commit/ref (default: pre-DDD 1701cde)")
+    parser.add_argument("--baseline", required=True, help="comparison commit/ref")
     parser.add_argument("--output", type=Path, help="artifact directory; default under /private/tmp")
     args = parser.parse_args()
     if args.runs < 5:

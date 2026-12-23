@@ -6,7 +6,7 @@ public struct NoteSaveState: Sendable {
 
     public init(savedRevision: EditRevision = EditRevision(rawValue: 0), currentRevision: EditRevision? = nil) {
         self.savedRevision = savedRevision
-        self.currentRevision = currentRevision ?? savedRevision
+        self.currentRevision = max(currentRevision ?? savedRevision, savedRevision)
     }
 
     public mutating func edited() -> EditRevision {
@@ -54,9 +54,10 @@ public struct RetainedEditPolicy {
         !writing && (pendingRevision == nil || pendingRevision == recoverableRevision)
     }
 
+    /// `retained`: the note lost its file, but recovery or an open edit still owns its text.
     public static func acceptsLocation(current: LocationRevision?, requested: LocationRevision,
-                                hasKnownLocation: Bool, recovered: Bool) -> Bool {
+                                hasKnownLocation: Bool, retained: Bool) -> Bool {
         if let current { return current.matches(requested) }
-        return hasKnownLocation && recovered
+        return hasKnownLocation && retained
     }
 }

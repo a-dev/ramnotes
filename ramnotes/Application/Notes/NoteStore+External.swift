@@ -86,34 +86,32 @@ extension NoteStore {
         }
     }
 
-    /// Requests that arrive during a pass merge into one follow-up pass.
+    /// File events have no caller to receive an error, so one of them reports the failure of its pass.
     private func requestReconcile(collectionToken token: CollectionToken) {
         guard token == collectionToken else { return }
-        reconcileOwed = true
-        guard !reconcileRunning else { return }
-        reconcileRunning = true
-        Task { [weak self] in await self?.drainReconcile() }
+        let pass = joinWaitingPass(collectionToken: token)
+        guard waitingPass?.reportsFailure == false else { return }
+        waitingPass?.reportsFailure = true
+        Task { [weak self] in
+            do { try await pass.value }
+            catch is CancellationError {}
+            catch { await self?.eventPassFailed(error, collectionToken: token) }
+        }
     }
 
-    private func drainReconcile() async {
-        while reconcileOwed {
-            reconcileOwed = false
-            // Read the token now, so after a folder switch the follow-up scans the new folder.
-            let token = collectionToken
-            do { try await reconcile(collectionToken: token) }
-            catch is CancellationError {}
-            catch { externalFailure(NoteFailureMapping.operationError(error), collectionToken: token) }
-        }
-        reconcileRunning = false
+    private func eventPassFailed(_ error: Error, collectionToken token: CollectionToken) {
+        externalFailure(NoteFailureMapping.operationError(error), collectionToken: token)
+        // A failed pass does not reach `apply`, but an evicted presenter still needs a replacement.
+        startObserving()
     }
 
     /// True only if the event cannot change what a scan would see. When in doubt (nested
     /// paths, missing stamps, uncached files), returns false and a full reconcile runs.
     private func isUnchanged(_ url: URL) -> Bool {
         guard let folder,
-              url.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path else { return false }
+              Self.sameDirectory(url.deletingLastPathComponent(), folder) else { return false }
         let name = url.lastPathComponent
-        if name.hasPrefix(StorageFiles.temporaryPrefix) && url.pathExtension.isEmpty { return true }
+        if StorageFiles.isTemporaryName(name) { return true }
         let local = folder.appendingPathComponent(name)
         guard let cached = bodyCache[local.path], let stamp = try? StorageFiles.stamp(local) else { return false }
         return cached.stamp == stamp
@@ -125,7 +123,11 @@ extension NoteStore {
     }
 
     func setWriting(_ active: Bool, for id: NoteID) async throws {
-        if active { session.writing.insert(id) }
+        if active {
+            // A forgotten note never ends its session, and a leftover entry would block every flush.
+            guard records[id] != nil || session.knownLocations[id] != nil else { throw NoteOperationError.unavailable }
+            session.writing.insert(id)
+        }
         else {
             session.writing.remove(id)
             try await reconcile(collectionToken: collectionToken)
@@ -138,74 +140,98 @@ extension NoteStore {
         var edit = capturedEdit
         // This capture has the latest text. Point it at the note's verified location.
         // Ordinary saves to the old location still fail.
-        if session.writing.contains(edit.id), let location = identities.identity(edit.id),
+        let composing = session.writing.contains(edit.id)
+        if composing, let location = identities.identity(edit.id),
            location.revision != edit.locationRevision {
             edit = EditSnapshot(id: edit.id, collectionToken: edit.collectionToken, revision: edit.revision,
                 baseRevision: edit.baseRevision, text: edit.text, locationRevision: location.revision)
         }
         let result = submit(edit)
-        let captured = pending[edit.id]?.revision == edit.revision
-        let alreadySaved = (session.completions[edit.id]?.revision).map { $0 >= edit.revision } == true
-        guard captured || alreadySaved else {
+        // The composition is over whatever `submit` decided. A leftover entry would block every flush.
+        session.writing.remove(edit.id)
+        guard holds(edit) else {
             if case let .failed(_, error, _) = result { throw error }
             throw NoteOperationError.unavailable
         }
         // Every keystroke arrives here. Reconcile only when a composition ends.
         // A scan per keystroke would delay the next recovery journal.
-        if session.writing.remove(edit.id) != nil {
+        if composing {
             try await reconcile(collectionToken: collectionToken)
         }
     }
 
-    /// Scans on `FolderScanner`, so saves and journal writes never wait for a scan.
-    /// Applies the result only if `records` did not change during the scan. Otherwise it
-    /// could publish bytes older than ours. Retries are cheap thanks to the stat cache.
-    /// If changes keep coming, the last pass runs on the actor, where nothing can interleave.
+    /// Returns after a full pass that started after this call. One pass runs at a time. All requests that
+    /// arrive before the next one starts share it, so a burst of file events, activation, a volume mount,
+    /// and a reveal costs at most one more scan.
     func reconcile(collectionToken token: CollectionToken) async throws {
+        try validate(token)
+        try Task.checkCancellation()
+        // A running pass can still scan a folder that moved since. Finding the new one makes it drop that scan.
+        if passRunning { try refreshFolder() }
+        // Other callers can share the pass, so a cancelled caller does not cancel it.
+        try await joinWaitingPass(collectionToken: token).value
+        try Task.checkCancellation()
+    }
+
+    private func joinWaitingPass(collectionToken token: CollectionToken) -> Task<Void, Error> {
+        if let waitingPass, waitingPass.token == token { return waitingPass.task }
+        let previous = newestPass
+        let task = Task {
+            _ = await previous?.result
+            // From here a new request needs a later pass, because this one can already have read its file.
+            if waitingPass?.token == token { waitingPass = nil }
+            passRunning = true
+            defer { passRunning = false }
+            try await runReconcilePass(collectionToken: token)
+        }
+        waitingPass = ReconcilePass(token: token, task: task)
+        newestPass = task
+        return task
+    }
+
+    /// Scans on `FolderScanner`, so saves and journal writes never wait for a scan.
+    /// Applies the result only if `scanEpoch` did not change during the scan. Otherwise it could
+    /// publish bytes older than ours, or undo a location or folder that another pass found.
+    /// Retries are cheap thanks to the stat cache.
+    /// If changes keep coming, the last pass runs on the actor, where nothing can interleave.
+    private func runReconcilePass(collectionToken token: CollectionToken) async throws {
         try validate(token)
         reconcileCount += 1
         for diagnostic in reconcileLocationOperations() {
             emit(.failed(nil, .inputOutput(diagnostic)))
         }
-        // The folder itself can move while the app runs. Refresh its bookmark but
-        // keep the collection token.
-        // One catalog read per pass. Recreate the bookmark only when it is stale or the folder moved.
-        var catalog = try CatalogPersistence.load(at: folderAccess.selectionURL)
-        if catalog.defaultFolder != nil {
-            do {
-                let (restored, current) = try folderAccess.restore(from: catalog)
-                if !current { try folderAccess.commit(restored, into: &catalog) }
-                lease = restored
-                folder = restored.url
-                activeFolderIdentity = try StorageFiles.resourceID(restored.url)
-                defaultAccessFailure = nil
-            } catch {
-                Log.access.error("default folder restore failed error=\(error.localizedDescription, privacy: .private)")
-                defaultAccessFailure = NoteFailureMapping.operationError(error)
-            }
-        }
+        try refreshFolder()
+        // Text that a dropped scan read. Its stamp is checked again, so the next scan reads only later changes.
+        var reads: [String: CachedBody] = [:]
         for pass in 0..<3 {
             try validate(token)
             guard let folder else { throw NoteOperationError.unavailable }
-            let epoch = recordsEpoch
+            let candidateEpoch = scanEpoch
             let candidates = await scanner.candidatesSnapshot(folder, failure: defaultAccessFailure)
             try Task.checkCancellation()
             try validate(token)
-            guard epoch == recordsEpoch else { Log.reconcile.notice("dropped candidate scan: records changed pass=\(pass)"); continue }
+            guard candidateEpoch == scanEpoch else { Log.reconcile.notice("dropped candidate scan: state changed pass=\(pass)"); continue }
             let custom = try customLocations(defaultURL: folder, unchanged: candidates.unchangedIDs(previous: identities.mapping))
+            // `customLocations` can store locations itself. The scan starts from that state.
+            let epoch = scanEpoch
+            let cache = bodyCache.merging(reads) { $1 }
             let scanned: FolderScanner.Scan
             do {
-                scanned = try await scanner.scan(folder, identities: identities, cache: bodyCache, collectionToken: token,
+                scanned = try await scanner.scan(folder, identities: identities, cache: cache, collectionToken: token,
                     custom: custom, defaultFailure: defaultAccessFailure, candidates: candidates)
             } catch NoteOperationError.conflict {
                 // A file changed after enumeration. Retry with fresh bookmark evidence,
-                // just as we retry when a concurrent edit invalidates the records epoch.
+                // just as we retry when a concurrent change advances the scan epoch.
                 Log.reconcile.notice("dropped scan: file changed during scan pass=\(pass)")
                 try validate(token)
                 continue
             }
             try validate(token)
-            guard epoch == recordsEpoch else { Log.reconcile.notice("dropped scan: records changed pass=\(pass)"); continue }
+            guard epoch == scanEpoch else {
+                Log.reconcile.notice("dropped scan: state changed pass=\(pass)")
+                reads.merge(scanned.cache.filter { cache[$0.key]?.stamp != $0.value.stamp }) { $1 }
+                continue
+            }
             bodyCache = scanned.cache
             try commitIdentities(scanned.discovery)
             return apply(scanned.snapshots.map { note in
@@ -217,7 +243,7 @@ extension NoteStore {
         guard let folder else { throw NoteOperationError.unavailable }
         let candidates = FolderScanner.Candidates.capture(folder, failure: defaultAccessFailure)
         let custom = try customLocations(defaultURL: folder, unchanged: candidates.unchangedIDs(previous: identities.mapping))
-        let scanned = try scanner.run(folder, identities: identities, cache: bodyCache, collectionToken: token,
+        let scanned = try scanner.run(folder, identities: identities, cache: bodyCache.merging(reads) { $1 }, collectionToken: token,
                                        custom: custom, defaultFailure: defaultAccessFailure, prepared: candidates, check: { try Task.checkCancellation() })
         bodyCache = scanned.cache
         try commitIdentities(scanned.discovery)
@@ -228,13 +254,34 @@ extension NoteStore {
         }, collectionToken: token)
     }
 
+    /// The folder itself can move while the app runs. Refreshes its bookmark but keeps the collection token.
+    private func refreshFolder() throws {
+        // One catalog read per pass. Recreate the bookmark only when it is stale or the folder moved.
+        var catalog = try folderAccess.catalog.load()
+        if catalog.defaultFolder != nil {
+            do {
+                let (restored, current) = try folderAccess.restore(from: catalog)
+                if !current { try commitDefaultAccess(restored, into: &catalog) }
+                lease = restored
+                folder = restored.url
+                activeFolderIdentity = try StorageFiles.resourceID(restored.url)
+                defaultAccessFailure = nil
+            } catch {
+                Log.access.error("default folder restore failed error=\(error.localizedDescription, privacy: .private)")
+                defaultAccessFailure = NoteFailureMapping.operationError(error)
+            }
+        }
+    }
+
     /// Synchronous, so the diff is built and published against the current state.
     /// `ReconcileDiff` decides; this method runs its effects in order.
     private func apply(_ scanned: [NoteSnapshot], collectionToken token: CollectionToken) {
         let previous = records
         let found = Set(scanned.map(\.id))
         let missing = Set(previous.compactMap { id, old in
-            pending[id] != nil && !found.contains(id) && StorageFiles.isMissing(old.fileURL) ? id : nil
+            // An unregistered note has no file to save to, even if a symlink or hard link has its old path.
+            pending[id] != nil && !found.contains(id)
+                && (StorageFiles.isMissing(old.fileURL) || identities.identity(id) == nil) ? id : nil
         })
         let diff = ReconcileDiff(previous: previous, scanned: scanned, edits: edits, session: session,
                                  missingFiles: missing, token: token)
@@ -308,7 +355,19 @@ extension NoteStore {
             } catch {
                 setStatus(id, .failed(plan.edit.revision, NoteFailureMapping.operationError(error), journaled: false))
             }
+        } else if plan.rebound == nil, let disk = plan.disk, disk.availability != .available, disk.availability != plan.old.availability {
+            emit(.changed(disk))
+            setStatus(id, .failed(plan.edit.revision, disk.accessFailure.map(NoteOperationError.accessFailure) ?? .unavailable,
+                                  journaled: recovery.holds(plan.edit)))
         }
     }
 
+}
+
+/// One full rescan that several requests can share.
+struct ReconcilePass {
+    let token: CollectionToken
+    let task: Task<Void, Error>
+    /// A file event already waits to report the failure of this pass.
+    var reportsFailure = false
 }

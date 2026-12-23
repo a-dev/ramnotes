@@ -4,6 +4,33 @@ import Carbon
 @testable import ramnotes
 
 final class FoundationPersistenceTests: XCTestCase {
+    func testIdenticalWindowMetadataIsNotWrittenAgain() async throws {
+        let fixture = try TestFixture()
+        let url = fixture.root.appendingPathComponent("collection-metadata.json")
+        let store = MetadataStore(root: fixture.root)
+        var value = CollectionMetadata(notes: [NoteID(): NoteWindowMetadata(isOpen: true, focusOrder: 1)])
+        try await store.saveCollection(value)
+        let written = try StorageFiles.fileResourceID(url)
+        try await store.saveCollection(value)
+        XCTAssertEqual(try StorageFiles.fileResourceID(url), written)
+
+        value.notes[NoteID()] = NoteWindowMetadata(isOpen: false)
+        try await store.saveCollection(value)
+        XCTAssertNotEqual(try StorageFiles.fileResourceID(url), written)
+        let loaded = await MetadataStore(root: fixture.root).loadCollection()
+        XCTAssertEqual(loaded.value, value)
+
+        try FileManager.default.removeItem(at: url)
+        try await store.saveCollection(value)
+        let restored = await MetadataStore(root: fixture.root).loadCollection()
+        XCTAssertEqual(restored.value, value, "A deleted file is written again")
+
+        let corrupt = Data("{".utf8)
+        try corrupt.write(to: url)
+        do { try await store.saveCollection(value); XCTFail("A corrupt file must not be replaced") } catch {}
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+    }
+
     func testSettingsDefaultsMatchFoundationContract() {
         let settings = AppSettings()
         XCTAssertEqual(settings.appearance, .system)
@@ -41,7 +68,8 @@ final class FoundationPersistenceTests: XCTestCase {
         var value = old
         let timestamp = Date(timeIntervalSince1970: 12345)
         value.editorPosition = EditorPosition(selections: [.init(location: 3, length: 4)],
-            scrollX: 0, scrollY: 250, hasActiveCaret: false, fileModifiedAt: timestamp)
+            scrollX: 0, scrollY: 250, hasActiveCaret: false, fileModifiedAt: timestamp,
+            firstLine: .init(location: 90, offset: 4.5, layout: "560 Font 18 27"))
         value.acceptedFileModifiedAt = timestamp
         value.externalChangeNoticeAt = timestamp
         let decoded = try JSONDecoder().decode(NoteWindowMetadata.self, from: JSONEncoder().encode(value))
@@ -54,6 +82,11 @@ final class FoundationPersistenceTests: XCTestCase {
         let value = try JSONDecoder().decode(EditorPosition.self, from: data)
         XCTAssertEqual(value.selections, [.init(location: 3, length: 4)])
         XCTAssertEqual(value.scrollX, 0)
+        XCTAssertNil(value.firstLine)
+        for (location, offset) in [(-1, 0.0), (0, .nan), (0, .infinity)] {
+            XCTAssertNil(EditorPosition(selections: [], scrollX: 0, scrollY: 0, hasActiveCaret: false, fileModifiedAt: nil,
+                firstLine: .init(location: location, offset: offset, layout: "")).firstLine)
+        }
         let nonfinite = EditorPosition(selections: [], scrollX: .infinity, scrollY: .nan,
             hasActiveCaret: false, fileModifiedAt: nil)
         XCTAssertEqual(nonfinite.scrollX, 0)
