@@ -33,7 +33,7 @@ extension NoteStore {
         }
         let destinationResource = try SaveCopyFiles.existingResourceID(at: target)
         guard !identities.mapping.contains(where: {
-            StorageFiles.sameFile(URL(fileURLWithPath: $0.path), target) || (destinationResource != nil && $0.resource == destinationResource)
+            StorageFiles.sameFile(URL(fileURLWithPath: $0.path), target) || ResourceMatch.provesSameFile($0.resource, current: destinationResource)
         }) else { throw NoteOperationError.destinationOccupied }
         let bytes = Data(text.utf8)
         try SaveCopyFiles.write(bytes, to: target)
@@ -56,15 +56,15 @@ extension NoteStore {
         let target = file.url.standardizedFileURL
         let resource = try StorageFiles.fileResourceID(target)
         let body = try StorageFiles.read(target, readBody: readBody)
-        guard try StorageFiles.fileResourceID(target) == resource else { throw NoteOperationError.conflict }
-        if let known = identities.mapping.first(where: { resource != nil && $0.resource == resource }) {
+        guard ResourceMatch.sameOrBothMissing(try StorageFiles.fileResourceID(target), resource) else { throw NoteOperationError.conflict }
+        if let known = identities.mapping.first(where: { ResourceMatch.provesSameFile($0.resource, current: resource) }) {
             if let note = records[known.id], note.availability == .available { return note }
             // A promoted missing original stays in the catalog without a published record.
             return try renewFileAccess(known.id, file: AuthorizedFile(file), collectionToken: token, locationRevision: known.revision)
         }
         guard !identities.mapping.contains(where: { StorageFiles.sameFile(URL(fileURLWithPath: $0.path), target) }) else { throw NoteOperationError.conflict }
         let id = NoteID()
-        let location = NoteLocationRecord(id: id, resource: resource, path: target.path,
+        let location = NoteLocationRecord(id: id, resource: resource.map(FileEvidence.known), path: target.path,
             parentResource: try? StorageFiles.resourceID(target.deletingLastPathComponent()),
             fileAccess: try folderAccess.descriptor(for: file, scope: .file))
         var updated = identities

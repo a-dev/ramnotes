@@ -683,7 +683,7 @@ extension StorageTests {
         XCTAssertEqual(try file.load().notes, [:])
         func catalog(_ name: String) -> CollectionCatalog {
             let id = NoteID()
-            return CollectionCatalog(notes: [id: NoteLocationRecord(id: id, resource: name, path: "/notes/\(name).txt")])
+            return CollectionCatalog(notes: [id: NoteLocationRecord(id: id, resource: .known(FileResourceID(rawValue: name)), path: "/notes/\(name).txt")])
         }
         let first = catalog("First"), second = catalog("Second")
         try file.save(first)
@@ -1263,5 +1263,33 @@ extension StorageTests {
         XCTAssertNil(record.originalResourceIdentity)
         XCTAssertNil(record.promotionResource)
         XCTAssertEqual(record.promotedNoteID?.rawValue.uuidString, "22222222-3333-4444-8555-666666666666")
+    }
+
+    func testSavedJournalFromVolumeWithoutFileIDsKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"path:\/Users\/sample\/Notes","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"no-file-id","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotedNoteID":{"rawValue":"22222222-3333-4444-8555-666666666666"},"promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"path:\/Users\/sample\/Recovery","promotionResource":"no-file-id","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            61c9bbf877ef970b57d29e12ba75ab90ff2cc6fae48c23e26d8fd11331235c67
+            Unsaved text
+            café 🌿
+            """#)
+        XCTAssertEqual(try savedString(record.folderIdentity), "path:/Users/sample/Notes")
+        XCTAssertEqual(try savedString(record.originalResourceIdentity), "no-file-id")
+        XCTAssertEqual(try savedString(record.promotionParentResource), "path:/Users/sample/Recovery")
+        XCTAssertEqual(try savedString(record.promotionResource), "no-file-id")
+    }
+
+    func testSavedJournalWithUnknownResourceTextKeepsItsFormat() throws {
+        let record = try decodeSavedJournal(#"""
+            RAMNOTES-JOURNAL 2
+            {"collectionToken":{"rawValue":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"},"createdAt":721692923,"editRevision":{"rawValue":9},"folderIdentity":"","id":"99999999-8888-4777-8666-555555555555","noteID":{"rawValue":"11111111-2222-4333-8444-555555555555"},"originalResourceIdentity":"file-resource-1","originalURL":"file:\/\/\/Users\/sample\/Notes\/original.txt","promotedNoteID":{"rawValue":"22222222-3333-4444-8555-666666666666"},"promotionAccess":{"bookmark":"AQID","scope":"folder","url":"file:\/\/\/Users\/sample\/Recovery\/"},"promotionParentResource":"folder-resource-1","promotionResource":"","promotionURL":"file:\/\/\/Users\/sample\/Recovery\/recovered.txt","reason":"saveFailure","trackingRemoved":false}
+            eb3ad75fdae2e7fb82182432d5b8a8c5876764d0ddcbaef6cacb7750d296f888
+            Unsaved text
+            café 🌿
+            """#)
+        XCTAssertEqual(try savedString(record.folderIdentity), "")
+        XCTAssertEqual(try savedString(record.originalResourceIdentity), "file-resource-1")
+        XCTAssertEqual(try savedString(record.promotionParentResource), "folder-resource-1")
+        XCTAssertEqual(try savedString(record.promotionResource), "")
     }
 }

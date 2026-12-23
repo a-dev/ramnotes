@@ -165,7 +165,7 @@ extension NoteStore {
             }
             guard (try? StorageFiles.linkCount(note.fileURL)) ?? 1 <= 1 else { throw NoteOperationError.unavailable }
             let resource = try? StorageFiles.fileResourceID(note.fileURL)
-            if expected?.resource != resource,
+            if !ResourceMatch.sameOrBothMissing(expected?.resource, current: resource),
                Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
                 let discovery = try discoverIdentities(in: folder)
                 guard discovery.folderIdentity == activeFolderIdentity else { throw NoteOperationError.unavailable }
@@ -197,7 +197,7 @@ extension NoteStore {
                     publishLocation(note)
                 }
             }
-            if expected?.resource != resource,
+            if !ResourceMatch.sameOrBothMissing(expected?.resource, current: resource),
                !Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
                 _ = try customLocations(defaultURL: folder, only: edit.id)
                 guard let current = identities.identity(edit.id), current.availability == .available else {
@@ -226,7 +226,7 @@ extension NoteStore {
             try fault(.beforeReplacement)
             if Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {
                 // Another note's file can arrive here after the check above. Never adopt its identity.
-                if let arrived = try StorageFiles.fileResourceID(note.fileURL), arrived != identities.identity(edit.id)?.resource,
+                if let arrived = try StorageFiles.fileResourceID(note.fileURL).map(FileEvidence.known), arrived != identities.identity(edit.id)?.resource,
                    identities.mapping.contains(where: { $0.id != edit.id && $0.resource == arrived }) {
                     externalEvent(collectionToken: collectionToken)
                     throw NoteOperationError.unavailable
@@ -331,7 +331,7 @@ extension NoteStore {
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &failure) { safeURL in
             result = Result {
                 guard try StorageFiles.supported(safeURL) else { throw NoteOperationError.unavailable }
-                guard try StorageFiles.fileResourceID(safeURL) == expectedResource,
+                guard ResourceMatch.sameOrBothMissing(expectedResource, current: try StorageFiles.fileResourceID(safeURL)),
                       (try isCustom || StorageFiles.resourceID(safeURL.deletingLastPathComponent()) == expectedParent) else {
                     throw NoteOperationError.conflict
                 }
@@ -351,7 +351,7 @@ extension NoteStore {
                 case .replace:
                     // The file keeps its text. The edit stays pending and journaled.
                     try StorageFiles.requireNoteSize(data)
-                    guard try StorageFiles.fileResourceID(safeURL) == expectedResource else { throw NoteOperationError.conflict }
+                    guard ResourceMatch.sameOrBothMissing(expectedResource, current: try StorageFiles.fileResourceID(safeURL)) else { throw NoteOperationError.conflict }
                     if isCustom { try StorageFiles.saveAuthorizedFile(data, at: safeURL) }
                     else { try writeBody(data, safeURL) }
                 }

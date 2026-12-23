@@ -37,7 +37,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private(set) var folder: FolderSelection? { didSet { defaultFolderCheckStale = true } }
     /// The default folder's missing state changes only with folder events, reconcile, or folder changes, not with each list refresh.
     private var defaultFolderCheckStale = true
-    private var folderID: String?
+    private var folderID: FolderResourceID?
     let folderState = FolderState()
     private var notes: [NoteID: NoteSnapshot] { folderState.notes }
     private var terminating = false

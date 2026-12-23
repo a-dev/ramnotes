@@ -1,3 +1,4 @@
+import ramnotesDomain
 import Foundation
 import XCTest
 @testable import ramnotes
@@ -117,4 +118,15 @@ func savedString<Value: Encodable>(_ value: Value?) throws -> String? {
     guard let value else { return nil }
     let array = try JSONSerialization.jsonObject(with: JSONEncoder().encode([value])) as? [Any]
     return try XCTUnwrap(array?.first as? String)
+}
+
+/// Short literals for tests. App code has no such shortcut, so a saved text cannot pass for an ID by accident.
+extension FileResourceID: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self.init(rawValue: value) }
+}
+extension FolderResourceID: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self.init(rawValue: value) }
+}
+extension FileEvidence: @retroactive ExpressibleByStringLiteral {
+    public init(stringLiteral value: String) { self = .known(FileResourceID(rawValue: value)) }
 }

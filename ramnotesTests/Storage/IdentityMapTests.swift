@@ -3,7 +3,7 @@ import XCTest
 @testable import ramnotes
 
 final class IdentityMapTests: XCTestCase {
-    private func record(_ id: NoteID = NoteID(), path: String, parent: String? = "p") -> NoteLocationRecord {
+    private func record(_ id: NoteID = NoteID(), path: String, parent: FolderResourceID? = "p") -> NoteLocationRecord {
         NoteLocationRecord(id: id, resource: nil, path: path, parentResource: parent)
     }
 

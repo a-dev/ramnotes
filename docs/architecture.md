@@ -106,6 +106,10 @@ A flush waits for earlier submissions. A newer persisted snapshot satisfies an o
 `NoteID` identifies a tracked note. Paths and matching text do not establish identity.
 Verified resource identifiers follow moves and renames. Default-folder replacement requires the same parent identity.
 The volume UUID and file ID identify a file across remounts. If either is missing, folders use path keys and files lack resource identities.
+`FileResourceID` and `FolderResourceID` are separate types, so a folder ID cannot stand for a file ID. `FileEvidence` is what a record says about a file: `known`, or `noFileID` if the file had no ID. An absent value means that no ID was recorded.
+All three are saved as one plain string, and `noFileID` is saved as `no-file-id`. Any other text stays valid and is saved unchanged, also text of an older version.
+`NoteLocationRecord.resource` stays absent for a file without an ID. Only the source record and the destination of a location operation use `noFileID`, because an operation needs recorded evidence before it runs.
+Compare two optional IDs with `ResourceMatch`. `sameOrBothMissing` lets two missing IDs match, for volumes without file IDs. `provesSameFile` needs two equal IDs. Do not use `==` to match two files or folders where both IDs can be missing. Plain equality may still detect that a stored value changed.
 Uncertain default-folder identity produces a removal and an addition. Relinking rejects files tracked by another note.
 In the default folder, the scan decides which note owns a file. A bookmark that resolves to another path in that folder is ignored, because bookmarks resolve by path first and can name another note's file after a swap.
 One catalog write stores all locations of a swap or rotation. If a rename overwrites another note's file, the moved note takes that path, and the pending text of the overwritten note moves to a recovery note.
@@ -196,7 +200,7 @@ A file grant can come without access to the source folder. The file ID must then
 Cross-volume cleanup verifies both copies before source removal. Restart leaves replacements at the old path untouched.
 
 A copy is verified by its content digest and file ID. Its date is not compared, because HFS+, FAT, and ExFAT truncate dates. The source must still match its exact revision before removal.
-FAT and ExFAT give no file ID to an empty file. The operation then records that fact, and the digest is the evidence. The catalog keeps no file ID for such a note.
+FAT and ExFAT give no file ID to an empty file. The operation then records `noFileID`, and the digest is the evidence. The catalog keeps no file ID for such a note.
 A same-volume rename is verified by the file ID of the original. On a volume without an exclusive rename, such as FAT and ExFAT, the move copies exclusively instead.
 A case-only rename changes one folder entry, so it is always a rename. It runs only after both spellings prove to be one file, so it cannot replace a different file.
 

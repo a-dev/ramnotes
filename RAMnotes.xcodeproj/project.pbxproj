@@ -105,6 +105,7 @@
 		A0000000000000000000E003 /* NoteFilename.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000D003 /* NoteFilename.swift */; };
 		A0000000000000000000E004 /* FilenameVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000D004 /* FilenameVocabulary.swift */; };
 		A0000000000000000000E005 /* LocationOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000D005 /* LocationOperation.swift */; };
+		A0000000000000000000E0A5 /* ResourceIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000D0A5 /* ResourceIdentity.swift */; };
 		A0000000000000000000E006 /* NoteRegistrationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000D006 /* NoteRegistrationPolicy.swift */; };
 		A1B2C3D4E5F60718293A4B01 /* ramnotes/Presentation/Settings/WindowsSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B03 /* ramnotes/Presentation/Settings/WindowsSettingsPage.swift */; };
 		A1B2C3D4E5F60718293A4B02 /* ramnotes/Presentation/Settings/WindowsSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B03 /* ramnotes/Presentation/Settings/WindowsSettingsPage.swift */; };
@@ -351,6 +352,7 @@
 		A0000000000000000000D003 /* NoteFilename.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteFilename.swift; sourceTree = "<group>"; };
 		A0000000000000000000D004 /* FilenameVocabulary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilenameVocabulary.swift; sourceTree = "<group>"; };
 		A0000000000000000000D005 /* LocationOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationOperation.swift; sourceTree = "<group>"; };
+		A0000000000000000000D0A5 /* ResourceIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceIdentity.swift; sourceTree = "<group>"; };
 		A0000000000000000000D006 /* NoteRegistrationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteRegistrationPolicy.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B03 /* ramnotes/Presentation/Settings/WindowsSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Presentation/Settings/WindowsSettingsPage.swift; sourceTree = SOURCE_ROOT; };
 		AA1100000000000000000002 /* ramnotes/Invocation/ShortcutService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ramnotes/Invocation/ShortcutService.swift; sourceTree = SOURCE_ROOT; };
@@ -656,6 +658,7 @@
 				A0000000000000000000D003 /* NoteFilename.swift */,
 				A0000000000000000000D004 /* FilenameVocabulary.swift */,
 				A0000000000000000000D005 /* LocationOperation.swift */,
+				A0000000000000000000D0A5 /* ResourceIdentity.swift */,
 				A0000000000000000000D006 /* NoteRegistrationPolicy.swift */,
 			);
 			path = Domain;
@@ -1158,6 +1161,7 @@
 				A0000000000000000000E003 /* NoteFilename.swift in Sources */,
 				A0000000000000000000E004 /* FilenameVocabulary.swift in Sources */,
 				A0000000000000000000E005 /* LocationOperation.swift in Sources */,
+				A0000000000000000000E0A5 /* ResourceIdentity.swift in Sources */,
 				A0000000000000000000E006 /* NoteRegistrationPolicy.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

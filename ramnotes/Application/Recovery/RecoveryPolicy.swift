@@ -6,7 +6,7 @@ enum RecoveryPolicy {
     enum Replay: Equatable { case retain, save, promote }
 
     static func replay(_ record: RecoveryRecord, folderAvailable: Bool,
-                       activeFolderIdentity: String?, trackedParent: String?, trackedResource: String? = nil,
+                       activeFolderIdentity: FolderResourceID?, trackedParent: FolderResourceID?, trackedResource: FileEvidence? = nil,
                        tracked: Bool) -> Replay {
         guard !record.trackingRemoved, folderAvailable else { return .retain }
         if record.promotion == nil {
@@ -20,7 +20,7 @@ enum RecoveryPolicy {
     }
 
     static func journal(for edit: EditSnapshot, url: URL, prior: RecoveryRecord?,
-                        folderIdentity: String?, resourceIdentity: String?, now: Date,
+                        folderIdentity: FolderResourceID?, resourceIdentity: FileEvidence?, now: Date,
                         verifiedRelocation: Bool = false) -> RecoveryRecord {
         if let prior, prior.editRevision == edit.revision, prior.text.hasSameBytes(as: edit.text) {
             guard verifiedRelocation, let folderIdentity, let resourceIdentity else { return prior }
@@ -39,7 +39,7 @@ enum RecoveryPolicy {
 
     static func promotion(for edit: EditSnapshot, original: URL, missing: Bool,
                           prior: RecoveryRecord, collectionToken: CollectionToken,
-                          folderIdentity: String?, resourceIdentity: String?) -> RecoveryRecord {
+                          folderIdentity: FolderResourceID?, resourceIdentity: FileEvidence?) -> RecoveryRecord {
         var record = RecoveryRecord(id: prior.id, noteID: edit.id, collectionToken: collectionToken,
             originalURL: original, folderIdentity: prior.folderIdentity ?? folderIdentity,
             originalResourceIdentity: prior.originalResourceIdentity ?? resourceIdentity,

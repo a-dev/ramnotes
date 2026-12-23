@@ -62,7 +62,7 @@ extension NoteStore: NoteTrashing {
                                   revision: FileRevision?) throws {
         guard let revision, location.resource != nil,
               try StorageFiles.supported(source),
-              try StorageFiles.fileResourceID(source) == location.resource,
+              ResourceMatch.provesSameFile(location.resource, current: try StorageFiles.fileResourceID(source)),
               try StorageFiles.locationRevision(source) == revision else {
             throw NoteOperationError.conflict
         }

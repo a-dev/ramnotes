@@ -1263,7 +1263,7 @@ extension ExternalTests {
         let file = try XCTUnwrap(candidates.files.first)
         let id = NoteID()
         func record(_ name: String) -> NoteLocationRecord {
-            NoteLocationRecord(id: id, resource: file.resource, path: alias.appendingPathComponent(name).path, parentResource: file.parentResource)
+            NoteLocationRecord(id: id, resource: file.resource.map(FileEvidence.known), path: alias.appendingPathComponent(name).path, parentResource: file.parentResource)
         }
         XCTAssertEqual(candidates.unchangedIDs(previous: [record("Note.txt")]), [id])
         XCTAssertEqual(candidates.unchangedIDs(previous: [record("Other.txt")]), [], "A renamed file is not unchanged.")

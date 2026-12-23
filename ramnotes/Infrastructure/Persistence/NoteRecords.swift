@@ -8,8 +8,8 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     struct Promotion: Equatable, Sendable {
         var url: URL
         var access: NoteAccessDescriptor? = nil
-        var parentResource: String? = nil
-        var createdResource: String? = nil
+        var parentResource: FolderResourceID? = nil
+        var createdResource: FileResourceID? = nil
         var noteID: NoteID? = nil
     }
 
@@ -17,8 +17,8 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     let noteID: NoteID
     let collectionToken: CollectionToken
     private(set) var originalURL: URL
-    var folderIdentity: String? = nil
-    var originalResourceIdentity: String? = nil
+    var folderIdentity: FolderResourceID? = nil
+    var originalResourceIdentity: FileEvidence? = nil
     private(set) var baseRevision: FileRevision?
     private(set) var editRevision: EditRevision
     private(set) var text: String
@@ -28,8 +28,8 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     // The saved keys of `promotion`.
     private(set) var promotionURL: URL? = nil
     private(set) var promotionAccess: NoteAccessDescriptor? = nil
-    private(set) var promotionParentResource: String? = nil
-    private(set) var promotionResource: String? = nil
+    private(set) var promotionParentResource: FolderResourceID? = nil
+    private(set) var promotionResource: FileResourceID? = nil
     private(set) var promotedNoteID: NoteID?
 
     var promotion: Promotion? {
@@ -52,7 +52,7 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     // members keep those values, so the promotion still stops at the same checks.
 
     /// The folder that must be reachable before the promotion continues.
-    var promotionFolder: (access: NoteAccessDescriptor, resource: String?)? {
+    var promotionFolder: (access: NoteAccessDescriptor, resource: FolderResourceID?)? {
         promotionAccess.map { ($0, promotionParentResource) }
     }
 
@@ -65,14 +65,14 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     }
 
     /// Reserves a name. Evidence of an earlier file or note stays.
-    mutating func reservePromotion(at url: URL, access: NoteAccessDescriptor?, parentResource: String?) {
+    mutating func reservePromotion(at url: URL, access: NoteAccessDescriptor?, parentResource: FolderResourceID?) {
         promotionURL = url
         promotionAccess = access
         promotionParentResource = parentResource
     }
 
     /// The same text for the new location of its note. A reserved promotion stays, so a retry reuses its file.
-    func moved(to url: URL, folderIdentity: String?, resourceIdentity: String?) -> RecoveryRecord {
+    func moved(to url: URL, folderIdentity: FolderResourceID?, resourceIdentity: FileEvidence?) -> RecoveryRecord {
         var copy = self
         copy.originalURL = url
         copy.folderIdentity = folderIdentity
@@ -99,9 +99,10 @@ struct NoteAccessDescriptor: Codable, Equatable, Sendable {
 
 struct NoteLocationRecord: Codable, Equatable, Sendable {
     let id: NoteID
-    var resource: String?
+    /// Nil when no ID was recorded, also for a file without one. Only the source of a move records `noFileID`.
+    var resource: FileEvidence?
     var path: String
-    var parentResource: String? = nil
+    var parentResource: FolderResourceID? = nil
     var access: NoteAccessDescriptor? = nil
     var fileAccess: NoteAccessDescriptor? = nil
     var availability: NoteAvailability = .available
@@ -122,8 +123,8 @@ struct LocationOperation: Codable, Equatable, Sendable {
     let expectedEditRevision: EditRevision
     var stage: Stage
     var expectedFileRevision: FileRevision? = nil
-    var destinationResource: String? = nil
-    var destinationParentResource: String? = nil
+    var destinationResource: FileEvidence? = nil
+    var destinationParentResource: FolderResourceID? = nil
     // The saved key of `transfer`.
     private(set) var crossVolume = false
     var destinationName: String? = nil
@@ -158,9 +159,9 @@ struct DefaultFolderBatch: Codable, Equatable, Sendable {
     let id: UUID
     let decision: UUID
     let sourceFolder: URL
-    let sourceResource: String?
+    let sourceResource: FolderResourceID?
     var destination: NoteAccessDescriptor
-    let destinationResource: String
+    let destinationResource: FolderResourceID
     let moveExisting: Bool
     var state: State
     var entries: [Entry]

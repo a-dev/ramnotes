@@ -1,10 +1,11 @@
+import ramnotesDomain
 import Foundation
 import Darwin
 
 /// Exclusive recovery-file creation and verification, separate from the journal /
 /// catalog checkpoints sequenced by the serialized recovery workflow.
 enum RecoveryFiles {
-    static func createOrVerify(_ record: RecoveryRecord) throws -> String? {
+    static func createOrVerify(_ record: RecoveryRecord) throws -> FileResourceID? {
         guard let promotion = record.promotion else { throw NoteOperationError.unavailable }
         let data = Data(record.text.utf8)
         try StorageFiles.requireNoteSize(data)

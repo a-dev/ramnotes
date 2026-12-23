@@ -96,7 +96,7 @@ extension NoteStore {
             var needsName = record.promotion == nil
             if let reserved = record.promotion, reserved.createdResource == nil,
                !StorageFiles.exists(reserved.url),
-               (try? StorageFiles.resourceID(reserved.url.deletingLastPathComponent())) == reserved.parentResource,
+               ResourceMatch.sameOrBothMissing(try? StorageFiles.resourceID(reserved.url.deletingLastPathComponent()), reserved.parentResource),
                !Self.sameDirectory(reserved.url.deletingLastPathComponent(), folder) {
                 needsName = true
             }

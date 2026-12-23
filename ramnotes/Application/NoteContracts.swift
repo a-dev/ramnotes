@@ -172,7 +172,7 @@ struct PreparedFormatConversion: Sendable {
     }
     let format: NoteFileExtension
     let folder: URL
-    let folderResource: String
+    let folderResource: FolderResourceID
     let defaultDecision: UUID
     let collectionToken: CollectionToken
     let candidates: [Candidate]

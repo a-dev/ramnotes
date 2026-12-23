@@ -8,14 +8,14 @@ struct PreparedDefaultFolderChange: Sendable {
         let id: NoteID
         let path: String
         let revision: LocationRevision
-        let parentResource: String?
+        let parentResource: FolderResourceID?
     }
     let token: CollectionToken
     let previousDecision: UUID
     let oldFolder: URL?
-    let oldResource: String?
+    let oldResource: FolderResourceID?
     let destination: any FolderGrant
-    let destinationResource: String
+    let destinationResource: FolderResourceID
     let members: [Member]
     let moveExisting: Bool
     let unchanged: Bool
@@ -43,7 +43,7 @@ extension NoteStore {
 
     private func defaultFolderMembers() -> [NoteLocationRecord] {
         identities.mapping.filter { location in
-            guard let folder, location.parentResource == activeFolderIdentity else { return false }
+            guard let folder, ResourceMatch.sameOrBothMissing(location.parentResource, activeFolderIdentity) else { return false }
             return Self.sameDirectory(URL(fileURLWithPath: location.path).deletingLastPathComponent(), folder)
         }.sorted { $0.path == $1.path ? $0.id.rawValue.uuidString < $1.id.rawValue.uuidString : $0.path < $1.path }
     }
@@ -64,7 +64,7 @@ extension NoteStore {
         try validate(prepared.token)
         guard let destination = prepared.destination as? PreparedFolderGrant else { throw NoteOperationError.unavailable }
         guard identities.catalog.defaultDecision == prepared.previousDecision,
-              folder == prepared.oldFolder, activeFolderIdentity == prepared.oldResource else { throw NoteOperationError.staleLocation }
+              folder == prepared.oldFolder, ResourceMatch.sameOrBothMissing(activeFolderIdentity, prepared.oldResource) else { throw NoteOperationError.staleLocation }
         if prepared.unchanged {
             return DefaultFolderChangeResult(batch: nil, folder: prepared.destination.url, collectionToken: collectionToken)
         }
@@ -90,7 +90,7 @@ extension NoteStore {
             // or change its location revision.
             guard let current = identities.identity(captured.id), current.path == captured.path,
                   current.revision == captured.revision,
-                  current.parentResource == captured.parentResource else { throw NoteOperationError.staleLocation }
+                  ResourceMatch.sameOrBothMissing(current.parentResource, captured.parentResource) else { throw NoteOperationError.staleLocation }
         }
         // Editors stay usable until the flush, and the flush can put a recovery note in the old folder.
         // Those notes belong to this change too.
@@ -116,7 +116,7 @@ extension NoteStore {
             if let previous = identities.identity(location.id),
                !StorageFiles.sameFile(URL(fileURLWithPath: previous.path), URL(fileURLWithPath: location.path)),
                let resource = location.resource, previous.resource == resource,
-               (try? StorageFiles.fileResourceID(URL(fileURLWithPath: previous.path))) == resource {
+               ResourceMatch.provesSameFile(resource, current: try? StorageFiles.fileResourceID(URL(fileURLWithPath: previous.path))) {
                 throw NoteOperationError.conflict
             }
             if location.fileAccess == nil || location.fileAccess?.url.path != location.path {
@@ -253,7 +253,7 @@ extension NoteStore {
                 } else {
                     guard let current = identities.identity(entry.source.id), current.path == entry.source.path,
                           current.revision == entry.source.revision,
-                          current.parentResource == batch.sourceResource,
+                          ResourceMatch.sameOrBothMissing(current.parentResource, batch.sourceResource),
                           Self.sameDirectory(URL(fileURLWithPath: current.path).deletingLastPathComponent(), batch.sourceFolder) else {
                         throw NoteOperationError.staleLocation
                     }

@@ -53,7 +53,7 @@ extension NoteStore {
                   let sourceFormat = NoteFileExtension(urlPathExtension: url.pathExtension), sourceFormat != format,
                   note.fileRevision != nil,
                   let location = identities.identity(note.id), location.parentResource == activeFolderIdentity,
-                  (try? LocationFiles.evidence(url)) == location.resource ?? LocationFiles.missingFileID else { continue }
+                  (try? LocationFiles.evidence(url)) == location.resource ?? .noFileID else { continue }
             candidates.append(.init(id: note.id, name: url.lastPathComponent,
                 locationRevision: location.revision))
         }
@@ -181,7 +181,7 @@ extension NoteStore {
             // A copy cannot change the letter case of a name, so that is always a rename.
             let mustCopy = try !sameResource && (destinationAccess.scope == .file || StorageFiles.volume(origin) != StorageFiles.volume(parentURL))
             var evidence = source
-            evidence.resource = source.resource ?? LocationFiles.missingFileID
+            evidence.resource = source.resource ?? .noFileID
             var operation = LocationOperation(id: UUID(), noteID: id, source: evidence,
                 destination: destinationAccess, expectedEditRevision: flushed, stage: .prepared,
                 expectedFileRevision: note.fileRevision, destinationParentResource: parentResource,
@@ -223,7 +223,7 @@ extension NoteStore {
     }
 
     /// True when another note is registered at this path, or an unfinished move of another note ends there.
-    func isLocationTaken(_ target: URL, parentResource: String, except id: NoteID) -> Bool {
+    func isLocationTaken(_ target: URL, parentResource: FolderResourceID, except id: NoteID) -> Bool {
         let folder = target.deletingLastPathComponent(), name = target.lastPathComponent
         let caseSensitive = (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
         func matches(_ other: String) -> Bool {
@@ -270,7 +270,7 @@ extension NoteStore {
         // Another spelling of the path can lead to the same file.
         func holds(_ other: NoteLocationRecord) -> Bool {
             let url = URL(fileURLWithPath: other.path)
-            return other.parentResource == location.parentResource && (other.path == location.path
+            return ResourceMatch.sameOrBothMissing(other.parentResource, location.parentResource) && (other.path == location.path
                 || url.lastPathComponent.compare(target.lastPathComponent, options: .caseInsensitive) == .orderedSame
                 && LocationFiles.isSameFile(url, target))
         }
@@ -341,7 +341,7 @@ extension NoteStore {
         let file = try folderAccess.acquireFile(target)
         var location = operation.source
         location.path = target.path
-        location.resource = try StorageFiles.fileResourceID(target)
+        location.resource = try StorageFiles.fileResourceID(target).map(FileEvidence.known)
         location.parentResource = operation.destinationParentResource
         // The file grant is enough. A folder grant marks a legacy registration that still needs migration.
         location.access = nil
@@ -476,8 +476,8 @@ extension NoteStore {
     func holdsOwnFile(_ location: NoteLocationRecord) -> Bool {
         let url = URL(fileURLWithPath: location.path)
         guard (try? StorageFiles.supported(url)) == true else { return false }
-        return location.parentResource != nil || location.resource != nil
-            && (try? StorageFiles.fileResourceID(url)) == location.resource
+        return location.parentResource != nil
+            || ResourceMatch.provesSameFile(location.resource, current: try? StorageFiles.fileResourceID(url))
             && !identities.mapping.contains { $0.id != location.id && $0.path == location.path }
     }
 
@@ -519,7 +519,7 @@ extension NoteStore {
         // only the file ID proves that the original did not move.
         let kept = (try? StorageFiles.supported(source)) == true
             && LocationFiles.isInRecordedFolder(operation.source, at: source)
-            && (operation.transfer == .copy || (try? LocationFiles.evidence(source)) == operation.source.resource ?? LocationFiles.missingFileID)
+            && (operation.transfer == .copy || (try? LocationFiles.evidence(source)) == operation.source.resource ?? .noFileID)
         guard kept || LocationFiles.isSourceMissing(operation.source, at: source),
               (try? operation.transition { try $0.stage == .prepared ? $0.abandonPrepared() : $0.abandonCopy() }) != nil,
               (try? persistLocationOperation(operation)) != nil else { return false }

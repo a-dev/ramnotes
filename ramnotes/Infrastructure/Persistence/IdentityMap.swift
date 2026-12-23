@@ -3,7 +3,7 @@ import Foundation
 
 /// The unique key of a registration. An unknown parent (nil) is its own value.
 struct RegistrationKey: Hashable, Sendable {
-    let parentResource: String?
+    let parentResource: FolderResourceID?
     let path: String
 }
 
@@ -20,10 +20,10 @@ struct IdentityMap: Sendable {
     }
     var mapping: [NoteLocationRecord] { Array(catalog.notes.values) }
     func identity(_ id: NoteID) -> NoteLocationRecord? { catalog.notes[id] }
-    func identity(atPath path: String, parentResource: String?) -> NoteLocationRecord? {
+    func identity(atPath path: String, parentResource: FolderResourceID?) -> NoteLocationRecord? {
         idsByLocation[RegistrationKey(parentResource: parentResource, path: path)]?.first.flatMap { catalog.notes[$0] }
     }
-    mutating func set(_ mapping: [NoteLocationRecord], parentResource: String) -> Bool {
+    mutating func set(_ mapping: [NoteLocationRecord], parentResource: FolderResourceID) -> Bool {
         let before = catalog.notes
         let live = Set(mapping.map(\.id))
         for (id, record) in before where !live.contains(id) && record.parentResource == parentResource {

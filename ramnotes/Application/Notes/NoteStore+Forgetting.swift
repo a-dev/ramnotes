@@ -27,8 +27,7 @@ extension NoteStore {
         func originalIsMissing() -> Bool {
             if let descriptor = location.fileAccess,
                let (lease, _) = try? folderAccess.restore(descriptor),
-               let resource = location.resource,
-               (try? StorageFiles.fileResourceID(lease.url)) == resource,
+               ResourceMatch.provesSameFile(location.resource, current: try? StorageFiles.fileResourceID(lease.url)),
                (try? lease.url.checkResourceIsReachable()) == true {
                 return false
             }

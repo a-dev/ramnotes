@@ -10,7 +10,7 @@ extension NoteStore {
         try StorageFiles.createDirectory(parent)
         let file = parent.appendingPathComponent("Folder access fixture.txt")
         try Data("Folder repair UI content".utf8).write(to: file)
-        let location = NoteLocationRecord(id: NoteID(), resource: try StorageFiles.fileResourceID(file), path: file.path,
+        let location = NoteLocationRecord(id: NoteID(), resource: try StorageFiles.fileResourceID(file).map(FileEvidence.known), path: file.path,
             parentResource: try StorageFiles.resourceID(parent),
             access: NoteAccessDescriptor(url: parent, bookmark: Data("damaged bookmark".utf8), scope: .folder))
         var updated = identities
@@ -102,7 +102,7 @@ extension NoteStore {
                     let resource = try StorageFiles.fileResourceID(target)
                     holders = holders.filter {
                         guard let holder = identities.identity($0) else { return true }
-                        return holder.parentResource != nil || (resource != nil && holder.resource == resource)
+                        return holder.parentResource != nil || ResourceMatch.provesSameFile(holder.resource, current: resource)
                     }
                 }
                 if !holders.isEmpty {
@@ -111,7 +111,7 @@ extension NoteStore {
                     // resource ID, and one catalog write stores both locations. An unfinished move of a
                     // holder keeps its registration, because eviction would erase the operation.
                     guard requestedID == nil, holders.isDisjoint(with: unfinished), original.access == nil, !isInTrash(target),
-                          let resource = original.resource, try StorageFiles.fileResourceID(target) == resource,
+                          let resource = original.resource, ResourceMatch.provesSameFile(resource, current: try StorageFiles.fileResourceID(target)),
                           holders.allSatisfy({ identities.identity($0)?.resource.map { $0 != resource } == true }) else {
                         throw NoteOperationError.conflict
                     }
@@ -172,7 +172,7 @@ extension NoteStore {
             guard descriptor.scope == .file, descriptor.bookmark != nil else { throw NoteOperationError.unavailable }
             let restored = try folderAccess.restore(descriptor)
             guard try StorageFiles.supported(restored.0.url) else { throw NoteOperationError.unavailable }
-            if try StorageFiles.fileResourceID(restored.0.url) != original.resource {
+            if !ResourceMatch.sameOrBothMissing(original.resource, current: try StorageFiles.fileResourceID(restored.0.url)) {
                 // Preserve the existing observed-replacement rule. This authorizes reading,
                 // never replaying an old buffer: save still checks identity and base revision.
                 guard StorageFiles.sameFile(restored.0.url, URL(fileURLWithPath: original.path)),
@@ -200,7 +200,7 @@ extension NoteStore {
         let target = parent.url.appendingPathComponent(oldURL.lastPathComponent)
         guard try StorageFiles.supported(target) else { throw NoteOperationError.unavailable }
         let resource = try StorageFiles.fileResourceID(target)
-        if resource != original.resource {
+        if !ResourceMatch.sameOrBothMissing(original.resource, current: resource) {
             guard StorageFiles.sameFile(target, oldURL),
                   let expectedParent = original.parentResource,
                   try StorageFiles.resourceID(parent.url) == expectedParent else { throw NoteOperationError.conflict }
@@ -212,7 +212,7 @@ extension NoteStore {
         // Resolve the newly encoded bookmark before replacing the legacy descriptor.
         let checked = try verified(fileDescriptor)
         guard StorageFiles.sameFile(checked.0.url, target),
-              try StorageFiles.fileResourceID(checked.0.url) == resource else { throw NoteOperationError.conflict }
+              ResourceMatch.sameOrBothMissing(try StorageFiles.fileResourceID(checked.0.url), resource) else { throw NoteOperationError.conflict }
         return (checked.0, checked.1, parent)
     }
 
@@ -225,7 +225,7 @@ extension NoteStore {
               try StorageFiles.supported(url) else { throw NoteOperationError.unavailable }
         let file = try folderAccess.acquireFile(url)
         let resource = try StorageFiles.fileResourceID(url)
-        if let existing = identities.mapping.first(where: { $0.resource != nil && $0.resource == resource }) {
+        if let existing = identities.mapping.first(where: { ResourceMatch.provesSameFile($0.resource, current: resource) }) {
             guard StorageFiles.sameFile(URL(fileURLWithPath: existing.path), url) else { throw NoteOperationError.conflict }
             return try read(existing.id, collectionToken: collectionToken)
         }
@@ -233,7 +233,7 @@ extension NoteStore {
             throw NoteOperationError.conflict
         }
         let id = NoteID()
-        var location = NoteLocationRecord(id: id, resource: resource, path: url.path,
+        var location = NoteLocationRecord(id: id, resource: resource.map(FileEvidence.known), path: url.path,
             parentResource: try StorageFiles.resourceID(parent.url), access: try folderAccess.descriptor(for: parent))
         // Preserve the old dual-descriptor shape so tests exercise migration.
         let fileAccess = try folderAccess.descriptor(for: file, scope: .file)

@@ -9,26 +9,25 @@ public enum NoteAvailability: Codable, Equatable, Sendable {
 
 /// Registration uniqueness is independent of the catalog's serialized shape.
 public struct CollectionRegistration: Equatable, Sendable {
-    public init(id: NoteID, parentResource: String?, path: String) {
+    public init(id: NoteID, parentResource: FolderResourceID?, path: String) {
         self.id = id
         self.parentResource = parentResource
         self.path = path
     }
 
     private let id: NoteID
-    private let parentResource: String?
+    private let parentResource: FolderResourceID?
     private let path: String
 
     public func conflicts(with other: Self) -> Bool {
-        id != other.id && parentResource == other.parentResource && path == other.path
+        id != other.id && ResourceMatch.sameOrBothMissing(parentResource, other.parentResource) && path == other.path
     }
 }
 
 /// Authorization and matching text do not establish identity for access renewal.
 public enum NoteFileIdentityPolicy {
-    public static func permitsRenewal(tracked: String?, selected: String?) -> Bool {
-        guard let tracked, let selected else { return false }
-        return tracked == selected
+    public static func permitsRenewal(tracked: FileEvidence?, selected: FileResourceID?) -> Bool {
+        ResourceMatch.provesSameFile(tracked, current: selected)
     }
 }
 
