@@ -49,6 +49,8 @@ Editing an added note, or moving it to the Trash, affects the original file.
 - Each note has its own text size. Change it with Command-Plus and Command-Minus.
 - RAMnotes remembers the position of each window and your place in each note.
 - RAMnotes saves your changes automatically.
+- When you paste formatted text, RAMnotes removes the formatting but keeps web and mail links as `[words](address)`.
+- Command-click opens a link.
 
 ## Search
 
@@ -59,6 +61,7 @@ Editing an added note, or moving it to the Trash, affects the original file.
 ## Settings
 
 - Default notes folder
+- Dock and menu bar icons
 - Default new file format (Markdown by default, or Text)
 - Font, default text size, and line spacing
 - Light or dark appearance
@@ -74,6 +77,7 @@ The version from GitHub connects to the internet only to check for updates and d
 ## Limits
 
 - Notes are UTF-8 plain-text `.md` or `.txt` files. Markdown punctuation stays literal; there is no Markdown preview. No rich text, tags, or notebooks.
+- A note file can be 20 MB at most.
 - The note list shows files directly in the default folder and files that you add. It does not scan subfolders.
 - RAMnotes has no sync service of its own.
 - RAMnotes can miss a change from another app if that app keeps the file's modification timestamp.
@@ -133,6 +137,7 @@ To report a problem or suggest an improvement, [open a GitHub issue](https://git
 
 RAMnotes is open source under the [MIT License](LICENSE).
 
+- [Changelog](CHANGELOG.md)
 - [Contribute, build, and test](docs/contribution.md)
 - [Documentation index](docs/README.md)
 - [Product spec](docs/SPEC.md)
