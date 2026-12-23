@@ -352,7 +352,7 @@ final class LocationTests: XCTestCase {
         guard case let .interrupted(id, _) = result.outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
-        catalog.operations[id]?.crossVolume = true
+        catalog.operations[id]?.transfer = .copy
         try CatalogPersistence.save(catalog, at: catalogURL)
         return (note, target, id)
     }
@@ -780,7 +780,7 @@ final class LocationTests: XCTestCase {
         guard case let .interrupted(id, _) = await move(store, note, to: target).outcome else { throw NoteOperationError.unavailable }
         let catalogURL = fixture.root.appendingPathComponent("collection.json")
         var catalog = try CatalogPersistence.load(at: catalogURL)
-        catalog.operations[id]?.crossVolume = true
+        catalog.operations[id]?.transfer = .copy
         if fileScope { catalog.operations[id]?.destination = NoteAccessDescriptor(url: target, bookmark: nil, scope: .file) }
         try CatalogPersistence.save(catalog, at: catalogURL)
         try StorageFiles.copyExclusive(custom, to: target)
@@ -1004,7 +1004,7 @@ final class LocationTests: XCTestCase {
             try RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).persist(RecoveryRecord(
                 id: UUID(), noteID: other.id, collectionToken: CollectionToken(), originalURL: target,
                 folderIdentity: other.parentResource, originalResourceIdentity: other.resource, baseRevision: nil,
-                editRevision: EditRevision(rawValue: 3), text: "journaled", createdAt: Date(), reason: .saveFailure, promotedNoteID: nil))
+                editRevision: EditRevision(rawValue: 3), text: "journaled", createdAt: Date(), reason: .saveFailure))
             for _ in 0..<2 {
                 let store = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
                 let selection = try await store.openSelectedFolder()
@@ -1269,15 +1269,48 @@ final class LocationTests: XCTestCase {
         try Data("draft".utf8).write(to: reserved)
         var record = RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(), originalURL: note.fileURL,
             folderIdentity: try StorageFiles.resourceID(folder), baseRevision: FileRevision(fingerprint: "other", modifiedAt: .distantPast),
-            editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict, promotedNoteID: nil)
-        record.promotionURL = reserved
-        record.promotionAccess = NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer)
-        record.promotionParentResource = try StorageFiles.resourceID(folder)
-        record.promotionResource = try StorageFiles.fileResourceID(reserved)
+            editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict)
+        record.promotion = .init(url: reserved, access: NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer),
+            parentResource: try StorageFiles.resourceID(folder), createdResource: try StorageFiles.fileResourceID(reserved))
         try RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in }).persist(record)
         let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
         let selection = try await restarted.openSelectedFolder()
         XCTAssertEqual(selection.notes.filter { $0.text == "draft" }.map(\.fileURL.lastPathComponent), ["rn-reserved.txt"], "The promotion made a second file")
+    }
+
+    /// The saved keys of an odd old journal can name parts of a promotion without its file.
+    func testPromotionEvidenceWithoutAReservedFileKeepsItsChecks() async throws {
+        enum Leftover: CaseIterable { case createdResource, otherFolder, sameFolder }
+        for leftover in Leftover.allCases {
+            let fixture = try TestFixture()
+            let (_, note, _) = try await setup(fixture)
+            let folder = note.fileURL.deletingLastPathComponent()
+            let resource = try StorageFiles.resourceID(folder)
+            let access = NoteAccessDescriptor(url: folder, bookmark: nil, scope: .appContainer)
+            let record = RecoveryRecord(id: UUID(), noteID: note.id, collectionToken: CollectionToken(), originalURL: note.fileURL,
+                folderIdentity: resource, baseRevision: FileRevision(fingerprint: "other", modifiedAt: .distantPast),
+                editRevision: EditRevision(rawValue: 3), text: "draft", createdAt: Date(), reason: .conflict,
+                promotionAccess: leftover == .createdResource ? nil : access,
+                promotionParentResource: leftover == .sameFolder ? resource : "volume:other",
+                promotionResource: leftover == .createdResource ? "volume:created" : nil, promotedNoteID: NoteID())
+            let journals = RecoveryStore(root: fixture.root.appendingPathComponent("Recovery"), fault: { _ in })
+            try journals.persist(record)
+            let restarted = try NoteStore(support: fixture.root, folderAccessHooks: hooks)
+            let selection = try await restarted.openSelectedFolder()
+            let recovered = selection.notes.filter { $0.text == "draft" }
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { (try? Data(contentsOf: $0)) == Data("draft".utf8) }
+            let kept = journals.load().records.first
+            if leftover == .sameFolder {
+                XCTAssertEqual(files.count, 1, "\(leftover)")
+                XCTAssertEqual(recovered.count, 1, "\(leftover)")
+                XCTAssertNil(kept, "\(leftover)")
+            } else {
+                XCTAssertEqual(files, [], "\(leftover)")
+                XCTAssertEqual(kept?.id, record.id, "\(leftover)")
+                XCTAssertEqual(kept?.text, "draft", "\(leftover)")
+            }
+        }
     }
 
     /// The app stopped after a move removed a second registration and before reconcile placed its unsaved text.
@@ -1358,7 +1391,7 @@ final class LocationTests: XCTestCase {
             var catalog = try CatalogPersistence.load(at: catalogURL)
             var operation = try XCTUnwrap(catalog.operations[id])
             operation.destination = NoteAccessDescriptor(url: target, bookmark: Data(target.path.utf8), scope: .file)
-            operation.crossVolume = true
+            operation.transfer = .copy
             if stage == .moveAfterFilesystem {
                 try FileManager.default.moveItem(at: target, to: custom)
                 try StorageFiles.copyExclusive(custom, to: target)

@@ -239,6 +239,15 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertNil(copied.destinationResource, "An abandoned move is not proof of a finished one")
         var removed = state(stage: .sourceRemoved, resource: "resource")
         XCTAssertThrowsError(try removed.abandonCopy())
+
+        for unfinished in LocationOperationStage.allCases where unfinished != .complete {
+            XCTAssertNil(state(stage: unfinished, resource: "resource").completion, "\(unfinished)")
+        }
+        XCTAssertEqual(operation.completion, .moved(destinationResource: "resource"))
+        XCTAssertEqual(state(stage: .complete, resource: "").completion, .moved(destinationResource: ""))
+        XCTAssertEqual(state(stage: .complete).completion, .abandoned)
+        XCTAssertEqual(abandoned.completion, .abandoned)
+        XCTAssertEqual(copied.completion, .abandoned)
     }
 
     func testCatalogRetentionRulesForOperationsAndBatches() {

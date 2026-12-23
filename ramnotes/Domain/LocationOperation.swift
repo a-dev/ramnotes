@@ -18,6 +18,8 @@ public enum LocationOperationStage: String, Codable, CaseIterable, Sendable {
 /// preserve interrupted legacy records without granting permission to execute them.
 public struct LocationOperationState: Equatable, Sendable {
     public enum Failure: Error, Equatable { case missingEvidence, invalidTransition }
+    /// How a complete operation ended.
+    public enum Completion: Equatable, Sendable { case moved(destinationResource: String), abandoned }
 
     public let noteID: NoteID
     public let sourceID: NoteID
@@ -39,6 +41,13 @@ public struct LocationOperationState: Equatable, Sendable {
         self.destinationName = destinationName
         self.stage = stage
         self.destinationResource = destinationResource
+    }
+
+    /// `nil` until the operation is complete. Any recorded destination counts as moved, also an empty
+    /// one from an old record.
+    public var completion: Completion? {
+        guard stage == .complete else { return nil }
+        return destinationResource.map { .moved(destinationResource: $0) } ?? .abandoned
     }
 
     public func validateForExecution() throws {

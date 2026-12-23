@@ -1177,7 +1177,7 @@ extension SavingTests {
             originalURL: URL(fileURLWithPath: "/tmp/Note.txt"), folderIdentity: "volume:folder",
             baseRevision: FileRevision(fingerprint: "abc", modifiedAt: Date(timeIntervalSince1970: 100)),
             editRevision: EditRevision(rawValue: 7), text: text, createdAt: Date(timeIntervalSince1970: 200),
-            reason: .saveFailure, promotedNoteID: nil)
+            reason: .saveFailure)
     }
 
     func testRawTextJournalRoundTripsAndStoresBodyUnescaped() throws {
@@ -1200,7 +1200,7 @@ extension SavingTests {
 
         let newer = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
             originalURL: record.originalURL, baseRevision: record.baseRevision, editRevision: EditRevision(rawValue: 8),
-            text: "migrated", createdAt: record.createdAt, reason: record.reason, promotedNoteID: nil)
+            text: "migrated", createdAt: record.createdAt, reason: record.reason)
         try store.persist(newer)
         XCTAssertTrue(try Data(contentsOf: store.url(record.noteID)).starts(with: RecoveryStore.magic))
         XCTAssertEqual(store.load().records, [newer])
@@ -1234,7 +1234,7 @@ extension SavingTests {
         // The checksum is valid, so only the revision makes this journal unreadable.
         let implausible = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
             originalURL: record.originalURL, baseRevision: record.baseRevision, editRevision: EditRevision(rawValue: .max),
-            text: record.text, createdAt: record.createdAt, reason: record.reason, promotedNoteID: nil)
+            text: record.text, createdAt: record.createdAt, reason: record.reason)
         let data = try RecoveryStore.encode(implausible)
         try data.write(to: store.url(record.noteID))
 

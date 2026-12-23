@@ -233,7 +233,7 @@ extension NoteStore {
             // The app can stop after a note's move is saved but before the batch is.
             // Find the saved operation. Never assume success because the text matches.
             let operation = identities.catalog.operations.values.first {
-                ($0.stage != .complete || $0.destinationResource != nil) &&
+                $0.completion != .abandoned &&
                 $0.noteID == entry.source.id && $0.source.path == entry.source.path &&
                 $0.source.revision == entry.source.revision && $0.destinationName == entry.destination.lastPathComponent &&
                 $0.destinationParentResource == batch.destinationResource

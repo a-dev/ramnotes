@@ -585,11 +585,12 @@ extension StorageTests {
         XCTAssertEqual(record.editRevision, EditRevision(rawValue: 9))
         XCTAssertEqual(record.text, "Legacy pending text\nwith Unicode: café 🌿")
         XCTAssertEqual(record.originalResourceIdentity, "volume:file-7")
-        XCTAssertEqual(record.promotionURL?.lastPathComponent, "legacy-recovered.txt")
-        XCTAssertEqual(record.promotionAccess?.bookmark, Data([1, 2, 3]))
-        XCTAssertEqual(record.promotionParentResource, "volume:destination-folder")
-        XCTAssertNil(record.promotionResource)
-        XCTAssertNil(record.promotedNoteID)
+        let promotion = try XCTUnwrap(record.promotion)
+        XCTAssertEqual(promotion.url.lastPathComponent, "legacy-recovered.txt")
+        XCTAssertEqual(promotion.access?.bookmark, Data([1, 2, 3]))
+        XCTAssertEqual(promotion.parentResource, "volume:destination-folder")
+        XCTAssertNil(promotion.createdResource)
+        XCTAssertNil(promotion.noteID)
         XCTAssertEqual(RecoveryPolicy.replay(record, folderAvailable: false,
             activeFolderIdentity: nil, trackedParent: nil, tracked: false), .retain)
         XCTAssertEqual(try Data(contentsOf: store.url(id)), bytes)
@@ -909,8 +910,7 @@ extension StorageTests {
             baseRevision: nil, text: "retained")
         var prior = RecoveryPolicy.journal(for: edit, url: URL(fileURLWithPath: "/a/note.txt"), prior: nil,
             folderIdentity: "parent-a", resourceIdentity: "resource-a", now: .distantPast)
-        prior.promotionURL = URL(fileURLWithPath: "/recovery/reserved.txt")
-        prior.promotedNoteID = NoteID()
+        prior.promotion = .init(url: URL(fileURLWithPath: "/recovery/reserved.txt"), noteID: NoteID())
         let rebound = RecoveryPolicy.journal(for: edit, url: URL(fileURLWithPath: "/b/note.txt"), prior: prior,
             folderIdentity: "parent-b", resourceIdentity: "resource-b", now: .distantFuture, verifiedRelocation: true)
         XCTAssertEqual(rebound.originalURL.path, "/b/note.txt")
@@ -921,8 +921,8 @@ extension StorageTests {
         XCTAssertEqual(rebound.text, prior.text)
         XCTAssertEqual(rebound.baseRevision, prior.baseRevision)
         XCTAssertEqual(rebound.editRevision, prior.editRevision)
-        XCTAssertEqual(rebound.promotionURL, prior.promotionURL)
-        XCTAssertEqual(rebound.promotedNoteID, prior.promotedNoteID)
+        XCTAssertNotNil(rebound.promotion)
+        XCTAssertEqual(rebound.promotion, prior.promotion)
     }
 
     func testRecoveryPolicyUsesNewIdentityAfterPromotionAndCompletesOnlyMatchingEdit() throws {
@@ -932,7 +932,7 @@ extension StorageTests {
             baseRevision: nil, text: "first draft")
         var prior = RecoveryPolicy.journal(for: firstEdit, url: URL(fileURLWithPath: "/notes/original.txt"),
             prior: nil, folderIdentity: "folder-a", resourceIdentity: "source", now: .distantPast)
-        prior.promotionURL = URL(fileURLWithPath: "/support/Recovery/rn-first.txt")
+        prior.promotion = .init(url: URL(fileURLWithPath: "/support/Recovery/rn-first.txt"))
         let sameRevision = RecoveryPolicy.journal(for: firstEdit, url: prior.originalURL, prior: prior,
             folderIdentity: "folder-a", resourceIdentity: "source", now: .distantFuture)
         XCTAssertEqual(sameRevision.id, prior.id)
@@ -943,9 +943,9 @@ extension StorageTests {
             folderIdentity: "folder-a", resourceIdentity: "source", now: .distantFuture)
         XCTAssertNotEqual(next.id, prior.id)
 
-        prior.promotedNoteID = NoteID()
-        let matchingLink = RecoveryNotice(originalURL: prior.originalURL, recoveryURL: try XCTUnwrap(prior.promotionURL),
-            originalMissing: false, recoveryNoteID: try XCTUnwrap(prior.promotedNoteID))
+        prior.promotion?.noteID = NoteID()
+        let matchingLink = RecoveryNotice(originalURL: prior.originalURL, recoveryURL: try XCTUnwrap(prior.promotion?.url),
+            originalMissing: false, recoveryNoteID: try XCTUnwrap(prior.promotion?.noteID))
         XCTAssertEqual(RecoveryPolicy.completedPromotion(prior, for: firstEdit, links: [prior.id: matchingLink]), matchingLink)
         XCTAssertNil(RecoveryPolicy.completedPromotion(prior, for: nextEdit, links: [prior.id: matchingLink]))
     }

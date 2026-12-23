@@ -27,6 +27,10 @@ private extension LocationOperation {
     }
 }
 
+extension LocationOperation {
+    var completion: LocationOperationState.Completion? { domainState.completion }
+}
+
 extension NoteStore {
     /// Captures direct children of the active default folder for one confirmation.
     /// Discovery also registers files added outside the app before Settings opened.
@@ -175,13 +179,14 @@ extension NoteStore {
             // File-only moves copy first so the source survives until a destination
             // bookmark is durable, including a crash immediately after creation.
             // A copy cannot change the letter case of a name, so that is always a rename.
-            let crossVolume = try !sameResource && (destinationAccess.scope == .file || StorageFiles.volume(origin) != StorageFiles.volume(parentURL))
+            let mustCopy = try !sameResource && (destinationAccess.scope == .file || StorageFiles.volume(origin) != StorageFiles.volume(parentURL))
             var evidence = source
             evidence.resource = source.resource ?? LocationFiles.missingFileID
             var operation = LocationOperation(id: UUID(), noteID: id, source: evidence,
                 destination: destinationAccess, expectedEditRevision: flushed, stage: .prepared,
                 expectedFileRevision: note.fileRevision, destinationParentResource: parentResource,
-                crossVolume: crossVolume, destinationName: target.lastPathComponent)
+                destinationName: target.lastPathComponent)
+            operation.transfer = mustCopy ? .copy : .rename
             try persistLocationOperation(operation)
             intent = operation
             try fault(.movePrepared)
@@ -293,16 +298,16 @@ extension NoteStore {
         try operation.validateForExecution()
         let (stage, opID, noteID) = (String(describing: operation.stage), operation.id.uuidString, operation.noteID.rawValue)
         Log.move.notice("move stage=\(stage, privacy: .public) op=\(opID, privacy: .public) note=\(noteID, privacy: .public)")
-        let parentURL = operation.destination.scope == .file ? parent.url.deletingLastPathComponent() : parent.url
+        let parentURL = operation.destinationFolder(grantedAt: parent.url)
         guard let name = operation.destinationName,
               try StorageFiles.resourceID(parentURL) == operation.destinationParentResource else { throw NoteOperationError.unavailable }
         guard operation.stage != .prepared || NoteFilename.canCreate(name) else { throw NoteOperationError.invalidFilename }
         let source = URL(fileURLWithPath: operation.source.path)
         let target = parentURL.appendingPathComponent(name)
         // FAT and ExFAT have no exclusive rename. Copy exclusively instead, also for an operation saved as a rename.
-        if operation.stage == .prepared, !operation.crossVolume, !StorageFiles.isMissing(source),
+        if operation.stage == .prepared, operation.transfer == .rename, !StorageFiles.isMissing(source),
            !LocationFiles.isCaseRename(source, target), try !StorageFiles.volumeSupportsExclusiveRename(parentURL) {
-            operation.crossVolume = true
+            operation.transfer = .copy
         }
         if operation.stage == .prepared || operation.stage == .destinationVerified {
             try LocationFiles.coordinate(source: source, target: target,
@@ -446,9 +451,9 @@ extension NoteStore {
 
     func resumeLocationOperation(_ operationID: UUID, retrying: Bool) throws -> NoteMoveResult {
         guard var operation = identities.catalog.operations[operationID] else { throw NoteOperationError.unavailable }
-        if operation.stage == .complete {
-            // A reconcile can finish the move while the user chooses Retry. An abandoned move has no destination.
-            guard operation.destinationResource != nil, let current = identities.identity(operation.noteID) else { throw NoteOperationError.unavailable }
+        if let completion = operation.completion {
+            // A reconcile can finish the move while the user chooses Retry.
+            guard case .moved = completion, let current = identities.identity(operation.noteID) else { throw NoteOperationError.unavailable }
             return NoteMoveResult(location: current.applicationLocation, outcome: .moved)
         }
         do {
@@ -458,9 +463,7 @@ extension NoteStore {
             Log.move.error("retry failed op=\(operationID.uuidString, privacy: .public) note=\(operation.noteID.rawValue, privacy: .public) error=\(error.localizedDescription, privacy: .private)")
             let failure = NoteFailureMapping.operationError(error)
             let location = (identities.identity(operation.noteID) ?? operation.source).applicationLocation
-            let destination = operation.destination.url
-            let folder = operation.destination.scope == .file ? destination.deletingLastPathComponent() : destination
-            if retrying, failure == .conflict || failure == .destinationOccupied || failure == .invalidFilename || StorageFiles.isFolderMissing(folder),
+            if retrying, failure == .conflict || failure == .destinationOccupied || failure == .invalidFilename || StorageFiles.isFolderMissing(operation.destinationFolder),
                releaseSource(operationID) {
                 return NoteMoveResult(location: location, outcome: .failed(failure))
             }
@@ -496,7 +499,7 @@ extension NoteStore {
     private func canSettle(_ operation: LocationOperation) -> Bool {
         guard (try? operation.validateForExecution()) != nil, let name = operation.destinationName else { return false }
         let folder: URL
-        if operation.destination.scope == .file { folder = operation.destination.url.deletingLastPathComponent() }
+        if operation.destination.scope == .file { folder = operation.destinationFolder }
         else if let restored = try? folderAccess.restore(operation.destination) { folder = restored.0.url }
         else { return false }
         let needsSource = operation.stage == .prepared || operation.stage == .destinationVerified
@@ -516,7 +519,7 @@ extension NoteStore {
         // only the file ID proves that the original did not move.
         let kept = (try? StorageFiles.supported(source)) == true
             && LocationFiles.isInRecordedFolder(operation.source, at: source)
-            && (operation.crossVolume || (try? LocationFiles.evidence(source)) == operation.source.resource ?? LocationFiles.missingFileID)
+            && (operation.transfer == .copy || (try? LocationFiles.evidence(source)) == operation.source.resource ?? LocationFiles.missingFileID)
         guard kept || LocationFiles.isSourceMissing(operation.source, at: source),
               (try? operation.transition { try $0.stage == .prepared ? $0.abandonPrepared() : $0.abandonCopy() }) != nil,
               (try? persistLocationOperation(operation)) != nil else { return false }

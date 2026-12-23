@@ -75,7 +75,7 @@ extension NoteStore {
     /// of another note removed. While the default folder is unavailable, records with a folder wait.
     func detachUnregisteredJournals() {
         let registered = registeredNoteIDs()
-        for record in recovery.load().records where !record.trackingRemoved && record.promotionURL == nil
+        for record in recovery.load().records where !record.trackingRemoved && record.promotion == nil
             && !registered.contains(record.noteID)
             && (record.folderIdentity == nil || defaultAccessFailure == nil && activeFolderIdentity != nil
                 && record.folderIdentity != activeFolderIdentity) {

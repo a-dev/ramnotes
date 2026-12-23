@@ -164,6 +164,7 @@ A promotion also publishes the finished edit revision with the source note, so a
 
 Recovery promotion records its destination and identity before creation.
 It verifies the file, records adoption, and commits the catalog link before journal cleanup.
+`RecoveryRecord.promotion` is the typed view of that progress over flat journal keys. Only `NoteRecords.swift` uses the keys. The created file's ID can stay absent after a finished promotion, because a volume can lack file IDs.
 Retries reuse completed work only for the same revision and text. Newer text receives a new promotion identity.
 Later edits on the same conflicting base can update the recovery note. Verify that write before clearing the source journal.
 The update acts like an external change of the recovery note: it takes no edit revision, and an open clean editor reloads. An editor that still holds the previous text conflicts and gets its own recovery note.
@@ -187,6 +188,8 @@ The barrier orders writes. Power loss can still discard the newest checkpoint fr
 
 `NoteStore+LocationMove.swift` records intent before file effects.
 `LocationOperationState` defines evidence requirements and stage transitions. Incomplete evidence cannot authorize execution.
+Its `completion` tells a finished move from an abandoned one, which has no recorded destination resource. It is absent before the `complete` stage.
+`LocationOperation.transfer` is `rename` or `copy`, saved under the `crossVolume` key. A copy can also stay on one volume.
 `LocationFiles.coordinate` retains one two-file coordination claim through verification and durable checkpoints.
 It checks resource identity, parent identity, revision, and link count before effects.
 A file grant can come without access to the source folder. The file ID must then prove the original, and an original without a file ID does not move.

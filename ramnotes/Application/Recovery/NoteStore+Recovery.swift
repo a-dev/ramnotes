@@ -65,10 +65,8 @@ extension NoteStore {
     func promote(_ edit: EditSnapshot, original: URL, missing: Bool) -> SaveResult {
         Log.recovery.notice("promote to recovery note=\(edit.id.rawValue, privacy: .public) missing=\(missing) path=\(original.path, privacy: .private)")
         do {
-            if var completed = session.journalRecords[edit.id],
+            if let completed = session.journalRecords[edit.id],
                let link = RecoveryPolicy.completedPromotion(completed, for: edit, links: identities.catalog.recoveryLinks) {
-                completed.promotedNoteID = link.recoveryNoteID
-                completed.promotionURL = link.recoveryURL
                 finishRecovered(edit, summary: RetainedEditSummary(completed))
                 setStatus(edit.id, .recoverable(edit.revision, link.recoveryURL))
                 publishPromotion(link, of: edit.id)
@@ -86,22 +84,23 @@ extension NoteStore {
             // Save a reserved name before writing the recovery file.
             // If that file already exists, verify it. Never overwrite it.
             var promotionLease: FolderLease?
-            if let access = record.promotionAccess {
-                let restored = try folderAccess.restore(access).0
+            if let reservedFolder = record.promotionFolder {
+                let restored = try folderAccess.restore(reservedFolder.access).0
                 promotionLease = restored
-                guard try StorageFiles.resourceID(restored.url) == record.promotionParentResource else { throw NoteOperationError.unavailable }
-                if let reserved = record.promotionURL {
-                    record.promotionURL = restored.url.appendingPathComponent(reserved.lastPathComponent)
+                guard try StorageFiles.resourceID(restored.url) == reservedFolder.resource else { throw NoteOperationError.unavailable }
+                if let reserved = record.promotion?.url {
+                    record.promotion?.url = restored.url.appendingPathComponent(reserved.lastPathComponent)
                 }
             }
             defer { withExtendedLifetime(promotionLease) {} }
-            if let reserved = record.promotionURL, record.promotionResource == nil,
-               !StorageFiles.exists(reserved),
-               (try? StorageFiles.resourceID(reserved.deletingLastPathComponent())) == record.promotionParentResource,
-               !Self.sameDirectory(reserved.deletingLastPathComponent(), folder) {
-                record.promotionURL = nil
+            var needsName = record.promotion == nil
+            if let reserved = record.promotion, reserved.createdResource == nil,
+               !StorageFiles.exists(reserved.url),
+               (try? StorageFiles.resourceID(reserved.url.deletingLastPathComponent())) == reserved.parentResource,
+               !Self.sameDirectory(reserved.url.deletingLastPathComponent(), folder) {
+                needsName = true
             }
-            if record.promotionURL == nil {
+            if needsName {
                 let sourceExtension = NoteFileExtension(urlPathExtension: record.originalURL.pathExtension) ?? .defaultForNewNotes
                 var candidate = folder.appendingPathComponent(filenameGenerator.next(fileExtension: sourceExtension))
                 for _ in 0..<10_000 {
@@ -109,28 +108,28 @@ extension NoteStore {
                     candidate = folder.appendingPathComponent(filenameGenerator.next(fileExtension: sourceExtension))
                 }
                 guard !StorageFiles.exists(candidate) else { throw NoteOperationError.destinationOccupied }
-                record.promotionURL = candidate
-                record.promotionAccess = try lease.map { try folderAccess.descriptor(for: $0) }
-                record.promotionParentResource = activeFolderIdentity
+                record.reservePromotion(at: candidate, access: try lease.map { try folderAccess.descriptor(for: $0) },
+                                        parentResource: activeFolderIdentity)
             }
             session.journalRecords[edit.id] = record
             try persistJournal(record)
             try fault(.promotion)
-            guard let promoted = record.promotionURL else { throw NoteOperationError.unavailable }
-            record.promotionResource = try RecoveryFiles.createOrVerify(record)
+            guard let promoted = record.promotion?.url else { throw NoteOperationError.unavailable }
+            let created = try RecoveryFiles.createOrVerify(record)
+            record.promotion?.createdResource = created
             session.journalRecords[edit.id] = record
             try persistJournal(record)
             try fault(.promotionCreated)
             // Register the one known file. Don't rescan the folder for each conflicted note.
             let note = try adopt(promoted)
-            record.promotedNoteID = note.id
+            record.promotion?.noteID = note.id
             // Save completion before cleanup. Every retry uses the same promotion ID.
             try persistJournal(record)
             let notice = RecoveryNotice(originalURL: original, recoveryURL: promoted, originalMissing: missing,
                                         recoveryNoteID: note.id, sourceNoteID: edit.id)
             try checkpointMemoryCatalog { catalog in
                 catalog.recoveryLinks[record.id] = notice
-                if catalog.notes[note.id]?.fileAccess == nil { catalog.notes[note.id]?.access = record.promotionAccess }
+                if catalog.notes[note.id]?.fileAccess == nil { catalog.notes[note.id]?.access = record.promotion?.access }
             }
             accessLeases[note.id] = [promotionLease ?? retainedDefault].compactMap { $0 }
             startObserving()
@@ -180,7 +179,7 @@ extension NoteStore {
                   recoveryEditRevision: records[recoveryID]?.editRevision,
                   recoveryBusy: retainedBuffer(recoveryID) != nil || session.writing.contains(recoveryID)),
               let target = records[recoveryID], target.availability == .available,
-              let promoted = window.record.promotionURL,
+              let promoted = window.record.promotion?.url,
               target.fileURL.standardizedFileURL == promoted.standardizedFileURL,
               !unfinishedLocationOperations().contains(where: { $0.noteID == recoveryID }) else {
             session.conflictRecoveries[edit.id] = nil

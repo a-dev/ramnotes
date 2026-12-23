@@ -82,11 +82,9 @@ enum LocationFiles {
     /// Until the source is removed, a copy is hidden only next to its intact source. The only remaining
     /// copy of a text always stays in the list.
     static func isDestination(_ candidate: FileCandidate, of operation: LocationOperation) -> Bool {
-        let destination = operation.destination.url
-        let folder = operation.destination.scope == .file ? destination.deletingLastPathComponent() : destination
         guard candidate.url.path != operation.source.path, candidate.url.lastPathComponent == operation.destinationName,
               candidate.parentResource == operation.destinationParentResource
-                || candidate.url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { return false }
+                || candidate.url.deletingLastPathComponent().standardizedFileURL == operation.destinationFolder.standardizedFileURL else { return false }
         if candidate.resource != nil, candidate.resource == operation.source.resource { return true }
         let isCopy = operation.destinationResource.map { $0 == candidate.resource ?? missingFileID }
             ?? isUncheckpointedCopy(operation, at: candidate.url)
@@ -117,7 +115,7 @@ enum LocationFiles {
         let syncParentDirectory = operation.destination.scope != .file
         // A same-volume rename can land before its checkpoint. The resource ID,
         // not matching text, proves the destination holds the original.
-        let arrived = !operation.crossVolume && operation.source.resource != nil &&
+        let arrived = operation.transfer == .rename && operation.source.resource != nil &&
             (StorageFiles.isMissing(from) || (try? StorageFiles.fileResourceID(from)) != operation.source.resource) &&
             (try? StorageFiles.fileResourceID(to)) == operation.source.resource
         if !arrived, adoptingCopy, isSourceMissing(operation.source, at: from) {
@@ -129,7 +127,7 @@ enum LocationFiles {
         if !arrived {
             try verifySource(operation.source, revision: revision, at: from)
             try fault(.moveFilesystem)
-            if !operation.crossVolume {
+            if operation.transfer == .rename {
                 if isCaseRename(from, to) {
                     try StorageFiles.renameCase(from, to: to, syncParentDirectory: syncParentDirectory)
                 } else {
@@ -146,7 +144,7 @@ enum LocationFiles {
         try fault(.moveAfterFilesystem)
         let resource = try evidence(to)
         // Dates are not evidence for a copy: many file systems store them with less precision.
-        let verified = try StorageFiles.supported(to) && (operation.crossVolume
+        let verified = try StorageFiles.supported(to) && (operation.transfer == .copy
             ? !isSameFile(from, to) && StorageFiles.locationRevision(to).fingerprint == revision.fingerprint
             : resource == operation.source.resource ?? missingFileID)
         guard verified else {
@@ -160,7 +158,7 @@ enum LocationFiles {
                              fault: StorageFault) throws {
         guard let revision = operation.expectedFileRevision else { throw NoteOperationError.conflict }
         let missing = isSourceMissing(operation.source, at: from)
-        guard operation.crossVolume, !missing else {
+        guard operation.transfer == .copy, !missing else {
             // Nothing is left to remove. A new file may now be at the old path of a rename. The original
             // is verified at the destination, so never touch the new file.
             guard missing || operation.destinationResource == operation.source.resource ?? missingFileID else {
