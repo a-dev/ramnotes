@@ -455,7 +455,7 @@ actor NoteStore {
     }
 
     func snapshot(id: NoteID, url: URL, collectionToken: CollectionToken) -> NoteSnapshot {
-        var result = FolderScanner.snapshot(id: id, url: url, collectionToken: collectionToken, editRevision: session.completions[id]?.revision ?? EditRevision(rawValue: 0),
+        var result = FolderScanner.snapshot(id: id, url: url, collectionToken: collectionToken, editRevision: session.completedRevision(of: id),
                                cache: &bodyCache, readBody: readBody)
         result.accessFailure = accessFailures[id] ?? result.accessFailure
         result.locationRevision = identities.identity(id)?.revision ?? LocationRevision()

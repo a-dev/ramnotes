@@ -102,7 +102,7 @@ extension NoteStore {
                 guard !StorageFiles.exists(destination) else { throw NoteOperationError.destinationOccupied }
                 let moved = moveNote(candidate.id, to: destination, collectionToken: prepared.collectionToken,
                     locationRevision: saved.revision,
-                    editRevision: session.completions[candidate.id]?.revision ?? EditRevision(rawValue: 0))
+                    editRevision: session.completedRevision(of: candidate.id))
                 switch moved.outcome {
                 case .moved: entries.append(.init(name: candidate.name, outcome: .converted))
                 // The move found nothing to do: the file already has the target name, or
@@ -137,7 +137,7 @@ extension NoteStore {
             try requireNoLocationOperation(id)
             try Task.checkCancellation()
             try flush(id)
-            let flushed = session.completions[id]?.revision ?? EditRevision(rawValue: 0)
+            let flushed = session.completedRevision(of: id)
             guard editRevision == nil || editRevision == flushed,
                   let note = records[id], note.availability == .available,
                   let source = identities.identity(id), source.revision == locationRevision else { throw NoteOperationError.conflict }
@@ -365,8 +365,7 @@ extension NoteStore {
             if session.journalRecords[location.id]?.id == prior.id { session.journalRecords[location.id] = rebound }
         }
         if let edit = pending[location.id] {
-            pending[location.id] = EditSnapshot(id: edit.id, collectionToken: collectionToken, revision: edit.revision,
-                baseRevision: edit.baseRevision, text: edit.text, locationRevision: location.revision)
+            pending[location.id] = edit.rebound(to: location.revision)
         }
         if !leases.isEmpty { accessLeases[location.id] = leases }
         if folder != nil {

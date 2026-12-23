@@ -15,6 +15,8 @@ struct CollectionSession {
         let result: SaveResult
     }
     private(set) var completions: [NoteID: Completion] = [:]
+    /// The latest finished edit, or `.zero` before the first one.
+    func completedRevision(of id: NoteID) -> EditRevision { completions[id]?.revision ?? .zero }
 
     mutating func complete(_ edit: EditSnapshot, result: SaveResult) {
         completions[edit.id] = Completion(revision: edit.revision, text: edit.text, result: result)

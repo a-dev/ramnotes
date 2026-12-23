@@ -9,9 +9,9 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
     private(set) var originalURL: URL
     var folderIdentity: String? = nil
     var originalResourceIdentity: String? = nil
-    let baseRevision: FileRevision?
-    let editRevision: EditRevision
-    let text: String
+    private(set) var baseRevision: FileRevision?
+    private(set) var editRevision: EditRevision
+    private(set) var text: String
     let createdAt: Date
     let reason: Reason
     var trackingRemoved = false
@@ -27,6 +27,15 @@ struct RecoveryRecord: Codable, Equatable, Sendable {
         copy.originalURL = url
         copy.folderIdentity = folderIdentity
         copy.originalResourceIdentity = resourceIdentity
+        return copy
+    }
+
+    /// The same record and promotion with the text of a later edit.
+    func continuing(with edit: EditSnapshot) -> RecoveryRecord {
+        var copy = self
+        copy.baseRevision = edit.baseRevision
+        copy.editRevision = edit.revision
+        copy.text = edit.text
         return copy
     }
 }

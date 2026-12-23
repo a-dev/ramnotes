@@ -256,6 +256,17 @@ final class NoteRulesTests: XCTestCase {
         XCTAssertTrue(CatalogRetention.canDropBatch(settled: true, allEntriesMoved: true))
     }
 
+    func testRevisionsAreOrderedFromZero() {
+        XCTAssertEqual(EditRevision.zero.rawValue, 0)
+        XCTAssertLessThan(EditRevision.zero, EditRevision(rawValue: 1))
+        XCTAssertEqual(NoteSaveState().currentRevision, .zero)
+
+        let initial = LocationRevision()
+        XCTAssertLessThan(initial, initial.advanced())
+        XCTAssertGreaterThan(LocationRevision(rawValue: 10), LocationRevision(rawValue: 9))
+        XCTAssertFalse(initial < initial)
+    }
+
     func testSaveStateNeverStartsBehindItsSavedRevision() {
         var state = NoteSaveState(savedRevision: EditRevision(rawValue: 3), currentRevision: EditRevision(rawValue: 1))
         XCTAssertEqual(state.currentRevision, EditRevision(rawValue: 3))

@@ -14,7 +14,7 @@ extension NoteStore {
             try validate(edit.collectionToken)
             try validateLocation(edit)
             guard let note = knownNote(edit.id) else { throw NoteOperationError.unavailable }
-            let completed = session.completions[edit.id]?.revision ?? EditRevision(rawValue: 0)
+            let completed = session.completedRevision(of: edit.id)
             // Editors number their text above ours. Below or at our revision, other text is not in the store.
             // Never report it as saved, and never let it replace a pending draft.
             guard edit.revision > max(completed, pending[edit.id]?.revision ?? completed) || holds(edit) else {
@@ -39,7 +39,7 @@ extension NoteStore {
     func holds(_ edit: EditSnapshot) -> Bool {
         if let pending = pending[edit.id], pending.revision == edit.revision { return pending.text.hasSameBytes(as: edit.text) }
         let completed = session.completions[edit.id]
-        guard edit.revision == completed?.revision ?? EditRevision(rawValue: 0) else { return false }
+        guard edit.revision == session.completedRevision(of: edit.id) else { return false }
         return [completed?.text, knownNote(edit.id)?.text].contains { $0?.hasSameBytes(as: edit.text) == true }
     }
 
@@ -124,8 +124,8 @@ extension NoteStore {
         do { try validateLocation(edit) } catch { return .failed(NoteFailureMapping.operationError(error)) }
         if unfinishedLocationOperations().contains(where: { $0.noteID == edit.id }) {
             var journaled = false
-            if edit.revision > (session.completions[edit.id]?.revision ?? EditRevision(rawValue: 0)),
-               edit.revision >= (pending[edit.id]?.revision ?? EditRevision(rawValue: 0)), let note = knownNote(edit.id) {
+            if edit.revision > session.completedRevision(of: edit.id),
+               edit.revision >= (pending[edit.id]?.revision ?? .zero), let note = knownNote(edit.id) {
                 pending[edit.id] = edit
                 let record = journal(for: edit, url: note.fileURL)
                 session.journalRecords[edit.id] = record
@@ -189,9 +189,10 @@ extension NoteStore {
                         externalEvent(collectionToken: collectionToken)
                         throw NoteOperationError.unavailable
                     }
-                    note = NoteSnapshot(id: note.id, collectionToken: collectionToken, fileURL: URL(fileURLWithPath: target.path),
-                        fileRevision: note.fileRevision, text: note.text, availability: note.availability,
-                        editRevision: note.editRevision, locationRevision: target.revision, createdAt: note.createdAt)
+                    note.fileURL = URL(fileURLWithPath: target.path)
+                    note.locationRevision = target.revision
+                    note.accessFailure = nil
+                    note.fileObservation = nil
                     var updated = identities
                     _ = updated.remember(target)
                     try writeIdentities(updated)
@@ -204,14 +205,15 @@ extension NoteStore {
                 guard let current = identities.identity(edit.id), current.availability == .available else {
                     throw accessFailures[edit.id].map(NoteOperationError.accessFailure) ?? .unavailable
                 }
-                note = NoteSnapshot(id: edit.id, collectionToken: collectionToken, fileURL: URL(fileURLWithPath: current.path),
-                    fileRevision: note.fileRevision, text: note.text, availability: .available,
-                    editRevision: note.editRevision, locationRevision: current.revision, createdAt: note.createdAt)
+                note.fileURL = URL(fileURLWithPath: current.path)
+                note.locationRevision = current.revision
+                note.availability = .available
+                note.accessFailure = nil
+                note.fileObservation = nil
                 if note.fileURL.path != expected?.path { publishLocation(note) }
             }
             // The record has the new location, so reconcile sees no move and cannot rebind this edit later.
-            let currentEdit = EditSnapshot(id: edit.id, collectionToken: edit.collectionToken, revision: edit.revision,
-                baseRevision: edit.baseRevision, text: edit.text, locationRevision: note.locationRevision)
+            let currentEdit = edit.rebound(to: note.locationRevision)
             if currentEdit.locationRevision != edit.locationRevision {
                 pending[edit.id] = currentEdit
                 let relocatedJournal = journal(for: currentEdit, url: note.fileURL, verifiedRelocation: true)
@@ -262,10 +264,10 @@ extension NoteStore {
             let failure = NoteFailureMapping.operationError(error)
             if case let .accessFailure(reason) = failure {
                 accessFailures[edit.id] = reason
-                if let prior = records[edit.id] {
-                    let failed = NoteSnapshot(id: prior.id, collectionToken: prior.collectionToken, fileURL: prior.fileURL,
-                        fileRevision: prior.fileRevision, text: prior.text, availability: .unavailable(reason: String(localized: reason.message)),
-                        accessFailure: reason, editRevision: prior.editRevision, locationRevision: prior.locationRevision, createdAt: prior.createdAt)
+                if var failed = records[edit.id] {
+                    failed.availability = .unavailable(reason: String(localized: reason.message))
+                    failed.accessFailure = reason
+                    failed.fileObservation = nil
                     records[edit.id] = failed
                     emit(.changed(failed))
                 }
@@ -287,9 +289,13 @@ extension NoteStore {
     /// Installs the bytes that `replace` wrote and verified for `note`.
     func adoptWrite(_ written: (text: String, revision: FileRevision, stamp: StorageFiles.Stamp?), of note: NoteSnapshot,
                     editRevision: EditRevision) -> NoteSnapshot {
-        var snapshot = NoteSnapshot(id: note.id, collectionToken: collectionToken, fileURL: note.fileURL,
-            fileRevision: written.revision, text: written.text, availability: .available, editRevision: editRevision,
-            locationRevision: note.locationRevision, createdAt: written.stamp?.created ?? StorageFiles.creationDate(note.fileURL))
+        var snapshot = note
+        snapshot.fileRevision = written.revision
+        snapshot.text = written.text
+        snapshot.availability = .available
+        snapshot.editRevision = editRevision
+        snapshot.createdAt = written.stamp?.created ?? StorageFiles.creationDate(note.fileURL)
+        snapshot.accessFailure = nil
         snapshot.fileObservation = .ownWrite
         records[note.id] = snapshot
         if let folder, Self.sameDirectory(note.fileURL.deletingLastPathComponent(), folder) {

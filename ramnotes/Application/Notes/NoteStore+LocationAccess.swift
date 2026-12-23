@@ -41,11 +41,10 @@ extension NoteStore {
         session.saveTasks[id]?.cancel()
         let edit = pending[id] ?? preservedBuffers[id]
         if let edit {
-            pending[id] = EditSnapshot(id: id, collectionToken: token, revision: edit.revision,
-                baseRevision: edit.baseRevision, text: edit.text, locationRevision: location.revision)
+            pending[id] = edit.rebound(to: location.revision)
         }
         let note = NoteSnapshot(id: id, collectionToken: token, fileURL: target, fileRevision: body.revision,
-            text: body.text, availability: .available, editRevision: session.completions[id]?.revision ?? EditRevision(rawValue: 0),
+            text: body.text, availability: .available, editRevision: session.completedRevision(of: id),
             locationRevision: location.revision, createdAt: StorageFiles.creationDate(target))
         records[id] = note
         session.knownLocations[id] = target
@@ -116,7 +115,7 @@ extension NoteStore {
         accessFailures[id] = nil
         accessLeases[id] = [file]
         let note = NoteSnapshot(id: id, collectionToken: token, fileURL: url, fileRevision: body.revision, text: body.text,
-            availability: .available, editRevision: session.completions[id]?.revision ?? EditRevision(rawValue: 0), locationRevision: location.revision,
+            availability: .available, editRevision: session.completedRevision(of: id), locationRevision: location.revision,
             createdAt: StorageFiles.creationDate(url))
         records[id] = note
         session.knownLocations[id] = url

@@ -201,16 +201,7 @@ extension NoteStore {
             session.conflictRecoveries[edit.id] = nil
             return nil
         }
-        var record = window.record
-        record = RecoveryRecord(id: record.id, noteID: record.noteID, collectionToken: record.collectionToken,
-            originalURL: record.originalURL, folderIdentity: record.folderIdentity,
-            originalResourceIdentity: record.originalResourceIdentity, baseRevision: edit.baseRevision,
-            editRevision: edit.revision, text: edit.text, createdAt: record.createdAt, reason: record.reason,
-            promotedNoteID: record.promotedNoteID)
-        record.promotionURL = window.record.promotionURL
-        record.promotionAccess = window.record.promotionAccess
-        record.promotionParentResource = window.record.promotionParentResource
-        record.promotionResource = window.record.promotionResource
+        let record = window.record.continuing(with: edit)
         window.sourceRevision = edit.revision
         session.conflictRecoveries[edit.id] = window
         finishRecovered(edit, summary: RetainedEditSummary(record))

@@ -23,13 +23,13 @@ enum FileObservation: Equatable, Sendable {
 struct NoteSnapshot: Equatable, Sendable {
     let id: NoteID
     let collectionToken: CollectionToken
-    let fileURL: URL
-    let fileRevision: FileRevision?
-    let text: String
-    let availability: NoteAvailability
+    var fileURL: URL
+    var fileRevision: FileRevision?
+    var text: String
+    var availability: NoteAvailability
     var fileObservation: FileObservation? = nil
     var accessFailure: NoteAccessFailure? = nil
-    var editRevision = EditRevision(rawValue: 0)
+    var editRevision = EditRevision.zero
     var locationRevision = LocationRevision()
     /// The current backing file's creation date. Nil when it couldn't be read.
     var createdAt: Date? = nil
@@ -52,6 +52,13 @@ struct EditSnapshot: Sendable {
     /// This text continues `note`: same binding, and later than what the store saved or moved to recovery.
     func continues(_ note: NoteSnapshot) -> Bool {
         locationRevision == note.locationRevision && revision > note.editRevision
+    }
+
+    /// The same edit for a later verified location of its note.
+    func rebound(to location: LocationRevision) -> EditSnapshot {
+        var copy = self
+        copy.locationRevision = location
+        return copy
     }
 }
 

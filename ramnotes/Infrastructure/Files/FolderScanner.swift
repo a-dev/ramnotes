@@ -160,7 +160,7 @@ struct FolderScanner: Sendable {
                 // Enumeration is evidence for bookmark reuse, not permission to bind
                 // replacement bytes to the enumerated file's identity.
                 note = Self.snapshot(id: identity.id, url: URL(fileURLWithPath: identity.path), collectionToken: collectionToken,
-                    editRevision: EditRevision(rawValue: 0), cache: &cache, readBody: readBody, coordinator: coordinator)
+                    editRevision: .zero, cache: &cache, readBody: readBody, coordinator: coordinator)
                 note.locationRevision = identity.revision
                 // The file can change during the read, so take its identity again.
                 if note.availability == .available {

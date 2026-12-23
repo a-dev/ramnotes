@@ -40,15 +40,18 @@ public struct EditRevision: Hashable, Comparable, Codable, Sendable {
     public init(rawValue: UInt64) { self.rawValue = rawValue }
     public init(from decoder: Decoder) throws { rawValue = try RevisionLimit.decodeRawValue(from: decoder) }
 
+    public static let zero = Self(rawValue: 0)
+
     public let rawValue: UInt64
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-public struct LocationRevision: Hashable, Codable, Sendable {
+public struct LocationRevision: Hashable, Comparable, Codable, Sendable {
     public init(rawValue: UInt64 = 0) { self.rawValue = rawValue }
     public init(from decoder: Decoder) throws { rawValue = try RevisionLimit.decodeRawValue(from: decoder) }
 
     public private(set) var rawValue: UInt64 = 0
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 
     public func matches(_ requested: Self) -> Bool { self == requested }
     public func advanced() -> Self { Self(rawValue: rawValue + 1) }

@@ -24,7 +24,7 @@ final class ReconcileDiffTests: XCTestCase {
         var edits = EditState()
         for e in pending { edits.pending[e.id] = e }
         return ReconcileDiff(previous: Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) }), scanned: scanned,
-                             edits: edits, session: session, missingFiles: missing, token: token)
+                             edits: edits, session: session, missingFiles: missing)
     }
 
     func testNewNoteIsDiscoveredAndUnchangedNoteHasNoEffect() {
@@ -73,6 +73,29 @@ final class ReconcileDiffTests: XCTestCase {
         else { return XCTFail() }
         XCTAssertEqual(moved.fileURL, movedURL)
         XCTAssertEqual(moved.fileRevision, rev("1"))
+    }
+
+    func testWritingNoteThatMovesAndBecomesUnavailableKeepsAccessFailure() {
+        let failure = NoteAccessFailure(reason: .folderAuthorization, domain: NSCocoaErrorDomain, code: 257, message: "denied")
+        var session = CollectionSession()
+        session.writing = [id]
+        var disk = note(movedURL, "2", .unavailable(reason: "denied"))
+        disk.accessFailure = failure
+        disk.locationRevision = LocationRevision(rawValue: 1)
+        disk.createdAt = Date(timeIntervalSince1970: 9)
+        var old = note()
+        old.fileObservation = .disk
+        old.editRevision = EditRevision(rawValue: 3)
+        guard case .publish(let moved)? = diff(previous: [old], scanned: [disk], session: session).effects.first else { return XCTFail() }
+        XCTAssertEqual(moved.accessFailure, failure)
+        XCTAssertEqual(moved.availability, disk.availability)
+        XCTAssertEqual(moved.fileURL, movedURL)
+        XCTAssertEqual(moved.locationRevision, disk.locationRevision)
+        XCTAssertEqual(moved.createdAt, disk.createdAt)
+        XCTAssertEqual(moved.text, old.text)
+        XCTAssertEqual(moved.fileRevision, old.fileRevision)
+        XCTAssertEqual(moved.editRevision, old.editRevision)
+        XCTAssertNil(moved.fileObservation)
     }
 
     func testEditOnChangedFileIsPromoted() {

@@ -47,7 +47,7 @@ struct ReconcileDiff {
 
     /// - Parameter missingFiles: Notes with a pending edit and no scanned record whose old file is missing.
     init(previous: [NoteID: NoteSnapshot], scanned: [NoteSnapshot], edits: EditState,
-         session: CollectionSession, missingFiles: Set<NoteID>, token: CollectionToken) {
+         session: CollectionSession, missingFiles: Set<NoteID>) {
         // One ID is one note. If a scan repeats it, keep the entry that has a readable file.
         var positions: [NoteID: Int] = [:]
         var unique: [NoteSnapshot] = []
@@ -61,7 +61,7 @@ struct ReconcileDiff {
         }
         let current = unique.map { note in
             var note = note
-            note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
+            note.editRevision = session.completedRevision(of: note.id)
             if note.availability == .available {
                 note.fileObservation = note.fileRevision == session.lastWritten[note.id] ? .ownWrite : .disk
             }
@@ -77,15 +77,19 @@ struct ReconcileDiff {
                 else { effects.append(.publish(disk)) }
             } else if session.writing.contains(id) {
                 if let disk, Self.moved(disk, from: old) {
-                    effects.append(.publish(NoteSnapshot(id: id, collectionToken: token, fileURL: disk.fileURL,
-                        fileRevision: old.fileRevision, text: old.text, availability: disk.availability,
-                        editRevision: old.editRevision, locationRevision: disk.locationRevision, createdAt: disk.createdAt)))
+                    var relocated = old
+                    relocated.fileURL = disk.fileURL
+                    relocated.locationRevision = disk.locationRevision
+                    relocated.availability = disk.availability
+                    relocated.accessFailure = disk.accessFailure
+                    relocated.createdAt = disk.createdAt
+                    relocated.fileObservation = nil
+                    effects.append(.publish(relocated))
                 } else { effects.append(.keep(old)) }
             } else if let edit = edits.pending[id] {
                 var rebound: EditSnapshot?
                 if let disk, Self.moved(disk, from: old) {
-                    rebound = EditSnapshot(id: edit.id, collectionToken: token, revision: edit.revision,
-                        baseRevision: edit.baseRevision, text: edit.text, locationRevision: disk.locationRevision)
+                    rebound = edit.rebound(to: disk.locationRevision)
                 }
                 let lastWritten = session.lastWritten[id]?.fingerprint
                 let changed = disk == nil || (disk?.fileRevision?.fingerprint != edit.baseRevision?.fingerprint &&

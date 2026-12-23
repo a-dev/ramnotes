@@ -55,8 +55,12 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     init(note: NoteSnapshot, store: any EditorNotes, settings: AppSettings = AppSettings(), restoredEdit: EditSnapshot? = nil, flushNote: (@MainActor () async throws -> Void)? = nil) {
         // Drop a buffer the store already saved. Restoring it would reuse old revision numbers.
         let restoredEdit = restoredEdit.flatMap { $0.continues(note) ? $0 : nil }
-        self.note = restoredEdit.map { NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
-            fileRevision: $0.baseRevision, text: note.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: note.editRevision, locationRevision: note.locationRevision, createdAt: note.createdAt) } ?? note
+        var initial = note
+        if let restoredEdit {
+            initial.fileRevision = restoredEdit.baseRevision
+            initial.fileObservation = nil
+        }
+        self.note = initial
         self.state = NoteSaveState(savedRevision: note.editRevision, currentRevision: restoredEdit?.revision)
         self.sourceAvailable = note.availability == .available
         self.hasRecoverableBuffer = restoredEdit != nil
@@ -452,9 +456,10 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         if changed {
             lastEditedAt = Date()
             localTextEdited?(revision)
-            let current = NoteSnapshot(id: note.id, collectionToken: note.collectionToken,
-                fileURL: note.fileURL, fileRevision: note.fileRevision, text: text,
-                availability: note.availability, accessFailure: note.accessFailure, editRevision: revision, locationRevision: note.locationRevision, createdAt: note.createdAt)
+            var current = note
+            current.text = text
+            current.editRevision = revision
+            current.fileObservation = nil
             contentChanged?(current)
             titleChanged?(current.title)
             documentStateChanged?()
@@ -472,7 +477,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         }
         // At a refused revision, the store saved other text.
         if let completed, completed != refusedRevision {
-            state.completedSave(.saved(revision: completed, fileRevision: note.fileRevision ?? FileRevision(fingerprint: "", modifiedAt: .distantPast)))
+            state.completedSave(revision: completed)
         }
         statusChanged?(status)
         documentStateChanged?()
@@ -482,7 +487,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     /// through reconcile, so no re-read is needed.
     func adoptSaved(_ saved: NoteSnapshot) {
         guard saved.id == note.id, saved.collectionToken == note.collectionToken,
-              saved.locationRevision.rawValue >= note.locationRevision.rawValue,
+              saved.locationRevision >= note.locationRevision,
               !state.hasUnsavedEdits, saved.editRevision >= note.editRevision else { return }
         guard saved.editRevision <= state.currentRevision else {
             // Not this editor's save: the store replayed a journal. Show its text.
@@ -500,16 +505,19 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         guard edit.id == note.id, edit.collectionToken == note.collectionToken, edit.continues(note),
               !state.hasUnsavedEdits, !hasUncapturedText, !textView.isComposing,
               edit.revision > state.currentRevision else { return }
-        note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
-            fileRevision: edit.baseRevision, text: note.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: note.editRevision, locationRevision: note.locationRevision, createdAt: note.createdAt)
+        note.fileRevision = edit.baseRevision
+        note.fileObservation = nil
         state = NoteSaveState(savedRevision: state.savedRevision, currentRevision: edit.revision)
         textView.string = edit.text
         textView.undoManager?.removeAllActions()
         lastCapturedText = edit.text
         hasRecoverableBuffer = true
         updateEditability()
-        contentChanged?(NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
-            fileRevision: note.fileRevision, text: edit.text, availability: note.availability, accessFailure: note.accessFailure, editRevision: edit.revision, locationRevision: note.locationRevision, createdAt: note.createdAt))
+        var current = note
+        current.text = edit.text
+        current.editRevision = edit.revision
+        current.fileObservation = nil
+        contentChanged?(current)
         documentStateChanged?()
     }
 
@@ -517,7 +525,7 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
     @discardableResult
     func applyRebinding(_ updated: NoteSnapshot) -> Bool {
         guard updated.id == note.id, updated.collectionToken == note.collectionToken,
-              updated.locationRevision.rawValue > note.locationRevision.rawValue else { return false }
+              updated.locationRevision > note.locationRevision else { return false }
         // Ending the composition and replacing the text both report changes. None is an edit of the new file.
         rebinding = true
         if textView.hasMarkedText() { textView.inputContext?.discardMarkedText() }
@@ -550,21 +558,31 @@ final class NoteEditorController: NSObject, NSTextViewDelegate, LocationEditor {
         installingPresentation = true
         defer { installingPresentation = false }
         guard updated.id == note.id, updated.collectionToken == note.collectionToken,
-              updated.locationRevision.rawValue >= note.locationRevision.rawValue,
+              updated.locationRevision >= note.locationRevision,
               updated.editRevision >= state.savedRevision else { return false }
         let locationChanged = updated.fileURL != note.fileURL || updated.locationRevision != note.locationRevision
         if locationChanged {
             // A rename changes only the location, so adopt it even with unsaved text.
-            note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: updated.fileURL,
-                fileRevision: note.fileRevision, text: note.text, availability: updated.availability, accessFailure: updated.accessFailure, editRevision: note.editRevision, locationRevision: updated.locationRevision, createdAt: updated.createdAt)
-            titleChanged?(NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
-                fileRevision: nil, text: textView.nativeString, availability: .available).title)
+            var relocated = note
+            relocated.fileURL = updated.fileURL
+            relocated.locationRevision = updated.locationRevision
+            relocated.availability = updated.availability
+            relocated.accessFailure = updated.accessFailure
+            relocated.createdAt = updated.createdAt
+            relocated.fileObservation = nil
+            note = relocated
+            var titled = note
+            titled.text = textView.nativeString
+            titleChanged?(titled.title)
             documentStateChanged?()
         }
         if note.availability != updated.availability || note.accessFailure != updated.accessFailure {
-            note = NoteSnapshot(id: note.id, collectionToken: note.collectionToken, fileURL: note.fileURL,
-                fileRevision: note.fileRevision, text: note.text, availability: updated.availability,
-                accessFailure: updated.accessFailure, editRevision: note.editRevision, locationRevision: note.locationRevision, createdAt: updated.createdAt)
+            var refreshed = note
+            refreshed.availability = updated.availability
+            refreshed.accessFailure = updated.accessFailure
+            refreshed.createdAt = updated.createdAt
+            refreshed.fileObservation = nil
+            note = refreshed
             documentStateChanged?()
         }
         let becameAvailable = !sourceAvailable && updated.availability == .available

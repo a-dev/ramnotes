@@ -151,7 +151,7 @@ extension NoteStore {
         for var note in destinationScan.snapshots {
             // The folder grant now covers a note that had a failed file grant.
             if note.availability == .available { accessFailures[note.id] = nil }
-            note.editRevision = session.completions[note.id]?.revision ?? EditRevision(rawValue: 0)
+            note.editRevision = session.completedRevision(of: note.id)
             let existing = records[note.id] != nil
             records[note.id] = note
             session.knownLocations[note.id] = note.fileURL
@@ -278,7 +278,7 @@ extension NoteStore {
                     try flush(current.id)
                     try fault(.defaultEntry)
                     result = moveNote(current.id, to: entry.destination, collectionToken: collectionToken,
-                        locationRevision: current.revision, editRevision: session.completions[current.id]?.revision ?? EditRevision(rawValue: 0))
+                        locationRevision: current.revision, editRevision: session.completedRevision(of: current.id))
                 }
                 switch result.outcome {
                 case .moved, .unchanged:
